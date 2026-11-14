@@ -40,12 +40,14 @@ use macify_winshell::{
     shell::{self, Action, Entry, Menu, Reply},
 };
 
+// Proportions of the Dock in Apple's macOS 26 UI Kit (36 pt icon, 8 pt above it and 11 pt below it in a 55 pt
+// dock, 8 pt at the sides, corner radius 15, a divider cell of 11 pt) scaled by 1.5 to this dock's 54 px icon.
 const ICON: f32 = 54.0;
-const REST: f32 = 9.5;
-const GAP: f32 = 18.0;
-const EDGE: f32 = 7.0;
-const PILL: f32 = 70.0;
-const RADIUS: f32 = 25.0;
+const REST: f32 = 16.5;
+const GAP: f32 = 27.0;
+const EDGE: f32 = 12.0;
+const PILL: f32 = 82.5;
+const RADIUS: f32 = 22.5;
 const FLOAT: f32 = 8.0;
 const HEIGHT: f32 = 320.0;
 const BOUNCE: f32 = 0.56;
@@ -859,7 +861,7 @@ impl Dock {
                 if self.settings.indicators && !item.windows.is_empty() {
                     dc.FillEllipse(
                         &D2D1_ELLIPSE {
-                            point: Vector2::new(center, height - (FLOAT + 4.4) * s),
+                            point: Vector2::new(center, height - (FLOAT + 8.5) * s),
                             radiusX: 1.7 * s,
                             radiusY: 1.7 * s,
                         },
