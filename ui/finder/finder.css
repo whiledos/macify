@@ -93,16 +93,17 @@ img.ico.ready, img.big.ready { opacity: 1; }
 .group-head .count { font-weight: 400; color: var(--ink-faint); }
 
 /* list */
-.list-head { margin: 0 10px; display: grid; grid-template-columns: minmax(180px, 1fr) 190px 84px 140px; position: sticky; top: 0; z-index: 2; background: var(--window); border-bottom: 1px solid var(--line); font-size: 12px; color: var(--ink-dim); }
-.th { display: flex; align-items: center; gap: 4px; padding: 7px 10px; text-align: left; }
-.th + .th { border-left: 1px solid var(--line); }
+/* the kit's table: header 28 px (11/510 secondary, the sorted column bold), 20 px rows with 8 px selection inset 10 px */
+.list-head { margin: 0 10px; display: grid; grid-template-columns: minmax(180px, 1fr) 190px 84px 140px; position: sticky; top: 0; z-index: 2; background: var(--window); border-bottom: 0.5px solid var(--line); padding: 4px 0 5px; font-size: 11px; line-height: 14px; font-weight: 510; color: var(--ink-dim); }
+.th { display: flex; align-items: center; gap: 4px; height: 19px; padding: 0 6px 0 8px; text-align: left; }
+.th + .th { border-left: 1px solid var(--fill-strong); }
 .th[data-on] { color: var(--ink); font-weight: 700; }
-.th:first-child { padding-left: 52px; }
+.th:first-child { padding-left: 50px; }
 .th:hover { color: var(--ink); }
 .th .sorted { display: inline-flex; opacity: 0.8; }
 .th-size { justify-content: flex-end; }
 .list-body { padding: 4px 10px 10px; }
-.lrow { border-radius: 9px; display: grid; grid-template-columns: minmax(180px, 1fr) 190px 84px 140px; align-items: center; padding: 0 0; height: 28px; }
+.lrow { border-radius: 8px; display: grid; grid-template-columns: minmax(180px, 1fr) 190px 84px 140px; align-items: center; padding: 0 0; height: 20px; font-weight: 510; }
 /* a narrow window drops the Kind column, a narrower one the date */
 @container (max-width: 700px) {
   .list-head, .lrow { grid-template-columns: minmax(160px, 1fr) 190px 84px; }
@@ -121,7 +122,7 @@ img.ico.ready, img.big.ready { opacity: 1; }
 .stage:focus .list-body .lrow.sel { background: var(--accent); }
 .lrow > span { padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lrow .c-name { display: flex; align-items: center; gap: 8px; padding-left: 10px; min-width: 0; }
-.lrow .c-name img.ico { width: 18px; height: 18px; flex: none; }
+.lrow .c-name img.ico { width: 16px; height: 16px; flex: none; }
 .lrow .c-name .name { flex: 0 1 auto; }
 .lrow .where { color: var(--ink-faint); font-size: 11px; margin-left: 8px; padding: 0; overflow: hidden; text-overflow: ellipsis; }
 .lrow .c-mod, .lrow .c-kind { color: var(--ink-dim); }
