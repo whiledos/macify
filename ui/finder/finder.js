@@ -520,7 +520,7 @@ async function showInfo(entry) {
 }
 
 function goToSheet() {
-  const input = h("input", { className: "goto", value: tab().path || "", spellcheck: false, placeholder: "C:\\Users\\…" });
+  const input = h("input", { className: "goto field", value: tab().path || "", spellcheck: false, placeholder: "C:\\Users\\…" });
   const close = () => scrim.remove();
   const submit = async () => {
     const path = input.value.trim().replace(/^["']|["']$/g, "");

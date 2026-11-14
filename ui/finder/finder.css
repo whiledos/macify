@@ -2,11 +2,11 @@
 :root[data-theme="dark"] { --sym: #2f9bff; }
 .window { background: var(--window); }
 /* traffic lights on the left of the sidebar, the sidebar button (a glass circle) on its right edge */
-#lights { position: absolute; top: 0; left: 0; z-index: 6; width: 240px; height: 52px; display: flex; align-items: center; justify-content: space-between; padding-right: 8px; }
+#lights { position: absolute; top: 0; left: 0; z-index: 6; width: 240px; height: 52px; display: flex; align-items: center; justify-content: space-between; padding-right: 8px; transition: width 0.34s var(--smooth); }
 #side-toggle { width: 36px; height: 36px; border-radius: 18px; display: grid; place-items: center; color: var(--ink); }
 #side-toggle:hover { filter: brightness(0.97); }
-.no-side .sidebar { display: none; }
-.no-side #lights { width: auto; gap: 14px; }
+.no-side .sidebar { width: 0; opacity: 0; }
+.no-side #lights { width: 148px; }
 .no-side .toolbar { padding-left: 156px; }
 .pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .glyph { display: inline-flex; flex: none; vertical-align: middle; }
@@ -14,8 +14,9 @@ button:disabled { opacity: 0.35; }
 
 /* ---- sidebar (glass) --------------------------------------------------------------------------- */
 /* the kit's sidebar: 240 wide, full height, flat; 24 px rows, 11 px labels, blue symbols in a 24 px column */
-.sidebar { width: 240px; flex: none; background: var(--sidebar); padding: 52px 14px 10px; display: flex; flex-direction: column; overflow: hidden; }
-#side { overflow-y: auto; overflow-x: hidden; flex: 1; padding-bottom: 8px; margin: 0 -14px; padding-left: 14px; padding-right: 14px; }
+.sidebar { width: 240px; flex: none; background: var(--sidebar); padding: 52px 0 10px; display: flex; flex-direction: column; overflow: hidden; transition: width 0.34s var(--smooth), opacity 0.22s ease; }
+/* fixed width inside, so the rows slide away with the sidebar instead of reflowing */
+#side { overflow-y: auto; overflow-x: hidden; flex: 1; width: 240px; flex-shrink: 0; padding: 0 14px 8px; }
 .side-title { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 17px 4px 8px; font-size: 11px; line-height: 14px; font-weight: 700; color: var(--ink-dim); }
 .side-title .fold { display: inline-flex; opacity: 0; transform: rotate(90deg); transition: opacity 0.12s, transform 0.12s; }
 .side-title:hover .fold { opacity: 0.8; }
@@ -34,7 +35,7 @@ button:disabled { opacity: 0.35; }
 .content { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
 /* the list scrolls under the toolbar; the capsules blur it */
 /* "Scroll Edge Effect - Hard": a 52 px bar of the window colour at 85 % with a hairline; the list shows through it */
-.toolbar { position: absolute; top: 0; left: 0; right: 0; z-index: 4; display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 18px; height: 52px; pointer-events: none; }
+.toolbar { position: absolute; top: 0; left: 0; right: 0; z-index: 4; display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 18px; height: 52px; pointer-events: none; transition: padding-left 0.34s var(--smooth); }
 .toolbar::before { content: ""; position: absolute; inset: 0; background: color-mix(in srgb, var(--window) 85%, transparent); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); border-bottom: 0.67px solid rgba(128, 128, 128, 0.2); }
 .toolbar > * { pointer-events: auto; position: relative; }
 .stage { padding-top: 52px; scroll-padding-top: 84px; scroll-padding-bottom: 10px; }
@@ -196,16 +197,6 @@ img.ico.ready, img.big.ready { opacity: 1; }
 .toast { position: fixed; left: 50%; bottom: 56px; transform: translateX(-50%); max-width: 70%; padding: 10px 16px; border-radius: 20px; font-weight: 510; background: var(--menu-fill); -webkit-backdrop-filter: blur(40px) saturate(1.8); backdrop-filter: blur(40px) saturate(1.8); box-shadow: 0 0 0 0.5px var(--menu-ring), 0 8px 48px rgba(0, 0, 0, 0.25); z-index: 40; transition: opacity 0.4s; }
 .toast.out { opacity: 0; }
 
-/* the kit's menu: radius 12, 24 px rows, 13/510 text, grey (not blue) highlight reaching 7 px past the text */
-.menu { position: fixed; z-index: 50; min-width: 244px; padding: 5px 12px; border-radius: 12px; font-weight: 510; background: var(--menu-fill); -webkit-backdrop-filter: blur(40px) saturate(1.8); backdrop-filter: blur(40px) saturate(1.8); box-shadow: 1.25px 0 0 -0.75px var(--menu-ring), -1.25px 0 0 -0.75px var(--menu-ring), 0 0 0 0.5px var(--menu-ring), 0 8px 48px rgba(0, 0, 0, 0.25); }
-.mi { display: flex; align-items: center; width: 100%; gap: 8px; height: 24px; padding: 0; text-align: left; position: relative; }
-.mi::before { content: ""; position: absolute; inset: 0 -7px; border-radius: 8px; z-index: -1; transition: background-color 0.08s ease; }
-.mi .tick { width: 12px; display: inline-flex; justify-content: center; }
-.mi .text { flex: 1; white-space: nowrap; }
-.mi .key, .mi .arrow { color: var(--ink-faint); margin-left: 18px; display: inline-flex; }
-.mi:hover:not(:disabled)::before { background: var(--fill-strong); }
-.mi:disabled { opacity: 0.38; }
-.mi-sep { height: 1px; background: var(--fill-strong); margin: 5px -1px; }
 .mi-dots { display: flex; gap: 7px; padding: 4px 9px; }
 .mi-dots .dot { width: 15px; height: 15px; border-radius: 50%; background: var(--tag); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25); position: relative; }
 .mi-dots .dot.on::after { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: rgba(255, 255, 255, 0.92); }
@@ -235,5 +226,4 @@ img.ico.ready, img.big.ready { opacity: 1; }
 .sheet.info dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
 .sheet.info .buttons { justify-content: flex-end; }
 .sheet.info .buttons .push { flex: none; min-width: 80px; }
-.goto { width: 100%; margin: 0 0 16px; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--fill); outline: none; user-select: text; }
-.goto:focus { border-color: var(--accent); }
+.goto { width: 100%; margin: 0 0 16px; }

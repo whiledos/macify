@@ -76,11 +76,93 @@ export function segmented({ options, onChange }) {
   return { el, set };
 }
 
-export function popup({ options, onChange }) {
-  const el = h("select", { className: "popup" }, options.map(([value, label]) => h("option", { value, textContent: label })));
-  el.addEventListener("change", () => onChange(el.value));
-  return { el, set: (value) => { el.value = value; } };
+// The list of a pop-up button or combo box: the same frosted menu as everywhere, not the system's drop-down.
+let listing = null;
+const leave = (el) => { el.classList.add("out"); setTimeout(() => el.remove(), 130); };
+export function closeList() {
+  if (!listing) return;
+  const { box, stop } = listing;
+  listing = null;
+  stop();
+  leave(box);
 }
+export function openList(anchor, options, value, onPick) {
+  closeList();
+  const box = h("div", { className: "menu", role: "listbox" });
+  box.style.minWidth = `${Math.max(120, anchor.getBoundingClientRect().width + 24)}px`;
+  for (const [v, label] of options) {
+    const row = h("button", { className: "mi", role: "option" },
+      h("span", { className: "tick", textContent: String(v) === String(value) ? "✓" : "" }),
+      h("span", { className: "text", textContent: label }));
+    row.addEventListener("click", () => { closeList(); onPick(v); });
+    box.append(row);
+  }
+  document.body.append(box);
+  const r = anchor.getBoundingClientRect(), b = box.getBoundingClientRect();
+  box.style.left = `${Math.max(4, Math.min(r.left - 12, innerWidth - b.width - 6))}px`;
+  const below = r.bottom + 4;
+  box.style.top = `${below + b.height > innerHeight - 6 ? Math.max(4, r.top - b.height - 4) : below}px`;
+  const away = (e) => { if (!box.contains(e.target) && !anchor.contains(e.target)) closeList(); };
+  const key = (e) => { if (e.key === "Escape") { e.stopPropagation(); closeList(); } };
+  addEventListener("pointerdown", away, true);
+  addEventListener("keydown", key, true);
+  addEventListener("blur", closeList);
+  listing = { box, stop: () => { removeEventListener("pointerdown", away, true); removeEventListener("keydown", key, true); removeEventListener("blur", closeList); } };
+}
+
+export function popup({ options, onChange }) {
+  const label = h("span", { className: "pl" });
+  const el = h("button", { className: "popup", type: "button" }, label);
+  el.setAttribute("aria-haspopup", "listbox");
+  let value = options[0]?.[0];
+  const set = (v) => { value = v; label.textContent = options.find(([x]) => String(x) === String(v))?.[1] ?? ""; };
+  el.addEventListener("click", () => openList(el, options, value, (v) => { set(v); onChange(v); }));
+  set(value);
+  return { el, set };
+}
+
+// A text field with a list of suggestions behind a chevron; typing a value of one's own is allowed.
+export function combo({ options, placeholder = "", onChange }) {
+  const input = h("input", { type: "text", placeholder, spellcheck: false });
+  const chev = h("button", { className: "chev", type: "button", tabIndex: -1, textContent: "⌄" });
+  const el = h("div", { className: "combo" }, input, chev);
+  chev.addEventListener("click", () => openList(el, options, input.value, (v) => { input.value = v; onChange(v); input.focus(); }));
+  input.addEventListener("change", () => onChange(input.value));
+  return { el, set: (v) => { input.value = v ?? ""; } };
+}
+
+// Tooltips: a [title] is turned into a frosted label shown after the pointer rests on the control for a moment.
+function tooltips() {
+  let tip = null, timer = 0, host = null;
+  const hide = () => {
+    clearTimeout(timer);
+    if (tip) { const old = tip; old.classList.remove("on"); setTimeout(() => old.remove(), 150); tip = null; }
+    host = null;
+  };
+  const show = (el, text) => {
+    tip = h("div", { className: "tip", textContent: text });
+    document.body.append(tip);
+    const r = el.getBoundingClientRect(), b = tip.getBoundingClientRect();
+    tip.style.left = `${Math.max(4, Math.min(r.left + r.width / 2 - b.width / 2, innerWidth - b.width - 4))}px`;
+    tip.style.top = `${r.bottom + 8 + b.height > innerHeight ? Math.max(4, r.top - b.height - 8) : r.bottom + 8}px`;
+    requestAnimationFrame(() => tip?.classList.add("on"));
+  };
+  document.addEventListener("pointerover", (e) => {
+    const el = e.target.closest?.("[title], [data-tip]");
+    if (el === host) return;
+    hide();
+    if (!el) return;
+    const text = el.getAttribute("title") || el.dataset.tip;
+    if (!text) return;
+    el.dataset.tip = text;
+    el.removeAttribute("title"); // the system's own tooltip would show as well
+    host = el;
+    timer = setTimeout(() => show(el, text), 550);
+  });
+  document.addEventListener("pointerdown", hide, true);
+  window.addEventListener("blur", hide);
+}
+if (typeof document !== "undefined") tooltips();
 
 export function stepper({ min, max, step = 1, format = formats.plain, onChange }) {
   const n = h("div", { className: "n" });
