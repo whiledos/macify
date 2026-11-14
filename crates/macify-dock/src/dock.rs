@@ -88,6 +88,7 @@ fn updated_recents(recents: &[String], app: &str, pins: &[String], max: usize) -
     next
 }
 enum Kind {
+    Finder,
     Start,
     App(String),
     Divider,
@@ -246,7 +247,11 @@ impl Dock {
             let lens = Lens::new(gfx, &canvas)?;
 
             let pins = apps::load_pins();
-            let mut items = vec![Item::new(Kind::Start, "Apps".into(), Some(tile::bake(gfx, Art::Grid)?))];
+            let mut items = vec![
+                // A tile that fails to draw must not stop the dock from starting.
+                Item::new(Kind::Finder, "Finder".into(), tile::bake(gfx, Art::Finder).ok()),
+                Item::new(Kind::Start, "Apps".into(), Some(tile::bake(gfx, Art::Grid)?)),
+            ];
             for pin in &pins {
                 items.push(Item::app(gfx, pin)?);
             }
@@ -922,7 +927,11 @@ impl Dock {
     fn click(&self, index: usize) -> Option<Action> {
         let item = &self.items[index];
         let Kind::App(app) = &item.kind else {
-            return matches!(item.kind, Kind::Start).then_some(Action::Keys(&[VK_LWIN]));
+            return match item.kind {
+                Kind::Start => Some(Action::Keys(&[VK_LWIN])),
+                Kind::Finder => Some(Action::Finder),
+                _ => None,
+            };
         };
         let front = unsafe { GetForegroundWindow() };
         Some(match item.windows.as_slice() {

@@ -1816,6 +1816,7 @@ version = "0.1.0"
 dependencies = [
  "macify-compositor",
  "macify-core",
+ "macify-files",
  "macify-island",
  "macify-winshell",
  "serde",
@@ -1858,6 +1859,19 @@ dependencies = [
  "macify-winshell",
  "windows 0.62.2",
  "windows-numerics",
+]
+
+[[package]]
+name = "macify-files"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "image",
+ "macify-core",
+ "macify-winshell",
+ "serde",
+ "serde_json",
+ "windows 0.62.2",
 ]
 
 [[package]]

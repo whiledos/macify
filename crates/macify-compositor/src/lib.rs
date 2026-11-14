@@ -114,6 +114,13 @@ static SETTINGS_OPENER: std::sync::OnceLock<Box<dyn Fn(&str) + Send + Sync>> = s
 pub fn set_settings_opener(open: impl Fn(&str) + Send + Sync + 'static) {
     let _ = SETTINGS_OPENER.set(Box::new(open));
 }
+static FINDER_OPENER: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
+/// Register what the dock's Finder icon does: the app opens (or raises) its Finder window.
+pub fn set_finder_opener(open: impl Fn() + Send + Sync + 'static) {
+    let _ = FINDER_OPENER.set(Box::new(open));
+}
+
 /// The compositor thread, for messages from other threads. 0 while it is not running.
 static COMPOSITOR_THREAD: AtomicU32 = AtomicU32::new(0);
 
@@ -1038,6 +1045,11 @@ impl App {
                 Action::Settings(panel) => {
                     if let Some(open) = SETTINGS_OPENER.get() {
                         open(panel);
+                    }
+                }
+                Action::Finder => {
+                    if let Some(open) = FINDER_OPENER.get() {
+                        open();
                     }
                 }
                 Action::ControlCenter => self.toggle_control(false)?,

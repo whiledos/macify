@@ -1,12 +1,13 @@
 {
   "identifier": "default",
-  "description": "Event access for the island and the Glass Lab",
-  "windows": ["island", "glass-lab", "settings"],
+  "description": "Event access for the island, the Glass Lab, Settings and the Finder windows",
+  "windows": ["island", "glass-lab", "settings", "finder", "finder-*"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",
     "core:window:allow-close",
     "core:window:allow-minimize",
-    "core:window:allow-toggle-maximize"
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-set-title"
   ]
 }

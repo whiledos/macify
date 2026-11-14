@@ -47,6 +47,8 @@ pub enum Action {
     MenuCommand(HWND, u32),
     /// Open the Settings window at this panel (`general`, `dock`, ...).
     Settings(&'static str),
+    /// Open (or bring forward) the Finder window.
+    Finder,
     ControlCenter,
     Sound,
     Output(String),

@@ -32,6 +32,7 @@ pub struct Settings {
     pub menu_bar: MenuBarSettings,
     pub tiling: TilingSettings,
     pub hot_corners: HotCornersSettings,
+    pub finder: FinderSettings,
     pub dock: DockSettings,
     pub island: IslandSettings,
 }
@@ -47,6 +48,7 @@ impl Default for Settings {
             menu_bar: MenuBarSettings::default(),
             tiling: TilingSettings::default(),
             hot_corners: HotCornersSettings::default(),
+            finder: FinderSettings::default(),
             dock: DockSettings::default(),
             island: IslandSettings::default(),
         }
@@ -61,6 +63,7 @@ impl Settings {
         self.switcher = self.switcher.sanitized();
         self.tiling = self.tiling.sanitized();
         self.hot_corners = self.hot_corners.sanitized();
+        self.finder = self.finder.sanitized();
         self.dock = self.dock.sanitized();
         self.island = self.island.sanitized();
         self
@@ -202,6 +205,69 @@ pub struct TilingSettings {
 impl Default for TilingSettings {
     fn default() -> Self {
         Self { enabled: false, padding: 8.0, require_alt: false }
+    }
+}
+
+/// How a Finder window shows a folder.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FinderView {
+    Icons,
+    #[default]
+    List,
+    Columns,
+    Gallery,
+}
+
+/// Which folder a new Finder window opens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FinderStart {
+    #[default]
+    Home,
+    Desktop,
+    Documents,
+    Downloads,
+}
+
+/// Finder Settings (General, Sidebar, Advanced of the macOS window).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FinderSettings {
+    pub default_view: FinderView,
+    pub new_window: FinderStart,
+    pub show_hidden: bool,
+    /// "Show all filename extensions"; off hides `.txt` and the like in names.
+    pub show_extensions: bool,
+    /// "Keep folders on top when sorting by name".
+    pub folders_on_top: bool,
+    pub show_path_bar: bool,
+    pub show_status_bar: bool,
+    pub show_tags_in_sidebar: bool,
+    /// Size of the icons in the Icons and Gallery views.
+    pub icon_size: f32,
+}
+
+impl Default for FinderSettings {
+    fn default() -> Self {
+        Self {
+            default_view: FinderView::List,
+            new_window: FinderStart::Home,
+            show_hidden: false,
+            show_extensions: true,
+            folders_on_top: true,
+            show_path_bar: true,
+            show_status_bar: true,
+            show_tags_in_sidebar: true,
+            icon_size: 1.0,
+        }
+    }
+}
+
+impl FinderSettings {
+    pub fn sanitized(mut self) -> Self {
+        self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(0.6, 1.8) } else { 1.0 };
+        self
     }
 }
 
@@ -471,7 +537,7 @@ impl Store {
     /// Put one section back to its defaults (`general`, `appearance`, `accessibility`, `dock`, `island`).
     pub fn reset_section(&self, section: &str) -> Result<Settings, String> {
         let defaults = Settings::default();
-        let known = ["general", "appearance", "accessibility", "switcher", "menuBar", "tiling", "hotCorners", "dock", "island"];
+        let known = ["general", "appearance", "accessibility", "switcher", "menuBar", "tiling", "hotCorners", "finder", "dock", "island"];
         if !known.contains(&section) {
             return Err(format!("unknown section '{section}'"));
         }
@@ -483,6 +549,7 @@ impl Store {
             "menuBar" => s.menu_bar = defaults.menu_bar,
             "tiling" => s.tiling = defaults.tiling,
             "hotCorners" => s.hot_corners = defaults.hot_corners,
+            "finder" => s.finder = defaults.finder,
             "dock" => s.dock = defaults.dock,
             _ => s.island = defaults.island,
         }))

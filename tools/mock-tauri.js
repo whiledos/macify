@@ -7,6 +7,7 @@
     accessibility: { reduceTransparency: false, increaseContrast: false },
     dock: { size: 1, magnification: 1.7, hoverRange: 170, spacing: 14, frost: 0.1, labels: true, indicators: true, bounce: true, reducedMotion: false, windowEffects: true, windowEffectMs: 380 },
     island: { hideIdle: false, hidePopup: true, showCalls: true, showInFullscreen: false, glow: true, explicitBadge: true, compactStyle: "inline" },
+    finder: { defaultView: "list", newWindow: "home", showHidden: false, showExtensions: true, foldersOnTop: true, showPathBar: true, showStatusBar: true, showTagsInSidebar: true, iconSize: 1 },
   };
   let settings = structuredClone(defaults);
   const listeners = {};
@@ -25,10 +26,11 @@
     app_info: () => ({ name: "Macify", version: "0.1.0" }),
     glass_set_regions: ({ regions }) => { window.__glassRegions = regions; },
   };
+  window.__TAURI_MOCK__ = { handlers, emit, settings: () => settings };
   window.__TAURI__ = {
     core: { invoke: (cmd, args) => Promise.resolve(handlers[cmd]?.(args)) },
     event: { listen: (name, fn) => { (listeners[name] ||= []).push(fn); return Promise.resolve(() => {}); } },
-    window: { getCurrentWindow: () => ({ close() {}, minimize() {}, toggleMaximize() {}, startDragging() {} }) },
+    window: { getCurrentWindow: () => ({ close() {}, minimize() {}, toggleMaximize() {}, startDragging() {}, setTitle(t) { document.title = t; return Promise.resolve(); } }) },
   };
   const style = document.createElement("style");
   style.textContent = `html { background: linear-gradient(135deg, #2b4a6b, #6d4b8c 60%, #c07a5a); }

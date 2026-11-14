@@ -61,6 +61,29 @@
       ]
     },
     {
+      "id": "finder", "title": "Finder", "icon": "▣", "color": "#32ade6",
+      "groups": [
+        { "title": "General", "rows": [
+          { "label": "New Finder windows show", "path": "finder.newWindow", "control": "popup", "options": [["home", "Home"], ["desktop", "Desktop"], ["documents", "Documents"], ["downloads", "Downloads"]], "keywords": "start folder open" },
+          { "label": "Open folders as", "path": "finder.defaultView", "control": "segmented", "options": [["icons", "Icons"], ["list", "List"], ["columns", "Columns"], ["gallery", "Gallery"]], "keywords": "view default list icons columns gallery" },
+          { "label": "Icon size", "path": "finder.iconSize", "control": "slider", "min": 0.6, "max": 1.8, "step": 0.01, "format": "percent", "keywords": "size icons gallery" }
+        ] },
+        { "title": "Advanced", "rows": [
+          { "label": "Show hidden files", "path": "finder.showHidden", "control": "toggle", "keywords": "dotfiles hidden system" },
+          { "label": "Show all filename extensions", "path": "finder.showExtensions", "control": "toggle", "keywords": "extension suffix txt" },
+          { "label": "Keep folders on top when sorting by name", "path": "finder.foldersOnTop", "control": "toggle", "keywords": "sort folders" }
+        ] },
+        { "title": "Window", "rows": [
+          { "label": "Show Tags in the sidebar", "path": "finder.showTagsInSidebar", "control": "toggle", "keywords": "sidebar tags colours" },
+          { "label": "Show Path Bar", "path": "finder.showPathBar", "control": "toggle", "keywords": "breadcrumbs" },
+          { "label": "Show Status Bar", "path": "finder.showStatusBar", "control": "toggle", "keywords": "items available" }
+        ] },
+        { "rows": [
+          { "label": "Reset Finder Settings…", "control": "reset", "section": "finder", "confirm": "Reset all Finder settings to their defaults?", "keywords": "defaults" }
+        ] }
+      ]
+    },
+    {
       "id": "dock", "title": "Desktop & Dock", "icon": "▭", "color": "#0a84ff",
       "groups": [
         { "title": "Dock", "rows": [

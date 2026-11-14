@@ -199,6 +199,35 @@ pub fn picture(path: &std::path::Path) -> Option<Pixels> {
     }
 }
 
+/// What the shell is asked for in [`shell_image`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageKind {
+    /// The file-type or folder icon.
+    Icon,
+    /// The preview of the content, if the file has one (photos, videos, documents).
+    Thumbnail,
+    /// A thumbnail when there is one, the icon otherwise.
+    Any,
+}
+
+/// The shell's image of any file or folder, `size` pixels square at most, premultiplied BGRA,
+/// not cropped (unlike [`icon`], which trims the transparent margin for the dock).
+/// COM must be initialised on the calling thread.
+pub fn shell_image(path: &Path, size: i32, kind: ImageKind) -> Option<Pixels> {
+    unsafe {
+        let factory: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None).ok()?;
+        let flags = match kind {
+            ImageKind::Icon => SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK,
+            ImageKind::Thumbnail => SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK,
+            ImageKind::Any => SIIGBF_BIGGERSIZEOK,
+        };
+        let bitmap = factory.GetImage(SIZE { cx: size, cy: size }, flags).ok()?;
+        let pixels = bitmap_raw(bitmap);
+        let _ = DeleteObject(bitmap.into());
+        pixels
+    }
+}
+
 /// `%APPDATA%\Macify`: `pins.txt`, `logo.png` (copied from `%APPDATA%\Tahoe` on first run).
 pub fn folder() -> PathBuf {
     macify_core::paths::config_dir()
@@ -245,8 +274,35 @@ unsafe fn icon_pixels(icon: HICON) -> Option<Pixels> {
     }
 }
 
-// Reads a borrowed bitmap. Its caller retains responsibility for DeleteObject.
+// Reads a borrowed bitmap and trims its transparent margin. Its caller retains responsibility for DeleteObject.
 unsafe fn bitmap_pixels(bitmap: HBITMAP) -> Option<Pixels> {
+    unsafe {
+        let Pixels { width, height, data } = bitmap_raw(bitmap)?;
+        let (width, height) = (width as usize, height as usize);
+        let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
+        for y in 0..height {
+            for x in 0..width {
+                if data[(y * width + x) * 4 + 3] > 12 {
+                    left = left.min(x);
+                    right = right.max(x + 1);
+                    top = top.min(y);
+                    bottom = bottom.max(y + 1);
+                }
+            }
+        }
+        if right <= left {
+            return None;
+        }
+        let mut trimmed = Vec::with_capacity((right - left) * (bottom - top) * 4);
+        for y in top..bottom {
+            trimmed.extend_from_slice(&data[(y * width + left) * 4..(y * width + right) * 4]);
+        }
+        Some(Pixels { width: (right - left) as u32, height: (bottom - top) as u32, data: trimmed })
+    }
+}
+
+// Reads a borrowed bitmap as top-down 32-bit BGRA. Its caller retains responsibility for DeleteObject.
+unsafe fn bitmap_raw(bitmap: HBITMAP) -> Option<Pixels> {
     unsafe {
         let mut shape = BITMAP::default();
         if GetObjectW(bitmap.into(), size_of::<BITMAP>() as i32, Some(&mut shape as *mut _ as _)) == 0
@@ -272,26 +328,7 @@ unsafe fn bitmap_pixels(bitmap: HBITMAP) -> Option<Pixels> {
         let rows = GetDIBits(screen, bitmap, 0, height as u32, Some(data.as_mut_ptr() as _), &mut info, DIB_RGB_COLORS);
         ReleaseDC(None, screen);
         if rows != height as i32 { return None; }
-
-        let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
-        for y in 0..height {
-            for x in 0..width {
-                if data[(y * width + x) * 4 + 3] > 12 {
-                    left = left.min(x);
-                    right = right.max(x + 1);
-                    top = top.min(y);
-                    bottom = bottom.max(y + 1);
-                }
-            }
-        }
-        if right <= left {
-            return None;
-        }
-        let mut trimmed = Vec::with_capacity((right - left) * (bottom - top) * 4);
-        for y in top..bottom {
-            trimmed.extend_from_slice(&data[(y * width + left) * 4..(y * width + right) * 4]);
-        }
-        Some(Pixels { width: (right - left) as u32, height: (bottom - top) as u32, data: trimmed })
+        Some(Pixels { width: width as u32, height: height as u32, data })
     }
 }
 

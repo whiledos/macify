@@ -5,7 +5,7 @@ use windows::{
             D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COMPOSITE_MODE_SOURCE_OVER,
             D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
         },
-        D2D1_BITMAP_BRUSH_PROPERTIES1, D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1,
+        D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_BRUSH_PROPERTIES1, D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1,
         D2D1_BRUSH_PROPERTIES, D2D1_BUFFER_PRECISION_8BPC_UNORM,
         D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED, D2D1_COLOR_SPACE_SRGB, D2D1_EXTEND_MODE_CLAMP,
         D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_INTERPOLATION_MODE_LINEAR,
@@ -39,6 +39,8 @@ pub enum Art<'a> {
     Icon(&'a Pixels),
     Bare(&'a Pixels),
     Grid,
+    /// The Finder: a two-tone face.
+    Finder,
 }
 
 enum Fit {
@@ -255,6 +257,37 @@ pub fn bake(gfx: &Gfx, art: Art) -> Result<ID2D1Bitmap1> {
                             &D2D1_ROUNDED_RECT { rect: rect(x, y, x + cell, y + cell), radiusX: cell * 0.3, radiusY: cell * 0.3 },
                             gfx.ink(color(r, g, b, 1.0)),
                         );
+                    }
+                }
+                Art::Finder => {
+                    // Left half light blue, right half deeper blue, the same squircle as every tile.
+                    let face = |stops: &[(f32, [f32; 4])]| -> Result<()> {
+                        dc.FillGeometry(&shape, &gradient(dc, margin, margin + SIDE, stops)?, None);
+                        Ok(())
+                    };
+                    face(&[(0.0, [0.55, 0.85, 1.0, 1.0]), (1.0, [0.22, 0.62, 0.98, 1.0])])?;
+                    dc.PushAxisAlignedClip(&rect(margin + SIDE / 2.0, margin, margin + SIDE, margin + SIDE), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                    face(&[(0.0, [0.16, 0.55, 0.96, 1.0]), (1.0, [0.06, 0.34, 0.86, 1.0])])?;
+                    dc.PopAxisAlignedClip();
+                    let at = |x: f32, y: f32| Vector2::new(margin + SIDE * x, margin + SIDE * y);
+                    let ink = [0.06, 0.16, 0.34];
+                    let stroke = SIDE * 0.045;
+                    // eyes, the nose, the smile
+                    for x in [0.31, 0.69] {
+                        dc.DrawLine(at(x, 0.27), at(x, 0.43), gfx.ink(color(ink[0], ink[1], ink[2], 0.92)), stroke, None);
+                    }
+                    let nose = [(0.55, 0.30), (0.53, 0.42), (0.50, 0.54), (0.47, 0.62), (0.52, 0.66)];
+                    for pair in nose.windows(2) {
+                        dc.DrawLine(at(pair[0].0, pair[0].1), at(pair[1].0, pair[1].1), gfx.ink(color(ink[0], ink[1], ink[2], 0.92)), stroke * 0.8, None);
+                    }
+                    let smile: Vec<Vector2> = (0..=16)
+                        .map(|step| {
+                            let t = step as f32 / 16.0;
+                            at(0.22 + 0.56 * t, 0.70 + 0.13 * (1.0 - (2.0 * t - 1.0).powi(2)))
+                        })
+                        .collect();
+                    for pair in smile.windows(2) {
+                        dc.DrawLine(pair[0], pair[1], gfx.ink(color(ink[0], ink[1], ink[2], 0.92)), stroke * 0.9, None);
                     }
                 }
                 Art::Icon(pixels) => match classify(pixels) {

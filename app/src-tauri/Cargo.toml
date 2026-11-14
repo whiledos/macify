@@ -17,6 +17,7 @@ tauri-build = { version = "2", features = [] }
 macify-core.workspace = true
 macify-winshell.workspace = true
 macify-compositor.workspace = true
+macify-files.workspace = true
 macify-island.workspace = true
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 serde.workspace = true

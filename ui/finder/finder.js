@@ -1,0 +1,962 @@
+// Finder window: state, navigation, selection, file operations, keyboard, drag and drop.
+// The disk and the shell are reached through the `finder_*` commands (macify-files).
+import * as kit from "../kit/kit.js";
+import { History } from "./history.js";
+import { baseName, fmtDate, fmtSize, joinPath, plural, samePath, shownName, stemLength } from "./format.js";
+import { attach, glyph, setInvoke } from "./icons.js";
+import { closeMenu, menuOpen, showMenu } from "./menu.js";
+import { QuickLook } from "./quicklook.js";
+import { TAG_COLORS, parentOf, renderColumns, renderGallery, renderIcons, renderList } from "./views.js";
+
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+const win = window.__TAURI__.window.getCurrentWindow();
+setInvoke(invoke);
+
+const $ = (id) => document.getElementById(id);
+const h = (tag, props = {}, ...kids) => {
+  const el = Object.assign(document.createElement(tag), props);
+  for (const kid of kids.flat()) if (kid != null) el.append(kid);
+  return el;
+};
+
+const TRASH = "shell:RecycleBinFolder";
+const VIEWS = [["icons", "Icons"], ["list", "List"], ["columns", "Columns"], ["gallery", "Gallery"]];
+const SORTS = [["name", "Name"], ["kind", "Kind"], ["modified", "Date Modified"], ["created", "Date Created"], ["size", "Size"]];
+const GROUPS = [["none", "None"], ["name", "Name"], ["kind", "Kind"], ["modified", "Date Modified"], ["created", "Date Created"], ["size", "Size"]];
+const renderers = { list: renderList, icons: renderIcons, columns: renderColumns, gallery: renderGallery };
+
+const S = {
+  settings: null,
+  places: { favorites: [], locations: [] },
+  tags: [],
+  tabs: [],
+  at: 0,
+  cut: new Set(),
+  dragging: null,
+  renaming: false,
+  typed: "",
+  typedAt: 0,
+  galleryToken: 0,
+};
+let seq = 0;
+const ql = new QuickLook(invoke);
+
+const tab = () => S.tabs[S.at];
+const app = {
+  get tab() { return tab(); },
+  get settings() { return S.settings; },
+  get cut() { return S.cut; },
+  sortBy,
+  fillGallery,
+};
+
+// ---- tabs and loading ---------------------------------------------------------------------------
+
+function makeTab(path, view) {
+  return {
+    id: ++seq, history: new History(path), path, root: path, mode: "folder", tag: null, query: "",
+    view: view || S.settings.finder.defaultView, sort: { key: "name", ascending: true }, group: "none",
+    listing: null, error: null, selection: new Set(), anchor: null, focus: null, trail: [], cols: [], colPreview: null, scroll: 0, sig: "",
+  };
+}
+
+const arrangement = (t) => ({
+  order: { key: t.sort.key, ascending: t.sort.ascending, foldersFirst: true },
+  now: Math.floor(Date.now() / 1000),
+  utcOffset: -new Date().getTimezoneOffset() * 60,
+});
+
+const emptyListing = () => ({ path: "", parent: null, crumbs: [], entries: [], groups: [], free: null });
+const signature = (l) => `${l.entries.map((e) => `${e.path}|${e.size}|${e.modified}|${e.tags.join(",")}`).join("\n")}#${l.complete}`;
+
+async function load(t, { silent = false } = {}) {
+  let listing = null;
+  const asked = { mode: t.mode, path: t.path, query: t.query, tag: t.tag };
+  try {
+    if (t.mode === "tag") {
+      listing = await invoke("finder_tagged", { tag: t.tag, groupBy: t.group, ...arrangement(t) });
+    } else if (t.mode === "search") {
+      const result = await invoke("finder_search", { root: t.root, text: t.query, ...arrangement(t) });
+      if (result.cancelled) return;
+      listing = { ...emptyListing(), path: t.root, entries: result.entries, groups: result.groups, complete: result.complete };
+    } else {
+      listing = await invoke("finder_list", { path: t.path, groupBy: t.group, ...arrangement(t) });
+    }
+    t.error = null;
+  } catch (error) {
+    t.error = String(error);
+  }
+  // The tab went somewhere else while the answer was on its way.
+  if (t.mode !== asked.mode || t.path !== asked.path || t.query !== asked.query || t.tag !== asked.tag) return;
+  if (!listing) {
+    // A folder that vanished (deleted, drive removed) sends the tab one level up.
+    if (t.mode === "folder" && /cannot be found/.test(t.error || "") && t.path) {
+      t.history.forget(t.path);
+      const up = parentOf(t.path);
+      if (up && up !== t.path) { t.path = up; t.error = null; return load(t, { silent }); }
+    }
+    listing = emptyListing();
+  }
+  const sig = `${signature(listing)}|${t.error}`;
+  const changed = sig !== t.sig;
+  t.sig = sig;
+  t.listing = listing;
+  const here = new Set(listing.entries.map((e) => e.path));
+  for (const path of [...t.selection]) if (!here.has(path) && t.view !== "columns") t.selection.delete(path);
+  if (t.view === "columns") await rebuildColumns(t);
+  if (t === tab() && (changed || !silent)) render();
+}
+
+// The columns follow the chain of selected items: root folder, selected folder, its selected folder, ...
+async function rebuildColumns(t) {
+  const columns = [{ path: t.path, entries: t.listing.entries, sel: null }];
+  t.colPreview = null;
+  for (let i = 0; i < t.trail.length; i++) {
+    const entry = columns[i].entries.find((e) => e.path === t.trail[i]);
+    if (!entry) { t.trail.length = i; break; }
+    columns[i].sel = entry.path;
+    if (!entry.isDir) { t.colPreview = entry; break; }
+    const inner = await invoke("finder_list", { path: entry.path, groupBy: "none", ...arrangement(t) }).catch(() => null);
+    columns.push({ path: entry.path, entries: inner?.entries ?? [], sel: null });
+  }
+  t.cols = columns;
+}
+
+// ---- navigation -----------------------------------------------------------------------------------
+
+async function go(path, { record = true } = {}) {
+  const t = tab();
+  closeQuickLook();
+  if (record) t.history.visit(path);
+  Object.assign(t, { path, root: path, mode: "folder", tag: null, query: "", trail: [], colPreview: null, scroll: 0, focus: null, anchor: null });
+  t.selection = new Set();
+  $("search").value = "";
+  await load(t);
+}
+
+const back = async () => { const p = tab().history.back(); if (p != null) await go(p, { record: false }); };
+const forward = async () => { const p = tab().history.forward(); if (p != null) await go(p, { record: false }); };
+const up = async () => {
+  const t = tab();
+  if (t.mode === "folder" && t.listing?.parent != null) await go(t.listing.parent);
+  else if (t.mode !== "folder") await go(t.path);
+};
+
+function open(entry) {
+  if (entry.isDir) go(entry.path);
+  else invoke("finder_open", { path: entry.path }).catch(toast);
+}
+
+async function openTag(id) {
+  const t = tab();
+  Object.assign(t, { mode: "tag", tag: id, query: "", trail: [], colPreview: null, scroll: 0 });
+  t.selection = new Set();
+  $("search").value = "";
+  await load(t);
+}
+
+function sortBy(key) {
+  const t = tab();
+  t.sort = { key, ascending: t.sort.key === key ? !t.sort.ascending : true };
+  load(t);
+}
+
+// ---- selection ------------------------------------------------------------------------------------
+
+const lookup = (t) => {
+  const all = new Map();
+  for (const e of t.listing?.entries ?? []) all.set(e.path.toLowerCase(), e);
+  for (const column of t.cols) for (const e of column.entries) all.set(e.path.toLowerCase(), e);
+  if (t.colPreview) all.set(t.colPreview.path.toLowerCase(), t.colPreview);
+  return all;
+};
+const find = (path) => lookup(tab()).get(path.toLowerCase());
+const selected = () => [...tab().selection].map(find).filter(Boolean);
+const selectedPaths = () => selected().map((e) => e.path);
+const focused = () => (tab().focus ? find(tab().focus) : null) || selected().at(-1) || null;
+
+function select(path, { extend = false, toggle = false } = {}) {
+  const t = tab();
+  const order = (t.listing?.entries ?? []).map((e) => e.path);
+  if (extend && t.anchor && order.includes(path)) {
+    const a = order.indexOf(t.anchor), b = order.indexOf(path);
+    t.selection = new Set(order.slice(Math.min(a, b), Math.max(a, b) + 1));
+  } else if (toggle) {
+    if (t.selection.has(path)) t.selection.delete(path); else t.selection.add(path);
+    t.anchor = path;
+  } else {
+    t.selection = new Set([path]);
+    t.anchor = path;
+  }
+  t.focus = path;
+  selectionChanged();
+}
+
+function selectionChanged() {
+  const t = tab();
+  if (t.view === "gallery" || t.view === "columns") { render(); }
+  else {
+    for (const el of $("stage").querySelectorAll(".item")) el.classList.toggle("sel", t.selection.has(el.dataset.path));
+    renderFooter(t);
+  }
+  const entry = focused();
+  if (ql.isOpen && entry) ql.show(entry);
+}
+
+function clearSelection() {
+  const t = tab();
+  if (!t.selection.size) return;
+  t.selection = new Set();
+  t.trail = [];
+  selectionChanged();
+}
+
+function selectAll() {
+  const t = tab();
+  t.selection = new Set((t.listing?.entries ?? []).map((e) => e.path));
+  t.focus = [...t.selection].at(-1) ?? null;
+  selectionChanged();
+}
+
+function tilesPerRow() {
+  const tiles = [...$("stage").querySelectorAll(".tile")];
+  if (tiles.length < 2) return 1;
+  const top = tiles[0].offsetTop;
+  const n = tiles.findIndex((el) => el.offsetTop !== top);
+  return n < 0 ? tiles.length : n;
+}
+
+function reveal(path) {
+  $("stage").querySelector(`.item[data-path="${CSS.escape(path)}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+// Arrow keys.
+async function arrow(key, extend) {
+  const t = tab();
+  if (t.view === "columns") return columnsArrow(key);
+  const entries = t.listing?.entries ?? [];
+  if (!entries.length) return;
+  const step = { ArrowUp: t.view === "icons" ? -tilesPerRow() : -1, ArrowDown: t.view === "icons" ? tilesPerRow() : 1, ArrowLeft: t.view === "list" ? 0 : -1, ArrowRight: t.view === "list" ? 0 : 1 }[key];
+  if (!step) return;
+  const at = t.focus ? entries.findIndex((e) => e.path === t.focus) : -1;
+  const next = at < 0 ? (step > 0 ? 0 : entries.length - 1) : Math.max(0, Math.min(entries.length - 1, at + step));
+  select(entries[next].path, { extend });
+  reveal(entries[next].path);
+}
+
+async function columnsArrow(key) {
+  const t = tab();
+  if (key === "ArrowLeft") {
+    if (t.trail.length) { t.trail.pop(); t.selection = new Set(t.trail.length ? [t.trail.at(-1)] : []); t.focus = t.trail.at(-1) ?? null; await rebuildColumns(t); render(); }
+    return;
+  }
+  if (key === "ArrowRight") {
+    const entry = t.trail.length ? find(t.trail.at(-1)) : null;
+    if (entry?.isDir) {
+      const inner = t.cols[t.trail.length];
+      if (inner?.entries.length) await colClick(t.trail.length, inner.entries[0]);
+    }
+    return;
+  }
+  const index = t.trail.length ? t.trail.length - 1 : 0;
+  const entries = t.cols[index]?.entries ?? [];
+  if (!entries.length) return;
+  const at = entries.findIndex((e) => e.path === (t.trail[index] ?? ""));
+  const next = at < 0 ? 0 : Math.max(0, Math.min(entries.length - 1, at + (key === "ArrowDown" ? 1 : -1)));
+  await colClick(index, entries[next]);
+}
+
+async function colClick(index, entry) {
+  const t = tab();
+  t.trail = t.trail.slice(0, index).concat(entry.path);
+  t.selection = new Set([entry.path]);
+  t.focus = entry.path;
+  await rebuildColumns(t);
+  render();
+  reveal(entry.path);
+}
+
+// Type a few letters to jump to the first name that starts with them.
+function typeAhead(char) {
+  const now = performance.now();
+  S.typed = now - S.typedAt > 700 ? char : S.typed + char;
+  S.typedAt = now;
+  const entries = tab().listing?.entries ?? [];
+  const hit = entries.find((e) => shownName(e, S.settings.finder.showExtensions).toLowerCase().startsWith(S.typed.toLowerCase()));
+  if (hit) { select(hit.path); reveal(hit.path); }
+}
+
+// ---- operations -----------------------------------------------------------------------------------
+
+function toast(message) {
+  const el = h("div", { className: "toast", textContent: String(message).replace(/^Error:\s*/, "") });
+  $("overlay").append(el);
+  setTimeout(() => el.classList.add("out"), 3200);
+  setTimeout(() => el.remove(), 3700);
+}
+
+async function act(work) {
+  try { return await work(); } catch (error) { toast(error); return undefined; }
+}
+
+const inFolder = () => (tab().mode === "folder" && tab().path ? tab().path : null);
+
+async function reloadAndSelect(paths) {
+  const t = tab();
+  await load(t, { silent: true });
+  t.selection = new Set(paths.filter((p) => find(p)));
+  t.focus = paths.at(-1) ?? null;
+  t.anchor = t.focus;
+  render();
+  if (paths.length) reveal(paths.at(-1));
+}
+
+async function newFolder() {
+  const dir = inFolder();
+  if (!dir) return;
+  const path = await act(() => invoke("finder_new_folder", { dir }));
+  if (!path) return;
+  await reloadAndSelect([path]);
+  beginRename(path);
+}
+
+async function rename(path, name) {
+  const dest = await act(() => invoke("finder_rename", { path, name }));
+  if (dest) await reloadAndSelect([dest]); else render();
+}
+
+async function trash() {
+  const items = selectedPaths();
+  if (!items.length) return;
+  closeQuickLook();
+  // `act` answers undefined when the operation failed; a finished one answers null.
+  if ((await act(() => invoke("finder_trash", { items }))) === undefined) return;
+  tab().selection = new Set();
+  tab().trail = [];
+  await load(tab());
+}
+
+async function duplicate() {
+  const items = selectedPaths();
+  if (!items.length) return;
+  const made = await act(() => invoke("finder_duplicate", { items }));
+  if (made) await reloadAndSelect(made);
+}
+
+function copy(cut) {
+  const items = selectedPaths();
+  if (!items.length) return;
+  invoke("finder_clipboard_set", { items, cut }).catch(toast);
+  S.cut = cut ? new Set(items) : new Set();
+  for (const el of $("stage").querySelectorAll(".item")) el.classList.toggle("cut", S.cut.has(el.dataset.path));
+}
+
+async function paste() {
+  const dir = inFolder();
+  if (!dir) return;
+  const clip = await act(() => invoke("finder_clipboard_get"));
+  if (!clip?.items?.length) return;
+  const done = await act(() => invoke(clip.cut ? "finder_move" : "finder_copy", { items: clip.items, dir }));
+  if (clip.cut) { S.cut = new Set(); invoke("finder_clipboard_set", { items: [], cut: false }).catch(() => {}); }
+  if (done) await reloadAndSelect(done);
+}
+
+async function undo() {
+  const label = await act(() => invoke("finder_undo"));
+  if (label) { toast(`Undid ${label}`); await load(tab()); }
+}
+
+async function toggleTag(items, id) {
+  if (!items.length) return;
+  await act(() => invoke("finder_tag", { items, tag: id }));
+  await load(tab(), { silent: true });
+  render();
+}
+
+// Move or copy items onto a folder (drag and drop, or the sidebar).
+async function dropOn(folder, items, copying) {
+  const clean = items.filter((p) => !samePath(parentOf(p), folder) || copying).filter((p) => !samePath(p, folder));
+  if (!clean.length) return;
+  const done = await act(() => invoke(copying ? "finder_copy" : "finder_move", { items: clean, dir: folder }));
+  if (done) await load(tab(), { silent: false });
+}
+
+// ---- rename in place --------------------------------------------------------------------------------
+
+function beginRename(path) {
+  const entry = find(path);
+  const label = $("stage").querySelector(`.item[data-path="${CSS.escape(path)}"] .name`);
+  if (!entry || !label || S.renaming) return;
+  closeQuickLook();
+  S.renaming = true;
+  const row = label.closest(".item");
+  row.draggable = false;
+  const input = h("input", { className: "rename", value: entry.name, spellcheck: false, autocomplete: "off" });
+  label.replaceWith(input);
+  input.focus();
+  input.setSelectionRange(0, stemLength(entry.name, entry.isDir));
+  let finished = false;
+  const finish = async (commit) => {
+    if (finished) return;
+    finished = true;
+    S.renaming = false;
+    if (commit && input.value !== entry.name) await rename(path, input.value);
+    else render();
+    $("stage").focus();
+  };
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") { e.preventDefault(); finish(true); }
+    else if (e.key === "Escape") { e.preventDefault(); finish(false); }
+  });
+  input.addEventListener("blur", () => finish(true));
+  for (const type of ["pointerdown", "click", "dblclick", "dragstart"]) input.addEventListener(type, (e) => e.stopPropagation());
+}
+
+// ---- Quick Look, Get Info ------------------------------------------------------------------------------
+
+function closeQuickLook() { if (ql.isOpen) ql.close(); }
+
+function toggleQuickLook() {
+  if (ql.isOpen) return ql.close();
+  const entry = focused();
+  if (!entry) return;
+  const el = $("stage").querySelector(`.item[data-path="${CSS.escape(entry.path)}"]`);
+  const pic = el?.querySelector("img.big, img.ico") ?? el;
+  ql.open(entry, pic?.getBoundingClientRect() ?? null);
+}
+
+async function showInfo(entry) {
+  const info = await act(() => invoke("finder_info", { path: entry.path }));
+  if (!info) return;
+  const e = info.entry;
+  const rows = [
+    ["Kind", e.kind],
+    ["Size", info.sizeText],
+    info.items != null ? ["Contains", plural(info.items, "item")] : null,
+    ["Where", info.location || "This PC"],
+    ["Created", fmtDate(e.created)],
+    ["Modified", fmtDate(e.modified)],
+    ["Last opened", fmtDate(info.accessed)],
+    info.readOnly ? ["Attributes", "Read-only"] : null,
+    e.tags.length ? ["Tags", e.tags.map((id) => S.tags.find((t) => t.id === id)?.name ?? id).join(", ")] : null,
+  ].filter(Boolean);
+  const pic = h("img", { className: "big", alt: "", draggable: false });
+  attach(pic, e, 128, true);
+  const close = () => scrim.remove();
+  const scrim = h("div", { className: "scrim", onpointerdown: (ev) => { if (ev.target === scrim) close(); } },
+    h("div", { className: "sheet info", role: "dialog" },
+      h("div", { className: "info-head" }, pic, h("div", {}, h("div", { className: "info-name", textContent: e.name }), h("div", { className: "info-sub", textContent: `${e.kind} – ${e.isDir ? info.sizeText.split(" (")[0] : fmtSize(e.size)}` }))),
+      h("dl", {}, rows.flatMap(([k, v]) => [h("dt", { textContent: k }), h("dd", { textContent: v })])),
+      h("div", { className: "buttons" }, h("button", { className: "push default", textContent: "Done", onclick: close }))));
+  scrim.addEventListener("keydown", (ev) => { if (ev.key === "Escape" || ev.key === "Enter") close(); });
+  $("overlay").append(scrim);
+  scrim.querySelector("button").focus();
+}
+
+function goToSheet() {
+  const input = h("input", { className: "goto", value: tab().path || "", spellcheck: false, placeholder: "C:\\Users\\…" });
+  const close = () => scrim.remove();
+  const submit = async () => {
+    const path = input.value.trim().replace(/^["']|["']$/g, "");
+    close();
+    if (path) await go(path);
+  };
+  const scrim = h("div", { className: "scrim", onpointerdown: (ev) => { if (ev.target === scrim) close(); } },
+    h("div", { className: "sheet", role: "dialog" },
+      h("h3", { textContent: "Go to the folder" }), input,
+      h("div", { className: "buttons" }, h("button", { className: "push", textContent: "Cancel", onclick: close }), h("button", { className: "push default", textContent: "Go", onclick: submit }))));
+  input.addEventListener("keydown", (ev) => { ev.stopPropagation(); if (ev.key === "Enter") submit(); else if (ev.key === "Escape") close(); });
+  $("overlay").append(scrim);
+  input.focus();
+  input.select();
+}
+
+async function fillGallery(main, entry) {
+  const token = ++S.galleryToken;
+  main.replaceChildren(h("div", { className: "ql-wait", textContent: "…" }));
+  let preview;
+  try { preview = await invoke("finder_preview", { path: entry.path }); } catch (_) { preview = { kind: "icon", url: null }; }
+  if (token !== S.galleryToken || !main.isConnected) return;
+  const body = preview.kind === "text"
+    ? h("pre", { className: "ql-text", textContent: (preview.text || "").split("\n").slice(0, 40).join("\n") })
+    : preview.url ? h("img", { className: preview.kind === "image" ? "ql-image" : "ql-icon", src: preview.url, alt: "", draggable: false }) : null;
+  main.replaceChildren(...[body, h("div", { className: "gal-caption" }, h("b", { textContent: entry.name }), ` ${entry.kind}${entry.isDir ? "" : " – " + fmtSize(entry.size)}`)].filter(Boolean));
+}
+
+// ---- context menus ----------------------------------------------------------------------------------
+
+const tagDots = (items) => ({
+  dots: S.tags.map((tag) => ({ id: tag.id, name: tag.name, color: TAG_COLORS[tag.id], on: items.every((e) => e.tags.includes(tag.id)) })),
+  onDot: (id) => toggleTag(items.map((e) => e.path), id),
+});
+
+function viewMenu() {
+  const t = tab();
+  return [
+    { label: "Sort By", sub: SORTS.map(([key, label]) => ({ label, checked: t.sort.key === key, action: () => { t.sort = { key, ascending: true }; load(t); } })) },
+    { label: "Group By", sub: GROUPS.map(([key, label]) => ({ label, checked: t.group === key, action: () => { t.group = key; load(t); } })) },
+    { label: "View", sub: VIEWS.map(([key, label], i) => ({ label: `as ${label}`, shortcut: `Ctrl+${i + 1}`, checked: t.view === key, action: () => setView(key) })) },
+  ];
+}
+
+const shellMenu = (paths) => invoke("finder_shell_menu", { items: paths }).catch(toast);
+
+function itemMenu() {
+  const items = selected();
+  const one = items.length === 1 ? items[0] : null;
+  const folder = inFolder();
+  return [
+    one ? { label: "Open", action: () => open(one) } : { label: `Open ${plural(items.length, "item")}`, action: () => items.filter((e) => !e.isDir).forEach(open) },
+    { label: one ? `Quick Look \u201c${one.name}\u201d` : `Quick Look ${plural(items.length, "item")}`, shortcut: "Space", action: toggleQuickLook },
+    { separator: true },
+    { label: "Get Info", shortcut: "Ctrl+I", action: () => items.slice(0, 1).forEach(showInfo) },
+    { label: "Rename", shortcut: "Enter", disabled: !one || !folder && tab().mode === "tag", action: () => one && beginRename(one.path) },
+    { label: "Duplicate", shortcut: "Ctrl+D", action: duplicate },
+    { separator: true },
+    { label: "Copy", shortcut: "Ctrl+C", action: () => copy(false) },
+    { label: "Cut", shortcut: "Ctrl+X", action: () => copy(true) },
+    { label: "Move to Trash", shortcut: "Del", action: trash },
+    { separator: true },
+    tagDots(items),
+    { separator: true },
+    { label: "Show in Explorer", action: () => invoke("finder_reveal", { path: items[0].path }) },
+    { label: "Show more options", action: () => shellMenu(items.map((e) => e.path)) },
+  ];
+}
+
+function backgroundMenu() {
+  const folder = inFolder();
+  return [
+    { label: "New Folder", shortcut: "Ctrl+Shift+N", disabled: !folder, action: newFolder },
+    { label: "Paste", shortcut: "Ctrl+V", disabled: !folder, action: paste },
+    { separator: true },
+    ...viewMenu(),
+    { separator: true },
+    { label: "Get Info", shortcut: "Ctrl+I", disabled: !folder, action: () => folder && showInfo({ path: folder, name: baseName(folder), isDir: true }) },
+    { label: "Show more options", disabled: !folder, action: () => folder && shellMenu([folder]) },
+  ];
+}
+
+// ---- stage events (delegated) -----------------------------------------------------------------------
+
+function wireStage() {
+  const stage = $("stage");
+  const itemOf = (e) => e.target.closest?.(".item");
+  const entryOf = (el) => (el ? find(el.dataset.path) : null);
+  const columnOf = (el) => (el?.closest(".col") ? Number(el.closest(".col").dataset.col) : -1);
+
+  stage.addEventListener("click", (e) => {
+    if (S.renaming) return;
+    const el = itemOf(e), entry = entryOf(el);
+    if (!entry) { if (!e.target.closest(".th, .inspector")) clearSelection(); return; }
+    if (tab().view === "columns") { colClick(columnOf(el), entry); return; }
+    select(entry.path, { extend: e.shiftKey, toggle: e.ctrlKey || e.metaKey });
+  });
+  stage.addEventListener("dblclick", (e) => {
+    const entry = entryOf(itemOf(e));
+    if (entry && !S.renaming) open(entry);
+  });
+  stage.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    const el = itemOf(e), entry = entryOf(el);
+    if (entry) {
+      if (!tab().selection.has(entry.path)) { tab().view === "columns" ? colClick(columnOf(el), entry) : select(entry.path); }
+      showMenu(e.clientX, e.clientY, itemMenu());
+    } else {
+      showMenu(e.clientX, e.clientY, backgroundMenu());
+    }
+  });
+  stage.addEventListener("scroll", () => { if (tab().view !== "columns") tab().scroll = stage.scrollTop; }, { passive: true });
+
+  // drag and drop inside the window
+  stage.addEventListener("dragstart", (e) => {
+    const el = itemOf(e), entry = entryOf(el);
+    if (!entry) return;
+    if (!tab().selection.has(entry.path)) select(entry.path);
+    S.dragging = selectedPaths();
+    e.dataTransfer.effectAllowed = "copyMove";
+    e.dataTransfer.setData("text/plain", S.dragging.join("\n"));
+  });
+  stage.addEventListener("dragend", () => { S.dragging = null; clearDropMarks(); });
+  stage.addEventListener("dragover", (e) => {
+    const el = itemOf(e);
+    if (!S.dragging || !el || !el.dataset.dir || S.dragging.some((p) => samePath(p, el.dataset.path))) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = e.ctrlKey ? "copy" : "move";
+    clearDropMarks();
+    el.classList.add("drop");
+  });
+  stage.addEventListener("dragleave", (e) => { if (!stage.contains(e.relatedTarget)) clearDropMarks(); });
+  stage.addEventListener("drop", (e) => {
+    const el = itemOf(e);
+    if (!S.dragging || !el?.dataset.dir) return;
+    e.preventDefault();
+    clearDropMarks();
+    dropOn(el.dataset.path, S.dragging, e.ctrlKey);
+  });
+}
+
+function clearDropMarks() { for (const el of document.querySelectorAll(".drop")) el.classList.remove("drop"); }
+
+// A sidebar item, a tab or a path-bar step that accepts dropped files.
+function dropTarget(el, path) {
+  el.addEventListener("dragover", (e) => {
+    if (!S.dragging) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = e.ctrlKey ? "copy" : "move";
+    el.classList.add("drop");
+  });
+  el.addEventListener("dragleave", () => el.classList.remove("drop"));
+  el.addEventListener("drop", (e) => {
+    if (!S.dragging) return;
+    e.preventDefault();
+    el.classList.remove("drop");
+    dropOn(path, S.dragging, e.ctrlKey);
+  });
+}
+
+// ---- chrome ---------------------------------------------------------------------------------------------
+
+const crumbsOf = (path) => {
+  const crumbs = [{ name: "This PC", path: "" }];
+  const parts = path.split(/[\\/]+/).filter(Boolean);
+  let acc = "";
+  parts.forEach((part, i) => {
+    acc = i === 0 ? `${part}\\` : joinPath(acc, part);
+    crumbs.push({ name: part, path: acc });
+  });
+  return crumbs;
+};
+
+const driveName = (path) => S.places.locations.find((p) => samePath(p.path, path))?.name;
+
+function titleOf(t) {
+  if (t.mode === "tag") return `${S.tags.find((x) => x.id === t.tag)?.name ?? "Tag"} tag`;
+  if (t.mode === "search") return `Searching \u201c${t.query}\u201d`;
+  if (!t.path) return "This PC";
+  return driveName(t.path) ?? (baseName(t.path) || t.path);
+}
+
+function renderToolbar(t) {
+  $("back").disabled = !t.history.canBack;
+  $("fwd").disabled = !t.history.canForward;
+  $("title").replaceChildren(glyph(t.mode === "tag" ? "pictures" : t.mode === "search" ? "search" : "folder", 15), h("span", { textContent: titleOf(t) }));
+  for (const button of $("views").children) button.setAttribute("aria-pressed", String(button.dataset.view === t.view));
+  $("sort").value = t.sort.key;
+  $("group").value = t.group;
+  $("search").disabled = !t.path && t.mode === "folder";
+  $("search").placeholder = t.mode === "search" || t.path ? "Search" : "";
+}
+
+function renderTabs() {
+  const bar = $("tabs");
+  bar.hidden = S.tabs.length < 2;
+  if (bar.hidden) { bar.replaceChildren(); return; }
+  bar.replaceChildren(
+    ...S.tabs.map((t, i) => {
+      const el = h("div", { className: `tab ${i === S.at ? "on" : ""}`, role: "tab", onclick: () => switchTab(i) },
+        h("span", { className: "t", textContent: titleOf(t) }),
+        h("button", { className: "x", title: "Close tab", onclick: (e) => { e.stopPropagation(); closeTab(i); } }, glyph("close", 9)));
+      return el;
+    }),
+    h("button", { className: "tab-new", title: "New tab", onclick: () => newTab() }, glyph("plus", 12)));
+}
+
+function renderSide() {
+  const t = tab();
+  const nav = $("side");
+  const row = (place, extra = {}) => {
+    const active = t.mode === "folder" && samePath(t.path, place.path);
+    const button = h("button", { className: `side-item ${active ? "on" : ""}`, onclick: () => (place.path === TRASH ? invoke("finder_open", { path: TRASH }) : go(place.path)) },
+      glyph(place.icon, 16), h("span", { className: "label", textContent: place.name }));
+    if (place.total) {
+      const used = Math.max(0, Math.min(1, 1 - place.free / place.total));
+      const bar = h("i", { className: "bar" }, h("b"));
+      bar.firstChild.style.width = `${Math.round(used * 100)}%`;
+      bar.title = `${fmtSize(place.free)} free of ${fmtSize(place.total)}`;
+      button.append(bar);
+    }
+    if (place.path !== TRASH) dropTarget(button, place.path);
+    Object.assign(button.dataset, extra);
+    return button;
+  };
+  const section = (title, rows) => (rows.length ? [h("div", { className: "side-title", textContent: title }), ...rows] : []);
+  const thisPc = { name: "This PC", path: "", icon: "desktop" };
+  nav.replaceChildren(
+    ...section("Favorites", S.places.favorites.map((p) => row(p))),
+    ...section("Locations", [row(thisPc), ...S.places.locations.map((p) => row(p))]),
+    ...(S.settings.finder.showTagsInSidebar
+      ? section("Tags", S.tags.map((tag) => {
+        const dot = h("i", { className: "tagdot" });
+        dot.style.setProperty("--tag", TAG_COLORS[tag.id]);
+        const button = h("button", { className: `side-item ${t.mode === "tag" && t.tag === tag.id ? "on" : ""}`, onclick: () => openTag(tag.id) }, dot, h("span", { className: "label", textContent: tag.name }));
+        return button;
+      }))
+      : []));
+}
+
+function renderStage(t) {
+  const host = $("stage");
+  host.replaceChildren();
+  host.className = `stage view-${t.view}`;
+  if (!t.listing) { host.append(h("div", { className: "empty", textContent: "Loading\u2026" })); return; }
+  if (t.error) { host.append(h("div", { className: "empty error" }, h("b", { textContent: "Cannot open this folder" }), h("div", { textContent: t.error }))); return; }
+  if (!t.listing.entries.length && t.view !== "columns") {
+    host.append(h("div", { className: "empty", textContent: t.mode === "search" ? `No results for \u201c${t.query}\u201d` : t.mode === "tag" ? "No items with this tag" : "This folder is empty" }));
+    return;
+  }
+  renderers[t.view](app, t, host);
+  if (t.view !== "columns") host.scrollTop = t.scroll;
+}
+
+function renderFooter(t) {
+  const entries = t.listing?.entries ?? [];
+  const chosen = selected();
+  const bar = $("pathbar");
+  bar.hidden = !S.settings.finder.showPathBar;
+  if (!bar.hidden) {
+    const here = chosen.length === 1 ? chosen[0].path : t.mode === "folder" ? t.path : "";
+    const crumbs = t.mode === "folder" || chosen.length === 1 ? crumbsOf(here) : [];
+    bar.replaceChildren(...crumbs.flatMap((crumb, i) => {
+      const last = i === crumbs.length - 1;
+      const label = i === 1 ? driveName(crumb.path) ?? crumb.name : crumb.name;
+      const step = h("button", { className: `crumb ${last ? "last" : ""}`, onclick: () => { if (!last || chosen.length) go(crumb.path); } },
+        glyph(i === 0 ? "desktop" : i === 1 ? "drive" : "folder", 12), h("span", { textContent: label }));
+      if (!last || chosen.length !== 1) dropTarget(step, crumb.path);
+      return last ? [step] : [step, h("span", { className: "sep" }, glyph("chevron", 9))];
+    }));
+  }
+  bar.scrollLeft = bar.scrollWidth; // a long path shows its end
+  const status = $("status");
+  status.hidden = !S.settings.finder.showStatusBar;
+  if (status.hidden) return;
+  if (chosen.length) {
+    const bytes = chosen.filter((e) => !e.isDir).reduce((sum, e) => sum + e.size, 0);
+    status.textContent = `${chosen.length} of ${plural(entries.length, "item")} selected${bytes ? `, ${fmtSize(bytes)}` : ""}`;
+  } else if (t.mode === "search") {
+    status.textContent = `${plural(entries.length, "result")}${t.listing?.complete === false ? " (more not shown)" : ""}`;
+  } else {
+    status.textContent = `${plural(entries.length, "item")}${t.listing?.free != null ? `, ${fmtSize(t.listing.free)} available` : ""}`;
+  }
+}
+
+function render() {
+  const t = tab();
+  if (!t) return;
+  renderToolbar(t);
+  renderTabs();
+  renderSide();
+  renderStage(t);
+  renderFooter(t);
+  win.setTitle(`${titleOf(t)}`).catch(() => {});
+  kit.glass.sync();
+}
+
+// ---- tabs, views --------------------------------------------------------------------------------------
+
+async function switchTab(i) {
+  closeQuickLook();
+  S.at = i;
+  $("search").value = tab().mode === "search" ? tab().query : "";
+  render();
+  load(tab(), { silent: true });
+}
+
+async function newTab(path) {
+  const t = makeTab(path ?? tab().path ?? "", tab().view);
+  S.tabs.splice(S.at + 1, 0, t);
+  S.at += 1;
+  $("search").value = "";
+  await load(t);
+}
+
+function closeTab(i) {
+  if (S.tabs.length === 1) { win.close(); return; }
+  S.tabs.splice(i, 1);
+  S.at = i < S.at ? S.at - 1 : Math.min(S.at, S.tabs.length - 1);
+  $("search").value = tab().mode === "search" ? tab().query : "";
+  render();
+}
+
+async function setView(view) {
+  const t = tab();
+  if (t.view === view) return;
+  closeQuickLook();
+  t.view = view;
+  if (view === "columns") {
+    const entry = focused();
+    t.trail = entry && t.listing?.entries.some((e) => e.path === entry.path) ? [entry.path] : [];
+    await rebuildColumns(t);
+  }
+  render();
+}
+
+// ---- search ------------------------------------------------------------------------------------------
+
+let searchTimer = 0;
+function onSearchInput() {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(runSearch, 280);
+}
+
+async function runSearch() {
+  const t = tab();
+  const text = $("search").value.trim();
+  if (!text) { await endSearch(); return; }
+  if (t.mode !== "search") {
+    if (!t.path) return;
+    t.root = t.mode === "folder" ? t.path : t.root;
+    t.trail = [];
+    t.selection = new Set();
+  }
+  t.mode = "search";
+  t.query = text;
+  await load(t);
+}
+
+async function endSearch() {
+  const t = tab();
+  clearTimeout(searchTimer);
+  invoke("finder_search_cancel").catch(() => {});
+  $("search").value = "";
+  if (t.mode !== "search") return;
+  t.mode = "folder";
+  t.query = "";
+  t.path = t.root;
+  await load(t);
+}
+
+// ---- keyboard ------------------------------------------------------------------------------------------
+
+function onKey(e) {
+  if (S.renaming || e.target.closest?.(".sheet")) return;
+  const field = e.target.matches?.("input, textarea, select");
+  const ctrl = e.ctrlKey || e.metaKey;
+  if (field) {
+    // Typing in the search field (or a pop-up) is the field's own business, except these.
+    if (e.target.id === "search") {
+      if (e.key === "Escape") { e.preventDefault(); endSearch().then(() => $("stage").focus()); }
+      else if (e.key === "Enter") { e.preventDefault(); clearTimeout(searchTimer); runSearch(); }
+      else if (e.key === "ArrowDown") { e.preventDefault(); $("stage").focus(); }
+    }
+    return;
+  }
+  const key = e.key;
+  const t = tab();
+  const handled = (fn) => { e.preventDefault(); fn(); };
+  if (ctrl && e.shiftKey && key.toLowerCase() === "n") return handled(newFolder);
+  if (ctrl && e.shiftKey && key.toLowerCase() === "g") return handled(goToSheet);
+  if (ctrl && e.shiftKey && key === ".") return handled(() => invoke("settings_set", { path: "finder.showHidden", value: !S.settings.finder.showHidden }));
+  if (ctrl && key.toLowerCase() === "n") return handled(() => invoke("finder_open_window", { path: t.path || null }));
+  if (ctrl && key.toLowerCase() === "t") return handled(() => newTab());
+  if (ctrl && key.toLowerCase() === "w") return handled(() => closeTab(S.at));
+  if (ctrl && key === "Tab") return handled(() => switchTab((S.at + (e.shiftKey ? S.tabs.length - 1 : 1)) % S.tabs.length));
+  if (ctrl && key.toLowerCase() === "f") return handled(() => { $("search").focus(); $("search").select(); });
+  if (ctrl && key.toLowerCase() === "a") return handled(selectAll);
+  if (ctrl && key.toLowerCase() === "c") return handled(() => copy(false));
+  if (ctrl && key.toLowerCase() === "x") return handled(() => copy(true));
+  if (ctrl && key.toLowerCase() === "v") return handled(paste);
+  if (ctrl && key.toLowerCase() === "d") return handled(duplicate);
+  if (ctrl && key.toLowerCase() === "z") return handled(undo);
+  if (ctrl && key.toLowerCase() === "i") return handled(() => focused() && showInfo(focused()));
+  if (ctrl && key.toLowerCase() === "r") return handled(() => load(t));
+  if (ctrl && key.toLowerCase() === "o") return handled(() => selected().forEach(open));
+  if (ctrl && /^[1-4]$/.test(key)) return handled(() => setView(VIEWS[Number(key) - 1][0]));
+  if (ctrl && key === "ArrowUp") return handled(up);
+  if (ctrl && key === "ArrowDown") return handled(() => selected().forEach(open));
+  if (ctrl && key === "Backspace") return handled(trash);
+  if (e.altKey && key === "ArrowLeft") return handled(back);
+  if (e.altKey && key === "ArrowRight") return handled(forward);
+  if (e.altKey && key === "ArrowUp") return handled(up);
+  if (ctrl || e.altKey) return;
+  if (key === "Escape") {
+    return handled(() => {
+      if (menuOpen()) closeMenu();
+      else if (ql.isOpen) ql.close();
+      else if (t.mode === "search") endSearch();
+      else clearSelection();
+    });
+  }
+  if (key === " ") return handled(toggleQuickLook);
+  if (key === "Enter" || key === "F2") return handled(() => { const items = selected(); if (items.length === 1) beginRename(items[0].path); });
+  if (key === "Delete") return handled(trash);
+  if (key === "Backspace") return handled(back);
+  if (key.startsWith("Arrow")) return handled(() => arrow(key, e.shiftKey));
+  if (key === "Home" || key === "End") {
+    return handled(() => { const entries = t.listing?.entries ?? []; const entry = key === "Home" ? entries[0] : entries.at(-1); if (entry) { select(entry.path); reveal(entry.path); } });
+  }
+  if (key.length === 1 && key !== " ") typeAhead(key);
+}
+
+// ---- start --------------------------------------------------------------------------------------------
+
+const dark = window.matchMedia("(prefers-color-scheme: dark)");
+function applyTheme() {
+  const mode = S.settings.appearance.mode;
+  document.documentElement.dataset.theme = mode === "dark" || (mode === "auto" && dark.matches) ? "dark" : "light";
+  document.documentElement.style.setProperty("--accent", S.settings.appearance.accentColor);
+}
+
+let listingPrefs = "";
+const prefsOf = (s) => `${s.finder.showHidden}|${s.finder.foldersOnTop}`;
+
+// Hidden files and the folder order change what the backend returns; everything else is only drawing.
+function onSettings(next) {
+  S.settings = next;
+  applyTheme();
+  const prefs = prefsOf(next);
+  if (prefs !== listingPrefs) { listingPrefs = prefs; for (const t of S.tabs) t.sig = ""; load(tab()); }
+  else render();
+}
+
+function buildChrome() {
+  $("lights").append(kit.trafficLights({ close: () => win.close(), minimize: () => win.minimize(), zoom: () => win.toggleMaximize() }));
+  $("back").append(glyph("back", 16));
+  $("fwd").append(glyph("forward", 16));
+  $("back").onclick = back;
+  $("fwd").onclick = forward;
+  for (const [key, label] of VIEWS) {
+    const button = h("button", { title: `as ${label}`, onclick: () => setView(key) }, glyph(key, 16));
+    button.dataset.view = key;
+    $("views").append(button);
+  }
+  for (const [key, label] of SORTS) $("sort").append(h("option", { value: key, textContent: label }));
+  for (const [key, label] of GROUPS) $("group").append(h("option", { value: key, textContent: key === "none" ? "Group: None" : `Group: ${label}` }));
+  $("sort").onchange = (e) => { const t = tab(); t.sort = { key: e.target.value, ascending: true }; load(t); };
+  $("group").onchange = (e) => { const t = tab(); t.group = e.target.value; load(t); };
+  $("search").addEventListener("input", onSearchInput);
+  $("search").before(glyph("search", 14));
+  $("up").onclick = up;
+  $("up").append(glyph("up", 16));
+  $("sort").title = "Sort By";
+  $("group").title = "Group By";
+}
+
+async function start() {
+  S.settings = await invoke("settings_get");
+  listingPrefs = prefsOf(S.settings);
+  applyTheme();
+  const [places, tags, path] = await Promise.all([invoke("finder_places"), invoke("finder_tags"), invoke("finder_start")]);
+  S.places = places;
+  S.tags = tags;
+  S.tabs.push(makeTab(path));
+  buildChrome();
+  wireStage();
+  addEventListener("keydown", onKey);
+  await load(tab());
+  render();
+  $("stage").focus();
+  kit.glass.attach(invoke);
+  listen("settings:all", (event) => onSettings(event.payload));
+  dark.addEventListener("change", () => invoke("settings_get").then((s) => { S.settings = s; applyTheme(); }));
+  // Folders are watched by looking again every few seconds while the window is in front.
+  setInterval(() => {
+    const t = tab();
+    if (document.hasFocus() && t.mode === "folder" && !S.renaming && !menuOpen() && !S.dragging) load(t, { silent: true });
+  }, 2500);
+  addEventListener("pointerdown", (e) => { if (!e.target.closest?.(".menu") && !e.target.closest?.("input, select, textarea")) $("stage").focus({ preventScroll: true }); });
+}
+
+start().catch((error) => { document.body.textContent = `Finder failed to start: ${error}`; });

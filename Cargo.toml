@@ -8,6 +8,7 @@ members = [
     "crates/macify-menubar",
     "crates/macify-switcher",
     "crates/macify-spaces",
+    "crates/macify-files",
     "crates/macify-compositor",
     "crates/macify-island",
     "app/src-tauri",
@@ -28,6 +29,7 @@ macify-dock = { path = "crates/macify-dock" }
 macify-menubar = { path = "crates/macify-menubar" }
 macify-switcher = { path = "crates/macify-switcher" }
 macify-spaces = { path = "crates/macify-spaces" }
+macify-files = { path = "crates/macify-files" }
 macify-compositor = { path = "crates/macify-compositor" }
 macify-island = { path = "crates/macify-island" }
 
@@ -71,6 +73,7 @@ features = [
     "Win32_Media_Audio_Endpoints",
     "Win32_Security",
     "Win32_Storage_EnhancedStorage",
+    "Win32_Storage_FileSystem",
     "Win32_Storage_Packaging_Appx",
     "Win32_System_Com",
     "Win32_System_DataExchange",

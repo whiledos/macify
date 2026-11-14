@@ -48,6 +48,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &PredefinedMenuItem::separator(app)?,
             &check("open_at_login", "Open at login", s.general.open_at_login)?,
             &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "finder", "Finder", true, None::<&str>)?,
             &MenuItem::with_id(app, "settings", "Settings\u{2026}", true, None::<&str>)?,
             &MenuItem::with_id(app, "glass_lab", "Glass Lab", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
@@ -88,6 +89,7 @@ fn on_menu(app: &AppHandle, id: &str) {
     }
     match id {
         "quit" => app.exit(0),
+        "finder" => crate::finder::show(app),
         "settings" => open_settings(app, None),
         "glass_lab" => open_glass_lab(app),
         "hide_idle" => drop(settings::update(|s| s.island.hide_idle = !s.island.hide_idle)),

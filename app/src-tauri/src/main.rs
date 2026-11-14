@@ -7,6 +7,7 @@
 #![windows_subsystem = "windows"]
 
 mod commands;
+mod finder;
 mod tray;
 
 use std::sync::{
@@ -111,8 +112,13 @@ fn run() -> Result<(), String> {
             tray::build(&handle)?;
             let opener = handle.clone();
             macify_compositor::set_settings_opener(move |panel| tray::open_settings(&opener, Some(panel)));
+            let finder = handle.clone();
+            macify_compositor::set_finder_opener(move || finder::show(&finder));
             if std::env::var_os("MACIFY_OPEN_SETTINGS").is_some() {
                 tray::open_settings(&handle, None);
+            }
+            if std::env::var_os("MACIFY_OPEN_FINDER").is_some() {
+                finder::open(&handle, std::env::var("MACIFY_OPEN_FINDER").ok().filter(|path| path.len() > 1));
             }
             // Developer aid: open the Glass Lab straight away.
             if std::env::var_os("MACIFY_OPEN_GLASS_LAB").is_some() {
@@ -143,6 +149,31 @@ fn run() -> Result<(), String> {
             commands::settings_reset,
             commands::app_info,
             commands::open_settings,
+            finder::finder_open_window,
+            finder::finder_start,
+            finder::finder_places,
+            finder::finder_list,
+            finder::finder_tagged,
+            finder::finder_tags,
+            finder::finder_search,
+            finder::finder_search_cancel,
+            finder::finder_icon,
+            finder::finder_preview,
+            finder::finder_info,
+            finder::finder_open,
+            finder::finder_reveal,
+            finder::finder_rename,
+            finder::finder_new_folder,
+            finder::finder_copy,
+            finder::finder_move,
+            finder::finder_duplicate,
+            finder::finder_trash,
+            finder::finder_undo,
+            finder::finder_undo_label,
+            finder::finder_tag,
+            finder::finder_clipboard_set,
+            finder::finder_clipboard_get,
+            finder::finder_shell_menu,
         ])
         .build(tauri::generate_context!())
         .map_err(|error| format!("could not start the interface: {error}"))?
