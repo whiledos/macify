@@ -11,6 +11,7 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
 macify-core.workspace = true
 macify-winshell.workspace = true
 macify-glass.workspace = true

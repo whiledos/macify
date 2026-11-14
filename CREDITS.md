@@ -44,3 +44,10 @@ is the test oracle: the engine must render like it at default settings.
 
 Rust crates and their licences are listed by `cargo`; the full licence texts are collected for the
 installer in phase 11.
+
+## macOS icons
+
+`crates/macify-dock/assets/finder.png` and `apps.png` are the macOS 26 (Tahoe) Finder and Apps icons, taken from the
+GitHub repository zagnut531/macOS-26-Icons (PNGs exported from a Mac) and reduced to 256 px. They are Apple's artwork:
+this repository is private and the icons are for personal use; do not publish or redistribute them. If the project is ever
+released, replace them (the dock falls back to its own drawn tiles when the files are missing or unreadable).

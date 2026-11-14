@@ -87,6 +87,19 @@ fn updated_recents(recents: &[String], app: &str, pins: &[String], max: usize) -
     next.truncate(max);
     next
 }
+/// A bundled PNG as premultiplied BGRA pixels.
+fn embedded(bytes: &[u8]) -> Option<macify_winshell::apps::Pixels> {
+    let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).ok()?.to_rgba8();
+    let (width, height) = image.dimensions();
+    let mut data = Vec::with_capacity(image.as_raw().len());
+    for px in image.pixels() {
+        let [r, g, b, a] = px.0;
+        let premultiply = |c: u8| ((c as u32 * a as u32 + 127) / 255) as u8;
+        data.extend_from_slice(&[premultiply(b), premultiply(g), premultiply(r), a]);
+    }
+    Some(macify_winshell::apps::Pixels { width, height, data })
+}
+
 enum Kind {
     Finder,
     Start,
@@ -248,10 +261,16 @@ impl Dock {
             let lens = Lens::new(gfx, &canvas)?;
 
             let pins = apps::load_pins();
+            // The macOS 26 icons for Finder and Apps (see CREDITS.md); the drawn tiles are the fallback.
+            // A tile that fails to draw must not stop the dock from starting.
+            let finder_icon = embedded(include_bytes!("../assets/finder.png")).and_then(|pixels| tile::bake(gfx, Art::Bare(&pixels)).ok());
+            let apps_icon = embedded(include_bytes!("../assets/apps.png")).and_then(|pixels| tile::bake(gfx, Art::Bare(&pixels)).ok());
             let mut items = vec![
-                // A tile that fails to draw must not stop the dock from starting.
-                Item::new(Kind::Finder, "Finder".into(), tile::bake(gfx, Art::Finder).ok()),
-                Item::new(Kind::Start, "Apps".into(), Some(tile::bake(gfx, Art::Grid)?)),
+                Item::new(Kind::Finder, "Finder".into(), finder_icon.or_else(|| tile::bake(gfx, Art::Finder).ok())),
+                Item::new(Kind::Start, "Apps".into(), Some(match apps_icon {
+                    Some(icon) => icon,
+                    None => tile::bake(gfx, Art::Grid)?,
+                })),
             ];
             for pin in &pins {
                 items.push(Item::app(gfx, pin)?);
