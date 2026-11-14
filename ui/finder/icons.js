@@ -104,6 +104,13 @@ const G = {
   gallery: "M3 4h18v10H3zM4 17h4v3H4zM10 17h4v3h-4zM16 17h4v3h-4z",
   chevron: "M9 6l6 6-6 6",
   check: "M5 12l5 5 9-10",
+  tag: "M3 12.5V4h8.5l9 9-8.5 8.5zM7.5 8.5h.01",
+  compose: "M12 5H5v14h14v-7M18 3l3 3-9 9H9v-3z",
+  archive: "M4 5h16v4H4zM5 9v10h14V9M10 13h4",
+  folderplus: "M3 6h6l2 2h10v11H3zM12 11v6M9 14h6",
+  sidebar: "M3 5h18v14H3zM9 5v14",
+  sliders: "M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M6 14v6",
+  trashcan: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6",
 };
 
 export function glyph(name, size = 16) {

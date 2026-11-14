@@ -7,6 +7,11 @@ const h = (tag, props = {}, ...kids) => {
   return el;
 };
 
+if (typeof window !== "undefined") {
+  window.addEventListener("blur", () => document.body?.classList.add("inactive"));
+  window.addEventListener("focus", () => document.body?.classList.remove("inactive"));
+}
+
 export const formats = {
   plain: (v) => String(Math.round(v * 100) / 100),
   percent: (v) => `${Math.round(v * 100)}%`,
@@ -132,9 +137,22 @@ export const glass = (() => {
     const num = (name) => (el.dataset[name] ? Number(el.dataset[name]) : undefined);
     return { x: r.left, y: r.top, width: r.width, height: r.height, radius, variant: el.dataset.variant || "regular", frost: num("frost"), adapt: num("adapt"), opacity: Number(style.opacity) };
   });
+  // The opaque window colour is one layer (#glass-cutout) with a hole for every glass region, so the
+  // real glass under the transparent WebView shows through exactly there and nowhere else.
+  const rounded = (x, y, w, h, r) => {
+    r = Math.min(r, w / 2, h / 2);
+    return `M${x + r} ${y}H${x + w - r}A${r} ${r} 0 0 1 ${x + w} ${y + r}V${y + h - r}A${r} ${r} 0 0 1 ${x + w - r} ${y + h}H${x + r}A${r} ${r} 0 0 1 ${x} ${y + h - r}V${y + r}A${r} ${r} 0 0 1 ${x + r} ${y}Z`;
+  };
+  const cutout = (regions) => {
+    const layer = document.getElementById("glass-cutout");
+    if (!layer) return;
+    const holes = regions.filter((g) => g.width >= 1 && g.height >= 1 && g.opacity > 0).map((g) => rounded(g.x, g.y, g.width, g.height, g.radius)).join("");
+    layer.style.clipPath = `path(evenodd, "M0 0H${innerWidth}V${innerHeight}H0Z${holes}")`;
+  };
   const send = () => {
     queued = false;
     const regions = collect();
+    cutout(regions);
     const key = JSON.stringify(regions);
     if (key === last || !invoke) return;
     last = key;
@@ -143,6 +161,7 @@ export const glass = (() => {
   return {
     attach(invokeFn) {
       invoke = invokeFn;
+      // (the cutout is updated even where there is no compositor, as in the browser mock)
       window.addEventListener("resize", () => this.sync());
       setInterval(() => this.sync(), 1000);
       window.addEventListener("beforeunload", () => invoke("glass_set_regions", { regions: [] }));

@@ -518,13 +518,22 @@ impl Store {
     /// Open the store. A missing file is created from `initial` (the legacy import on the
     /// very first run); an unreadable one is kept as `settings.json.bad` and replaced by defaults.
     pub fn open(path: PathBuf, initial: impl FnOnce() -> Settings) -> Self {
-        let (settings, dirty) = match fs::read_to_string(&path) {
-            Ok(text) => match serde_json::from_str::<Settings>(&text) {
-                Ok(settings) => (settings.sanitized(), None),
-                Err(error) => {
-                    crate::log::error(format!("{} is unreadable ({error}); starting from defaults", path.display()));
+        let (settings, dirty) = match fs::read(&path) {
+            Ok(bytes) => match read_lenient(&decode(&bytes)) {
+                Some((settings, dropped)) => {
+                    if !dropped.is_empty() {
+                        crate::log::warn(format!("settings sections reset to defaults because they were unreadable: {}", dropped.join(", ")));
+                    }
+                    // A file from another build or an editor (BOM, missing sections) is rewritten clean.
+                    (settings.sanitized(), if dropped.is_empty() { None } else { Some(Instant::now()) })
+                }
+                None => {
+                    crate::log::error(format!("{} is unreadable; trying the last good copy", path.display()));
                     let _ = fs::rename(&path, path.with_extension("json.bad"));
-                    (Settings::default(), Some(Instant::now()))
+                    match fs::read(path.with_extension("json.bak")).ok().and_then(|bytes| read_lenient(&decode(&bytes))) {
+                        Some((settings, _)) => (settings.sanitized(), Some(Instant::now())),
+                        None => (Settings::default(), Some(Instant::now())),
+                    }
                 }
             },
             Err(_) => (initial().sanitized(), Some(Instant::now())),
@@ -632,11 +641,68 @@ impl Drop for Store {
     }
 }
 
+/// Text of a settings file: UTF-8 with or without a BOM, or UTF-16 (what some editors and old
+/// PowerShell scripts write).
+fn decode(bytes: &[u8]) -> String {
+    match bytes {
+        [0xFF, 0xFE, rest @ ..] => String::from_utf16_lossy(&rest.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect::<Vec<_>>()),
+        [0xFE, 0xFF, rest @ ..] => String::from_utf16_lossy(&rest.chunks_exact(2).map(|p| u16::from_be_bytes([p[0], p[1]])).collect::<Vec<_>>()),
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+/// `over` on top of `under`, object by object.
+fn merge(under: Value, over: Value) -> Value {
+    match (under, over) {
+        (Value::Object(mut under), Value::Object(over)) => {
+            for (key, value) in over {
+                let base = under.remove(&key).unwrap_or(Value::Null);
+                under.insert(key, if base.is_null() { value } else { merge(base, value) });
+            }
+            Value::Object(under)
+        }
+        (_, over) => over,
+    }
+}
+
+/// Read what can be read: every section that parses is kept, one that does not falls back to its
+/// defaults (and is listed). `None` only when the text is not a JSON object at all.
+fn read_lenient(text: &str) -> Option<(Settings, Vec<String>)> {
+    let Value::Object(file) = serde_json::from_str::<Value>(text).ok()? else { return None };
+    let mut accepted = serde_json::to_value(Settings::default()).ok()?;
+    let mut dropped = Vec::new();
+    for (key, section) in file {
+        let Some(base) = accepted.get(&key).cloned() else { continue }; // unknown to this build: kept by the writer
+        if key == "version" {
+            continue;
+        }
+        let mut trial = accepted.clone();
+        trial[&key] = merge(base, section);
+        if serde_json::from_value::<Settings>(trial.clone()).is_ok() {
+            accepted = trial;
+        } else {
+            dropped.push(key);
+        }
+    }
+    Some((serde_json::from_value(accepted).ok()?, dropped))
+}
+
 fn write_file(path: &Path, settings: &Settings) -> io::Result<()> {
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
     }
-    let text = serde_json::to_vec_pretty(settings).map_err(io::Error::other)?;
+    // Sections and fields this build does not know (written by a newer build) stay in the file,
+    // so running another build never costs a setting.
+    // (through text: an f32 turned into a Value directly would print as 0.4000000059604645)
+    let ours: Value = serde_json::from_str(&serde_json::to_string(settings).map_err(io::Error::other)?).map_err(io::Error::other)?;
+    let existing = fs::read(path).ok();
+    let kept = existing.as_deref().and_then(|bytes| serde_json::from_str::<Value>(&decode(bytes)).ok()).unwrap_or(Value::Null);
+    let merged = if kept.is_object() { merge(kept, ours) } else { ours };
+    let text = serde_json::to_vec_pretty(&merged).map_err(io::Error::other)?;
+    if existing.is_some() {
+        let _ = fs::copy(path, path.with_extension("json.bak"));
+    }
     let temporary = path.with_extension("json.tmp");
     fs::write(&temporary, text)?;
     fs::rename(&temporary, path)
@@ -811,6 +877,65 @@ mod tests {
         let store = Store::open(path.clone(), || unreachable!("file exists"));
         assert_eq!(store.get(), Settings::default());
         assert!(path.with_extension("json.bad").exists());
+    }
+
+    #[test]
+    fn a_file_with_a_bom_is_read_not_thrown_away() {
+        let path = scratch("bom");
+        fs::write(&path, b"\xEF\xBB\xBF{ \"dock\": { \"size\": 1.4 }, \"switcher\": { \"enabled\": true } }").unwrap();
+        let store = Store::open(path.clone(), || unreachable!("file exists"));
+        assert_eq!(store.get().dock.size, 1.4);
+        assert!(store.get().switcher.enabled);
+        assert!(!path.with_extension("json.bad").exists());
+    }
+
+    #[test]
+    fn a_utf16_file_is_read_too() {
+        let path = scratch("utf16");
+        let mut bytes = vec![0xFF, 0xFE];
+        bytes.extend("{ \"dock\": { \"size\": 1.2 } }".encode_utf16().flat_map(|u| u.to_le_bytes()));
+        fs::write(&path, bytes).unwrap();
+        assert_eq!(Store::open(path, || unreachable!()).get().dock.size, 1.2);
+    }
+
+    #[test]
+    fn one_broken_section_costs_only_that_section() {
+        let path = scratch("section");
+        fs::write(&path, r#"{ "dock": { "size": "huge" }, "finder": { "showHidden": true }, "tiling": { "enabled": true } }"#).unwrap();
+        let store = Store::open(path, || unreachable!());
+        assert_eq!(store.get().dock, DockSettings::default());
+        assert!(store.get().finder.show_hidden);
+        assert!(store.get().tiling.enabled);
+    }
+
+    #[test]
+    fn settings_of_a_newer_build_survive_being_saved_by_this_one() {
+        let path = scratch("newer");
+        fs::write(&path, r#"{ "dock": { "size": 1.3, "futureOption": 7 }, "futureSection": { "a": 1 } }"#).unwrap();
+        {
+            let store = Store::open(path.clone(), || unreachable!());
+            store.update(|s| s.dock.frost = 0.4);
+        }
+        let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["dock"]["futureOption"], 7);
+        assert_eq!(saved["futureSection"]["a"], 1);
+        assert_eq!(saved["dock"]["frost"], 0.4);
+        assert_eq!(saved["dock"]["size"], 1.3);
+    }
+
+    #[test]
+    fn a_totally_corrupt_file_falls_back_to_the_last_good_copy() {
+        let path = scratch("backup");
+        {
+            let store = Store::open(path.clone(), Settings::default);
+            store.update(|s| s.dock.size = 1.5);
+            store.flush().unwrap();
+            store.update(|s| s.dock.size = 1.6);
+            store.flush().unwrap(); // the first write is now settings.json.bak
+        }
+        fs::write(&path, "{ broken").unwrap();
+        let store = Store::open(path, || unreachable!());
+        assert_eq!(store.get().dock.size, 1.5);
     }
 
     #[test]

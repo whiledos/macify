@@ -518,6 +518,8 @@ impl Dock {
             self.zoom = if self.hover { 1.0 } else { 0.0 };
             self.zoom_velocity = 0.0;
         }
+        // "Show suggested and recent apps" changed: closed apps leave (or stay) right away.
+        self.settle();
         self.stale = true;
         if previous_size != self.size || was_autohide != self.settings.autohide {
             self.reserve_space();

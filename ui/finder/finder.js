@@ -38,6 +38,8 @@ const S = {
   typed: "",
   typedAt: 0,
   galleryToken: 0,
+  folded: new Set(),
+  sideHidden: false,
 };
 let seq = 0;
 const ql = new QuickLook(invoke);
@@ -45,6 +47,8 @@ const ql = new QuickLook(invoke);
 const tab = () => S.tabs[S.at];
 const app = {
   get tab() { return tab(); },
+  rows: (t) => flatRows(t),
+  isOpen: (t, path) => folderOpen(t, path),
   get settings() { return S.settings; },
   get cut() { return S.cut; },
   sortBy,
@@ -58,6 +62,7 @@ function makeTab(path, view) {
     id: ++seq, history: new History(path), path, root: path, mode: "folder", tag: null, query: "",
     view: view || S.settings.finder.defaultView, sort: { key: "name", ascending: true }, group: "none",
     listing: null, error: null, selection: new Set(), anchor: null, focus: null, trail: [], cols: [], colPreview: null, scroll: 0, sig: "",
+    open: new Set(), kids: new Map(),
   };
 }
 
@@ -98,7 +103,9 @@ async function load(t, { silent = false } = {}) {
     }
     listing = emptyListing();
   }
-  const sig = `${signature(listing)}|${t.error}`;
+  // folders that were open are read again (their contents may have changed)
+  if (t.mode === "folder" && t.view === "list" && t.open.size) await Promise.all([...t.open].map((k) => fetchKids(t, k)));
+  const sig = `${signature(listing)}|${t.error}|${[...t.kids.values()].map((l) => l.map((e) => `${e.path}${e.modified}${e.size}`).join()).join("/")}`;
   const changed = sig !== t.sig;
   t.sig = sig;
   t.listing = listing;
@@ -129,7 +136,7 @@ async function go(path, { record = true } = {}) {
   const t = tab();
   closeQuickLook();
   if (record) t.history.visit(path);
-  Object.assign(t, { path, root: path, mode: "folder", tag: null, query: "", trail: [], colPreview: null, scroll: 0, focus: null, anchor: null });
+  Object.assign(t, { path, root: path, mode: "folder", tag: null, query: "", trail: [], colPreview: null, scroll: 0, focus: null, anchor: null, open: new Set(), kids: new Map() });
   t.selection = new Set();
   $("search").value = "";
   await load(t);
@@ -169,8 +176,46 @@ const lookup = (t) => {
   for (const e of t.listing?.entries ?? []) all.set(e.path.toLowerCase(), e);
   for (const column of t.cols) for (const e of column.entries) all.set(e.path.toLowerCase(), e);
   if (t.colPreview) all.set(t.colPreview.path.toLowerCase(), t.colPreview);
+  for (const list of t.kids.values()) for (const e of list) all.set(e.path.toLowerCase(), e);
   return all;
 };
+
+// ---- folders opened in place (the disclosure triangles of the List view) -----------------------------
+
+const keyOf = (path) => path.toLowerCase();
+const folderOpen = (t, path) => t.open.has(keyOf(path));
+const kidsOf = (t, path) => t.kids.get(keyOf(path)) ?? [];
+
+// The rows the list shows, top to bottom, with their depth.
+function flatRows(t) {
+  const rows = [];
+  const walk = (entries, depth) => {
+    for (const entry of entries) {
+      rows.push({ entry, depth });
+      if (entry.isDir && folderOpen(t, entry.path)) walk(kidsOf(t, entry.path), depth + 1);
+    }
+  };
+  walk(t.listing?.entries ?? [], 0);
+  return rows;
+}
+const orderOf = (t) => (t.view === "list" && t.mode === "folder" ? flatRows(t).map((r) => r.entry) : t.listing?.entries ?? []);
+
+async function fetchKids(t, path) {
+  const inner = await invoke("finder_list", { path, groupBy: "none", ...arrangement(t) }).catch(() => null);
+  if (inner) t.kids.set(keyOf(path), inner.entries); else { t.open.delete(keyOf(path)); t.kids.delete(keyOf(path)); }
+}
+
+async function toggleFolder(path, force) {
+  const t = tab();
+  const open = force ?? !folderOpen(t, path);
+  if (open) { t.open.add(keyOf(path)); await fetchKids(t, path); } else {
+    // closing also closes what was open inside
+    for (const k of [...t.open]) if (k === keyOf(path) || k.startsWith(`${keyOf(path)}\\`)) t.open.delete(k);
+    for (const k of [...t.kids.keys()]) if (k.startsWith(`${keyOf(path)}\\`)) t.kids.delete(k);
+    for (const p of [...t.selection]) if (keyOf(p).startsWith(`${keyOf(path)}\\`)) t.selection.delete(p);
+  }
+  render();
+}
 const find = (path) => lookup(tab()).get(path.toLowerCase());
 const selected = () => [...tab().selection].map(find).filter(Boolean);
 const selectedPaths = () => selected().map((e) => e.path);
@@ -178,7 +223,7 @@ const focused = () => (tab().focus ? find(tab().focus) : null) || selected().at(
 
 function select(path, { extend = false, toggle = false } = {}) {
   const t = tab();
-  const order = (t.listing?.entries ?? []).map((e) => e.path);
+  const order = orderOf(t).map((e) => e.path);
   if (extend && t.anchor && order.includes(path)) {
     const a = order.indexOf(t.anchor), b = order.indexOf(path);
     t.selection = new Set(order.slice(Math.min(a, b), Math.max(a, b) + 1));
@@ -214,7 +259,7 @@ function clearSelection() {
 
 function selectAll() {
   const t = tab();
-  t.selection = new Set((t.listing?.entries ?? []).map((e) => e.path));
+  t.selection = new Set(orderOf(t).map((e) => e.path));
   t.focus = [...t.selection].at(-1) ?? null;
   selectionChanged();
 }
@@ -235,14 +280,31 @@ function reveal(path) {
 async function arrow(key, extend) {
   const t = tab();
   if (t.view === "columns") return columnsArrow(key);
-  const entries = t.listing?.entries ?? [];
+  const entries = orderOf(t);
   if (!entries.length) return;
+  if (t.view === "list" && (key === "ArrowLeft" || key === "ArrowRight")) return listHorizontal(key, entries);
   const step = { ArrowUp: t.view === "icons" ? -tilesPerRow() : -1, ArrowDown: t.view === "icons" ? tilesPerRow() : 1, ArrowLeft: t.view === "list" ? 0 : -1, ArrowRight: t.view === "list" ? 0 : 1 }[key];
   if (!step) return;
   const at = t.focus ? entries.findIndex((e) => e.path === t.focus) : -1;
   const next = at < 0 ? (step > 0 ? 0 : entries.length - 1) : Math.max(0, Math.min(entries.length - 1, at + step));
   select(entries[next].path, { extend });
   reveal(entries[next].path);
+}
+
+// Right opens the folder under the cursor (or steps into it), Left closes it (or goes to its parent).
+async function listHorizontal(key, entries) {
+  const t = tab();
+  const here = entries.find((e) => e.path === t.focus);
+  if (!here) return;
+  if (key === "ArrowRight" && here.isDir) {
+    if (!folderOpen(t, here.path)) return toggleFolder(here.path, true);
+    const first = kidsOf(t, here.path)[0];
+    if (first) { select(first.path); reveal(first.path); }
+  } else if (key === "ArrowLeft") {
+    if (here.isDir && folderOpen(t, here.path)) return toggleFolder(here.path, false);
+    const parent = entries.find((e) => e.isDir && folderOpen(t, e.path) && kidsOf(t, e.path).some((k) => k.path === here.path));
+    if (parent) { select(parent.path); reveal(parent.path); }
+  }
 }
 
 async function columnsArrow(key) {
@@ -549,6 +611,8 @@ function wireStage() {
 
   stage.addEventListener("click", (e) => {
     if (S.renaming) return;
+    const disc = e.target.closest?.(".disc");
+    if (disc) { toggleFolder(disc.closest(".item").dataset.path); return; }
     const el = itemOf(e), entry = entryOf(el);
     if (!entry) { if (!e.target.closest(".th, .inspector")) clearSelection(); return; }
     if (tab().view === "columns") { colClick(columnOf(el), entry); return; }
@@ -642,10 +706,13 @@ function titleOf(t) {
 function renderToolbar(t) {
   $("back").disabled = !t.history.canBack;
   $("fwd").disabled = !t.history.canForward;
-  $("title").replaceChildren(glyph(t.mode === "tag" ? "pictures" : t.mode === "search" ? "search" : "folder", 15), h("span", { textContent: titleOf(t) }));
+  $("title").replaceChildren(h("span", { textContent: titleOf(t) }));
   for (const button of $("views").children) button.setAttribute("aria-pressed", String(button.dataset.view === t.view));
-  $("sort").value = t.sort.key;
-  $("group").value = t.group;
+  document.body.classList.toggle("no-side", S.sideHidden);
+  $("act-trash").disabled = !t.selection.size;
+  $("act-dup").disabled = !t.selection.size;
+  $("act-tag").disabled = !t.selection.size;
+  $("act-new").disabled = !(t.mode === "folder" && t.path);
   $("search").disabled = !t.path && t.mode === "folder";
   $("search").placeholder = t.mode === "search" || t.path ? "Search" : "";
 }
@@ -682,7 +749,14 @@ function renderSide() {
     Object.assign(button.dataset, extra);
     return button;
   };
-  const section = (title, rows) => (rows.length ? [h("div", { className: "side-title", textContent: title }), ...rows] : []);
+  // a section header with a chevron that folds the section, as in the macOS sidebar
+  const section = (title, rows) => {
+    if (!rows.length) return [];
+    const folded = S.folded.has(title);
+    const head = h("button", { className: `side-title ${folded ? "folded" : ""}`, onclick: () => { if (S.folded.has(title)) S.folded.delete(title); else S.folded.add(title); renderSide(); kit.glass.sync(); } },
+      h("span", { textContent: title }), h("span", { className: "fold" }, glyph("chevron", 10)));
+    return folded ? [head] : [head, ...rows];
+  };
   const thisPc = { name: "This PC", path: "", icon: "desktop" };
   nav.replaceChildren(
     ...section("Favorites", S.places.favorites.map((p) => row(p))),
@@ -912,7 +986,7 @@ function onSettings(next) {
 }
 
 function buildChrome() {
-  $("lights").append(kit.trafficLights({ close: () => win.close(), minimize: () => win.minimize(), zoom: () => win.toggleMaximize() }));
+  $("lights").prepend(kit.trafficLights({ close: () => win.close(), minimize: () => win.minimize(), zoom: () => win.toggleMaximize() }));
   $("back").append(glyph("back", 16));
   $("fwd").append(glyph("forward", 16));
   $("back").onclick = back;
@@ -922,16 +996,25 @@ function buildChrome() {
     button.dataset.view = key;
     $("views").append(button);
   }
-  for (const [key, label] of SORTS) $("sort").append(h("option", { value: key, textContent: label }));
-  for (const [key, label] of GROUPS) $("group").append(h("option", { value: key, textContent: key === "none" ? "Group: None" : `Group: ${label}` }));
-  $("sort").onchange = (e) => { const t = tab(); t.sort = { key: e.target.value, ascending: true }; load(t); };
-  $("group").onchange = (e) => { const t = tab(); t.group = e.target.value; load(t); };
+  // the actions capsule, as in the macOS toolbar
+  $("act-new").append(glyph("folderplus", 18));
+  $("act-trash").append(glyph("trashcan", 18));
+  $("act-dup").append(glyph("archive", 18));
+  $("act-tag").append(glyph("tag", 18));
+  $("act-opts").append(glyph("sliders", 18));
+  $("act-new").onclick = newFolder;
+  $("act-trash").onclick = trash;
+  $("act-dup").onclick = duplicate;
+  $("act-tag").onclick = () => {
+    const items = selected();
+    const r = $("act-tag").getBoundingClientRect();
+    if (items.length) showMenu(r.left, r.bottom + 6, [tagDots(items)]);
+  };
+  $("act-opts").onclick = () => { const r = $("act-opts").getBoundingClientRect(); showMenu(Math.min(r.left, innerWidth - 240), r.bottom + 6, viewMenu()); };
+  $("side-toggle").append(glyph("sidebar", 18));
+  $("side-toggle").onclick = () => { S.sideHidden = !S.sideHidden; render(); };
   $("search").addEventListener("input", onSearchInput);
   $("search").before(glyph("search", 14));
-  $("up").onclick = up;
-  $("up").append(glyph("up", 16));
-  $("sort").title = "Sort By";
-  $("group").title = "Group By";
 }
 
 async function start() {

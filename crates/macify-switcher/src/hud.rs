@@ -206,7 +206,7 @@ impl Hud {
         let size = [self.canvas.width as f32, self.canvas.height as f32];
         // The panel carries text, so its glass follows the appearance instead of the backdrop.
         let scene = Scene::new(size, dpi, look).with(
-            Shape::rounded([size[0] / 2.0, size[1] / 2.0], [l.panel_w / 2.0, l.panel_h / 2.0], 30.0 * dpi).frost(0.75).adapt(0.0),
+            Shape::rounded([size[0] / 2.0, size[1] / 2.0], [l.panel_w / 2.0, l.panel_h / 2.0], 38.0 * dpi).frost(0.5).adapt(0.0),
         );
         self.lens.draw(gfx, capture, &self.canvas, self.area, &scene)?;
         let tone = if self.dark { 1.0 } else { 0.0 };
@@ -217,14 +217,14 @@ impl Hud {
                 let (tx, ty) = l.tile_origin(index);
                 let (left, top) = (margin + tx, margin + ty);
                 if index == self.selected {
-                    dc.FillRoundedRectangle(
-                        &D2D1_ROUNDED_RECT {
-                            rect: rect(left + 4.0 * dpi, top + 4.0 * dpi, left + l.tile - 4.0 * dpi, top + l.tile - 4.0 * dpi),
-                            radiusX: 22.0 * dpi,
-                            radiusY: 22.0 * dpi,
-                        },
-                        gfx.ink(color(tone, tone, tone, if self.dark { 0.22 } else { 0.12 })),
-                    );
+                    // The selected app sits on a lighter glass plate with a thin rim, as in Tahoe.
+                    let plate = D2D1_ROUNDED_RECT {
+                        rect: rect(left + 3.0 * dpi, top + 3.0 * dpi, left + l.tile - 3.0 * dpi, top + l.tile - 3.0 * dpi),
+                        radiusX: 24.0 * dpi,
+                        radiusY: 24.0 * dpi,
+                    };
+                    dc.FillRoundedRectangle(&plate, gfx.ink(color(tone, tone, tone, if self.dark { 0.20 } else { 0.11 })));
+                    dc.DrawRoundedRectangle(&plate, gfx.ink(color(tone, tone, tone, if self.dark { 0.30 } else { 0.16 })), 1.0 * dpi, None);
                 }
                 let side = l.icon;
                 let (ix, iy) = (left + (l.tile - side) / 2.0, top + (l.tile - side) / 2.0);
@@ -247,7 +247,10 @@ impl Hud {
                 }
             }
             let (text, extent) = &caption;
-            let center = margin + l.panel_w / 2.0;
+            // The name hangs under the selected icon (not the middle of the panel), kept inside the panel.
+            let (sx, _) = l.tile_origin(self.selected);
+            let reach = extent.X / 2.0 + l.pad * 0.5;
+            let center = (margin + sx + l.tile / 2.0).clamp(margin + reach.min(l.panel_w / 2.0), margin + l.panel_w - reach.min(l.panel_w / 2.0));
             let y = margin + l.pad + l.rows as f32 * l.tile + (l.label - extent.Y) / 2.0 - 4.0 * dpi;
             dc.DrawTextLayout(Vector2::new(center - extent.X / 2.0, y), text, gfx.ink(color(tone, tone, tone, 0.95)), D2D1_DRAW_TEXT_OPTIONS_NONE);
             Ok(())

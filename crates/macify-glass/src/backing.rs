@@ -82,6 +82,8 @@ pub struct GlassBacking {
     regions: Vec<Region>,
     scale: f32,
     stale: bool,
+    /// When this backing last drew: capture changes that arrive right after are its own echo.
+    drawn_at: std::time::Instant,
     shown: bool,
     _guard: SurfaceGuard,
 }
@@ -136,6 +138,7 @@ impl GlassBacking {
                 regions: Vec::new(),
                 scale: 1.0,
                 stale: true,
+                drawn_at: std::time::Instant::now(),
                 shown: false,
                 _guard: guard,
             })
@@ -216,7 +219,12 @@ impl GlassBacking {
 
     /// A capture frame arrived: anything that changed behind the glass needs a redraw.
     pub fn frame(&mut self, dirty: &[RECT], own: &[RECT]) {
-        if let (true, _) = sift(dirty, own, self.area) {
+        let (foreign, echo) = sift(dirty, own, self.area);
+        // A change inside our own area is normally the echo of our own drawing. But what lies behind
+        // the window can change there too (a video, a clock), and it must show in the glass: so a change
+        // that arrives a while after our last frame counts as real. Static scenes stay at rest; a moving
+        // one is followed at about 14 frames a second.
+        if foreign || (echo && self.drawn_at.elapsed() > ECHO_WINDOW) {
             self.stale = true;
         }
     }
@@ -237,11 +245,15 @@ impl GlassBacking {
             return Ok(false);
         };
         self.stale = false;
+        self.drawn_at = std::time::Instant::now();
         lens.draw(gfx, capture, canvas, self.area, &scene)?;
         canvas.present(0)?;
         Ok(true)
     }
 }
+
+/// Changes inside a backing's area that come sooner than this after its own frame are its echo.
+const ECHO_WINDOW: std::time::Duration = std::time::Duration::from_millis(70);
 
 impl Drop for GlassBacking {
     fn drop(&mut self) {

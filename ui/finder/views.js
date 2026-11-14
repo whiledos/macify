@@ -55,22 +55,36 @@ export function renderList(app, tab, host) {
   const head = h("div", { className: "list-head" });
   for (const [key, label] of [["name", "Name"], ["modified", "Date Modified"], ["size", "Size"], ["kind", "Kind"]]) {
     const on = tab.sort.key === key;
-    head.append(h("button", { className: `th th-${key}`, onclick: () => app.sortBy(key) },
-      label, on ? h("span", { className: "sorted" }, glyph(tab.sort.ascending ? "up" : "down", 11)) : null));
+    const th = h("button", { className: `th th-${key}`, onclick: () => app.sortBy(key) },
+      label, on ? h("span", { className: "sorted" }, glyph(tab.sort.ascending ? "up" : "down", 11)) : null);
+    if (on) th.dataset.on = "1";
+    head.append(th);
   }
   const body = h("div", { className: "list-body" });
-  for (const section of sections(tab.listing)) {
-    if (section.title) body.append(h("div", { className: "group-head" }, section.title, h("span", { className: "count", textContent: String(section.items.length) })));
-    for (const entry of section.items) {
-      const row = item(app, entry, "lrow");
-      const nameCell = h("span", { className: "c-name" }, icon(entry, 32, false), nameOf(app, entry), tagDots(entry));
-      if (tab.mode === "search") nameCell.append(h("span", { className: "where", textContent: parentOf(entry.path) }));
-      row.append(
-        nameCell,
-        h("span", { className: "c-mod", textContent: fmtDate(entry.modified) }),
-        h("span", { className: "c-size", textContent: entry.isDir && !isDrive(entry) ? "--" : fmtSize(entry.size) }),
-        h("span", { className: "c-kind", textContent: entry.kind }));
-      body.append(row);
+  let count = 0;
+  const emit = (entry, depth) => {
+    const row = item(app, entry, "lrow");
+    if (count++ % 2) row.classList.add("alt");
+    // a triangle for folders that can be opened in place (not in search results, not drives)
+    const expandable = entry.isDir && !isDrive(entry) && tab.mode === "folder";
+    const open = expandable && app.isOpen(tab, entry.path);
+    const disc = expandable ? h("button", { className: `disc ${open ? "open" : ""}`, tabIndex: -1 }, glyph("chevron", 10)) : h("span", { className: "disc none" });
+    const nameCell = h("span", { className: "c-name" }, disc, icon(entry, 32, false), nameOf(app, entry), tagDots(entry));
+    nameCell.style.paddingLeft = `${6 + depth * 18}px`;
+    if (tab.mode === "search") nameCell.append(h("span", { className: "where", textContent: parentOf(entry.path) }));
+    row.append(
+      nameCell,
+      h("span", { className: "c-mod", textContent: fmtDate(entry.modified) }),
+      h("span", { className: "c-size", textContent: entry.isDir && !isDrive(entry) ? "--" : fmtSize(entry.size) }),
+      h("span", { className: "c-kind", textContent: entry.kind }));
+    body.append(row);
+  };
+  if (tab.mode === "folder" && !tab.listing.groups.length) {
+    for (const { entry, depth } of app.rows(tab)) emit(entry, depth);
+  } else {
+    for (const section of sections(tab.listing)) {
+      if (section.title) body.append(h("div", { className: "group-head" }, section.title, h("span", { className: "count", textContent: String(section.items.length) })));
+      for (const entry of section.items) emit(entry, 0);
     }
   }
   host.append(head, body);
