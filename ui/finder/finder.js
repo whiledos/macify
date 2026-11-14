@@ -849,7 +849,7 @@ async function newTab(path) {
 }
 
 function closeTab(i) {
-  if (S.tabs.length === 1) { win.close(); return; }
+  if (S.tabs.length === 1) { kit.closeWindow(win); return; }
   S.tabs.splice(i, 1);
   S.at = i < S.at ? S.at - 1 : Math.min(S.at, S.tabs.length - 1);
   $("search").value = tab().mode === "search" ? tab().query : "";
@@ -990,7 +990,7 @@ function onSettings(next) {
 }
 
 function buildChrome() {
-  $("lights").prepend(kit.trafficLights({ close: () => win.close(), minimize: () => win.minimize(), zoom: () => win.toggleMaximize() }));
+  $("lights").prepend(kit.trafficLights({ close: () => kit.closeWindow(win), minimize: () => win.minimize(), zoom: () => win.toggleMaximize() }));
   $("back").append(glyph("back", 16));
   $("fwd").append(glyph("forward", 16));
   $("back").onclick = back;

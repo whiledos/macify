@@ -31,6 +31,17 @@ body { transform-origin: 50% 45%; animation: win-in 280ms var(--spring) both; }
 .alert, .sheet { animation: pop-in 320ms var(--spring) both; }
 .toast { animation: rise-in 260ms var(--spring) both; }
 
+/* ... and leave the same way: quicker than they arrive */
+@keyframes win-out { to { opacity: 0; transform: scale(0.97); } }
+@keyframes menu-out { to { opacity: 0; transform: scale(0.96); } }
+@keyframes fade-out { to { opacity: 0; } }
+@keyframes pop-away { to { opacity: 0; transform: scale(0.94); } }
+body.closing { animation: win-out 150ms ease-in both; }
+.menu.out { animation: menu-out 120ms ease-in both; pointer-events: none; }
+.scrim.out { animation: fade-out 160ms ease both; pointer-events: none; }
+.scrim.out .alert, .scrim.out .sheet { animation: pop-away 160ms ease-in both; }
+.toast.out { opacity: 0; }
+
 /* controls respond to the pointer */
 button, .item, .side-item, .tab, .hit, .chip { transition: background-color var(--quick) ease, color var(--quick) ease, transform 140ms var(--smooth), opacity var(--quick) ease; }
 .pill button:active, .plain:active, .push:active, .chip:active, .tab-new:active { transform: scale(0.93); }

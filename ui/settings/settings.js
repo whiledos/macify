@@ -154,7 +154,7 @@ async function start() {
   settings = await invoke("settings_get");
   applyTheme();
   applyLanguage();
-  $("lights").append(kit.trafficLights({ close: () => win.close(), minimize: () => win.minimize(), zoom: () => win.toggleMaximize() }));
+  $("lights").append(kit.trafficLights({ close: () => kit.closeWindow(win), minimize: () => win.minimize(), zoom: () => win.toggleMaximize() }));
   $("search").addEventListener("input", (e) => { query = e.target.value.trim(); render(); });
   const from = location.hash.slice(1);
   if (panels.some((p) => p.id === from)) current = from;

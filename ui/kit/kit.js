@@ -109,7 +109,7 @@ export function button({ text, kind = "", onClick }) {
 // A modal alert (sheet). Resolves with the label of the pressed button.
 export function alert({ title, message, buttons = [["OK", "default"]] }) {
   return new Promise((resolve) => {
-    const done = (label) => { scrim.remove(); resolve(label); };
+    const done = (label) => { scrim.classList.add("out"); setTimeout(() => scrim.remove(), 170); resolve(label); };
     // two buttons sit side by side (Cancel left, the default one right); more are stacked, default on top
     const row = buttons.length <= 2;
     const ordered = row ? buttons : [...buttons].reverse();
@@ -119,6 +119,12 @@ export function alert({ title, message, buttons = [["OK", "default"]] }) {
         h("div", { className: row ? "buttons row" : "buttons" }, ordered.map(([label, kind]) => h("button", { className: `push ${kind || ""}`, textContent: label, onclick: () => done(label) })))));
     document.body.append(scrim);
   });
+}
+
+// the window shrinks and fades before it is really closed
+export function closeWindow(win) {
+  document.body.classList.add("closing");
+  setTimeout(() => win.close(), 150);
 }
 
 export function trafficLights({ close, minimize, zoom }) {

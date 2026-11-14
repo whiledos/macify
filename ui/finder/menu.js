@@ -13,9 +13,17 @@ const h = (tag, props = {}, ...kids) => {
 let root = null;
 let stopListening = null;
 
+// a menu fades and shrinks away instead of vanishing
+const leave = (el) => {
+  if (!el || el.classList.contains("out")) return;
+  el.classList.add("out");
+  setTimeout(() => el.remove(), 130);
+};
+
 export function closeMenu() {
-  root?.remove();
+  const old = root;
   root = null;
+  leave(old);
   stopListening?.();
   stopListening = null;
 }
@@ -25,6 +33,9 @@ export const menuOpen = () => !!root;
 function build(items, level, close) {
   const box = h("div", { className: "menu", role: "menu" });
   box.addEventListener("contextmenu", (e) => e.preventDefault());
+  // only one flyout of a menu is open at a time: entering another row closes the others
+  const closers = [];
+  const closeOthers = (own) => closers.forEach((c) => { if (c !== own) c(); });
   for (const item of items) {
     if (item.separator) { box.append(h("div", { className: "mi-sep" })); continue; }
     if (item.dots) {
@@ -45,6 +56,7 @@ function build(items, level, close) {
     if (item.sub) {
       let flyout = null;
       const openSub = () => {
+        closeOthers(closeSub);
         if (flyout) return;
         flyout = build(item.sub, level + 1, close);
         flyout.classList.add("sub");
@@ -55,13 +67,14 @@ function build(items, level, close) {
         flyout.style.top = `${Math.min(r.top - 5, innerHeight - f.height - 6)}px`;
         row._flyout = flyout;
       };
-      const closeSub = () => { flyout?.remove(); flyout = null; };
+      const closeSub = () => { leave(flyout); flyout = null; };
+      closers.push(closeSub);
       row.addEventListener("mouseenter", openSub);
       row.addEventListener("click", openSub);
       box.addEventListener("mouseleave", (e) => { if (!(e.relatedTarget instanceof Node) || !flyout?.contains(e.relatedTarget)) closeSub(); });
       box._closeSub = closeSub;
     } else {
-      row.addEventListener("mouseenter", () => { for (const el of document.querySelectorAll(".menu.sub")) if (el !== box && level === 0) el.remove(); });
+      row.addEventListener("mouseenter", () => closeOthers(null));
       row.addEventListener("click", () => { close(); item.action?.(); });
     }
     box.append(row);
@@ -91,6 +104,6 @@ export function showMenu(x, y, items) {
     removeEventListener("keydown", key, true);
     removeEventListener("blur", close);
     removeEventListener("resize", close);
-    document.querySelectorAll(".menu.sub").forEach((el) => el.remove());
+    document.querySelectorAll(".menu.sub").forEach(leave);
   };
 }
