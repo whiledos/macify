@@ -1,0 +1,610 @@
+use windows::{
+    Win32::{
+        Foundation::{HWND, LPARAM, RECT, WPARAM},
+        Graphics::{
+            Direct2D::{D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ROUNDED_RECT},
+            DirectWrite::IDWriteTextLayout,
+        },
+        System::LibraryLoader::GetModuleHandleW,
+        UI::{
+            Controls::WM_MOUSELEAVE,
+            Input::KeyboardAndMouse::{
+                EnableWindow, GetCapture, ReleaseCapture, SetCapture, TME_LEAVE,
+                TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_DOWN, VK_END, VK_ESCAPE,
+                VK_HOME, VK_RETURN, VK_SPACE, VK_UP,
+            },
+            WindowsAndMessaging::*,
+        },
+    },
+    core::{Result, w},
+};
+use windows_numerics::Vector2;
+
+use macify_glass::gfx::{Canvas, Capture, Gfx, ICON_FONT, Lens, TEXT_FONT, Uniforms, color, rect, sift};
+use macify_winshell::shell::{self, Entry, Menu, Reply};
+
+const ROW: f32 = 25.0;
+const RULE: f32 = 11.0;
+const PAD: f32 = 6.0;
+const INDENT: f32 = 12.0;
+const GUTTER: f32 = 19.0;
+const RADIUS: f32 = 13.0;
+const MARGIN: f32 = 32.0;
+const ACCENT: [f32; 3] = [0.04, 0.48, 1.0];
+const BACKDROP_TIMER: usize = 6;
+
+type Text = (IDWriteTextLayout, Vector2);
+
+struct Row {
+    top: f32,
+    height: f32,
+    label: Option<Text>,
+    keys: Option<Text>,
+}
+
+// Exact integration of a damped spring keeps the response consistent across
+// frame rates. This is our tuning, not a recovered Apple animation curve.
+struct Spring {
+    value: f32,
+    velocity: f32,
+    target: f32,
+}
+
+impl Spring {
+    fn new() -> Self {
+        Self { value: 0.0, velocity: 0.0, target: 1.0 }
+    }
+
+    fn settle(&mut self) {
+        self.value = self.target;
+        self.velocity = 0.0;
+    }
+
+    fn moving(&self) -> bool {
+        (self.value - self.target).abs() > 0.001 || self.velocity.abs() > 0.02
+    }
+
+    fn advance(&mut self, dt: f32) -> bool {
+        if !self.moving() {
+            self.settle();
+            return false;
+        }
+        let dt = dt.clamp(0.0, 0.25);
+        let (omega, damping): (f32, f32) = if self.target > 0.5 { (27.0, 0.76) } else { (34.0, 0.90) };
+        let frequency = omega * (1.0 - damping * damping).sqrt();
+        let decay = (-damping * omega * dt).exp();
+        let (sine, cosine) = (frequency * dt).sin_cos();
+        let offset = self.value - self.target;
+        let velocity = self.velocity;
+        self.value = self.target + decay *
+            (offset * cosine + (velocity + damping * omega * offset) / frequency * sine);
+        self.velocity = decay *
+            (velocity * cosine - (damping * omega * velocity + omega * omega * offset) / frequency * sine);
+        if !self.moving() {
+            self.settle();
+        }
+        self.moving()
+    }
+}
+
+#[derive(Default)]
+struct PointerLatch {
+    button: Option<u32>,
+}
+
+impl PointerLatch {
+    fn press(&mut self, button: u32) {
+        self.button = Some(button);
+    }
+
+    fn release(&mut self, button: u32) -> bool {
+        if self.button == Some(button) {
+            self.button = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn clear(&mut self) {
+        self.button = None;
+    }
+}
+
+pub struct Popup {
+    pub hwnd: HWND,
+    pub area: RECT,
+    pub front: HWND,
+    canvas: Canvas,
+    lens: Lens,
+    entries: Vec<Entry>,
+    rows: Vec<Row>,
+    tick: Text,
+    panel: (f32, f32, f32, f32),
+    gutter: f32,
+    hot: Option<usize>,
+    tracking: bool,
+    dpi: f32,
+    dark: bool,
+    stale: bool,
+    motion: Spring,
+    origin: Vector2,
+    above: bool,
+    closing: bool,
+    reduced_motion: bool,
+    presentation_dirty: bool,
+    pointer: PointerLatch,
+    probe_armed: bool,
+    probe_due: bool,
+}
+
+impl Popup {
+    pub fn new(gfx: &Gfx, menu: Menu, front: HWND) -> Result<Self> {
+        let s = shell::scale();
+        let gutter = if menu.entries.iter().any(|entry| entry.checked) { GUTTER * s } else { 0.0 };
+        let mut rows = Vec::new();
+        let (mut wide, mut tall) = (150.0 * s, PAD * s);
+        for entry in &menu.entries {
+            let mut parts = entry.label.split('\t');
+            let label = match parts.next() {
+                Some(text) if !text.is_empty() => Some(gfx.layout(text, TEXT_FONT, 500, 13.5 * s)?),
+                _ => None,
+            };
+            let keys = match parts.next() {
+                Some(text) => Some(gfx.layout(text, TEXT_FONT, 400, 13.5 * s)?),
+                None => None,
+            };
+            let height = if label.is_some() { ROW } else { RULE } * s;
+            let room = label.as_ref().map_or(0.0, |(_, extent)| extent.X)
+                + keys.as_ref().map_or(0.0, |(_, extent)| extent.X + 34.0 * s);
+            wide = wide.max(room + gutter + (PAD + INDENT) * s * 2.0);
+            rows.push(Row { top: tall, height, label, keys });
+            tall += height;
+        }
+        let (wide, tall) = (wide.ceil(), (tall + PAD * s).ceil());
+
+        unsafe {
+            let (width, height) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+            let (mut left, mut top) = (menu.at.x as f32, menu.at.y as f32);
+            if menu.above {
+                left -= wide / 2.0;
+                top -= tall;
+            }
+            let left = left.clamp(4.0, (width as f32 - wide - 4.0).max(4.0)).round() as i32;
+            let top = top.clamp(4.0, (height as f32 - tall - 4.0).max(4.0)).round() as i32;
+            let margin = (MARGIN * s) as i32;
+            let area = RECT {
+                left: (left - margin).max(0),
+                top: (top - margin).max(0),
+                right: (left + wide as i32 + margin).min(width),
+                bottom: (top + tall as i32 + margin).min(height),
+            };
+
+            let hwnd = CreateWindowExW(
+                WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                macify_winshell::msg::CLASS,
+                w!("Tahoe Menu"),
+                WS_POPUP,
+                area.left,
+                area.top,
+                area.right - area.left,
+                area.bottom - area.top,
+                None,
+                None,
+                Some(GetModuleHandleW(None)?.into()),
+                None,
+            )?;
+            SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
+            let canvas = gfx.canvas(hwnd, (area.right - area.left) as u32, (area.bottom - area.top) as u32)?;
+            let lens = Lens::new(gfx, &canvas)?;
+            let panel = ((left - area.left) as f32, (top - area.top) as f32, wide, tall);
+            let origin = Vector2::new(
+                ((menu.at.x - area.left) as f32).clamp(panel.0, panel.0 + wide),
+                panel.1 + if menu.above { tall } else { 0.0 },
+            );
+            // Start invisible before showing the HWND, avoiding a one-frame flash.
+            canvas.set_presentation(gfx, 0.92, Vector2::new(0.0, 0.0), origin, 0.0)?;
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            let _ = SetForegroundWindow(hwnd);
+            Ok(Self {
+                hwnd,
+                area,
+                front,
+                canvas,
+                lens,
+                entries: menu.entries,
+                rows,
+                tick: gfx.layout("\u{E73E}", ICON_FONT, 400, 11.0 * s)?,
+                panel,
+                gutter,
+                hot: None,
+                tracking: false,
+                dpi: s,
+                dark: shell::dark_theme(),
+                stale: true,
+                motion: Spring::new(),
+                origin,
+                above: menu.above,
+                closing: false,
+                reduced_motion: false,
+                presentation_dirty: true,
+                pointer: PointerLatch::default(),
+                probe_armed: false,
+                probe_due: false,
+            })
+        }
+    }
+
+    pub fn frame(&mut self, dirty: &[RECT], own: &[RECT]) {
+        match sift(dirty, own, self.area) {
+            (true, _) => self.stale = true,
+            (false, true) if !self.probe_armed && !self.closing => {
+                // Don't reset a pending deadline on every capture frame.
+                // A real background change can be wholly inside this menu.
+                self.probe_armed = unsafe { SetTimer(Some(self.hwnd), BACKDROP_TIMER, 120, None) } != 0;
+            }
+            _ => {}
+        }
+    }
+
+    pub fn invalidate(&mut self) {
+        self.stale = true;
+    }
+
+    pub fn set_reduced_motion(&mut self, reduced_motion: bool) {
+        self.reduced_motion = reduced_motion;
+        if reduced_motion {
+            self.motion.settle();
+        }
+        self.presentation_dirty = true;
+    }
+
+    pub fn dismiss(&mut self, reduced_motion: bool) {
+        self.closing = true;
+        self.pointer.clear();
+        self.motion.target = 0.0;
+        self.set_reduced_motion(reduced_motion);
+        unsafe {
+            if GetCapture() == self.hwnd {
+                let _ = ReleaseCapture();
+            }
+            // Closing popups are visual only and must not accept a second action.
+            let _ = EnableWindow(self.hwnd, false);
+        }
+    }
+
+    pub fn is_closing(&self) -> bool {
+        self.closing
+    }
+
+    pub fn finished(&self) -> bool {
+        self.closing && !self.motion.moving()
+    }
+
+    fn presentation(&self) -> (f32, Vector2, f32) {
+        let progress = self.motion.value;
+        let scale = (0.92 + 0.08 * progress).max(0.01);
+        let offset = Vector2::new(0.0, (1.0 - progress) * 4.0 * self.dpi * if self.above { 1.0 } else { -1.0 });
+        let opacity = (progress / 0.75).clamp(0.0, 1.0);
+        (scale, offset, opacity)
+    }
+
+    fn local_point(&self, x: f32, y: f32) -> (f32, f32) {
+        let (scale, offset, _) = self.presentation();
+        (
+            self.origin.X + (x - self.origin.X - offset.X) / scale,
+            self.origin.Y + (y - self.origin.Y - offset.Y) / scale,
+        )
+    }
+
+    fn inside(&self, x: f32, y: f32) -> bool {
+        let (left, top, wide, tall) = self.panel;
+        x >= left && x < left + wide && y >= top && y < top + tall
+    }
+
+    pub fn tick(&mut self, gfx: &Gfx, capture: &Capture, dt: f32) -> Result<bool> {
+        if self.probe_due {
+            self.probe_due = false;
+            let (left, top, width, height) = self.panel;
+            let focus = RECT { left: left as i32, top: top as i32,
+                right: (left + width) as i32, bottom: (top + height) as i32 };
+            match self.lens.changed(gfx, capture, self.area, focus)? {
+                Some(changed) => { self.stale |= changed; self.probe_armed = false; }
+                None => { unsafe { SetTimer(Some(self.hwnd), BACKDROP_TIMER, 16, None); } }
+            }
+        }
+        let was_moving = self.motion.moving();
+        let moving = if self.reduced_motion {
+            self.motion.settle();
+            false
+        } else {
+            self.motion.advance(dt)
+        };
+        if was_moving || self.presentation_dirty {
+            let (scale, offset, opacity) = self.presentation();
+            self.canvas.set_presentation(gfx, scale, offset, self.origin, opacity)?;
+            self.presentation_dirty = false;
+        }
+        if !self.stale {
+            return Ok(moving);
+        }
+        self.stale = false;
+        let s = self.dpi;
+        let (left, top, wide, tall) = self.panel;
+        let uniforms = Uniforms {
+            size: [self.canvas.width as f32, self.canvas.height as f32],
+            scale: s,
+            dark: self.dark as u8 as f32,
+            pill: [left + wide / 2.0, top + tall / 2.0, wide / 2.0, tall / 2.0],
+            pill_radius: RADIUS * s,
+            // Text menus need a diffuse backdrop; the dock keeps its clear glass.
+            frost: 0.75,
+            ..Default::default()
+        };
+        self.lens.draw(gfx, capture, &self.canvas, self.area, &uniforms)?;
+        let tone = if self.dark { 1.0 } else { 0.0 };
+        self.canvas.paint(gfx, |dc| unsafe {
+            dc.FillRoundedRectangle(
+                &D2D1_ROUNDED_RECT {
+                    rect: rect(left, top, left + wide, top + tall),
+                    radiusX: RADIUS * s, radiusY: RADIUS * s,
+                },
+                gfx.ink(if self.dark { color(0.045, 0.05, 0.06, 0.38) }
+                    else { color(0.98, 0.985, 1.0, 0.45) }),
+            );
+            for (index, (row, entry)) in self.rows.iter().zip(&self.entries).enumerate() {
+                let (above, below) = (top + row.top, top + row.top + row.height);
+                let Some((label, extent)) = &row.label else {
+                    let middle = (above + below) / 2.0;
+                    dc.FillRectangle(
+                        &rect(left + (PAD + INDENT) * s, middle - 0.5 * s, left + wide - (PAD + INDENT) * s, middle + 0.5 * s),
+                        gfx.ink(color(tone, tone, tone, 0.16)),
+                    );
+                    continue;
+                };
+                let lit = self.hot == Some(index);
+                if lit {
+                    dc.FillRoundedRectangle(
+                        &D2D1_ROUNDED_RECT {
+                            rect: rect(left + PAD * s, above, left + wide - PAD * s, below),
+                            radiusX: 7.0 * s,
+                            radiusY: 7.0 * s,
+                        },
+                        gfx.ink(color(ACCENT[0], ACCENT[1], ACCENT[2], 1.0)),
+                    );
+                }
+                let shade = if lit { 1.0 } else { tone };
+                let strength = if entry.action.is_none() { 0.4 } else { 0.96 };
+                let start = left + (PAD + INDENT) * s;
+                if entry.checked {
+                    let at = Vector2::new(start, (above + below - self.tick.1.Y) / 2.0);
+                    dc.DrawTextLayout(at, &self.tick.0, gfx.ink(color(shade, shade, shade, strength)), D2D1_DRAW_TEXT_OPTIONS_NONE);
+                }
+                dc.DrawTextLayout(
+                    Vector2::new(start + self.gutter, (above + below - extent.Y) / 2.0),
+                    label,
+                    gfx.ink(color(shade, shade, shade, strength)),
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                );
+                if let Some((keys, extent)) = &row.keys {
+                    dc.DrawTextLayout(
+                        Vector2::new(left + wide - (PAD + INDENT) * s - extent.X, (above + below - extent.Y) / 2.0),
+                        keys,
+                        gfx.ink(color(shade, shade, shade, if lit { 0.85 } else { 0.5 })),
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                    );
+                }
+            }
+            Ok(())
+        })?;
+        self.canvas.present(0)?;
+        Ok(moving)
+    }
+
+    fn live(&self, index: usize) -> bool {
+        self.rows[index].label.is_some() && self.entries[index].action.is_some()
+    }
+
+    fn row_at(&self, x: f32, y: f32) -> Option<usize> {
+        let (left, top, wide, _) = self.panel;
+        if x < left || x >= left + wide {
+            return None;
+        }
+        (0..self.rows.len()).find(|&index| {
+            let row = &self.rows[index];
+            self.live(index) && y >= top + row.top && y < top + row.top + row.height
+        })
+    }
+
+    fn step(&mut self, forward: bool) {
+        let count = self.rows.len();
+        if count == 0 {
+            return;
+        }
+        let mut index = self.hot.unwrap_or(if forward { count - 1 } else { 0 });
+        for _ in 0..count {
+            index = if forward { (index + 1) % count } else { (index + count - 1) % count };
+            if self.live(index) {
+                self.hot = Some(index);
+                self.stale = true;
+                return;
+            }
+        }
+    }
+
+    pub fn message(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Result<Reply> {
+        if self.closing {
+            return Ok(match msg {
+                WM_NCHITTEST => Reply::Done(HTTRANSPARENT as isize),
+                WM_ACTIVATE | WM_CLOSE | WM_CANCELMODE | WM_MOUSEMOVE | WM_MOUSELEAVE |
+                WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP |
+                WM_KEYDOWN | WM_CAPTURECHANGED => Reply::Done(0),
+                _ => Reply::Pass,
+            });
+        }
+        let raw_x = (lparam.0 & 0xFFFF) as i16 as f32;
+        let raw_y = (lparam.0 >> 16 & 0xFFFF) as i16 as f32;
+        let (x, y) = self.local_point(raw_x, raw_y);
+        let chosen = |index: Option<usize>| index.and_then(|index| self.entries[index].action.clone());
+        Ok(match msg {
+            WM_TIMER if wparam.0 == BACKDROP_TIMER => {
+                let _ = unsafe { KillTimer(Some(self.hwnd), BACKDROP_TIMER) };
+                self.probe_due = true;
+                Reply::Done(0)
+            }
+            WM_NCHITTEST => {
+                let (x, y) = self.local_point(raw_x - self.area.left as f32, raw_y - self.area.top as f32);
+                // Transparent shadow margins must not cover the originating
+                // menu-bar button or intercept adjacent-menu hover switching.
+                Reply::Done(if self.inside(x, y) { HTCLIENT as isize } else { HTTRANSPARENT as isize })
+            }
+            WM_ACTIVATE if wparam.0 & 0xFFFF == WA_INACTIVE as usize => Reply::Dismiss(false),
+            WM_CANCELMODE | WM_CLOSE => Reply::Dismiss(true),
+            WM_MOUSEMOVE => {
+                if !self.tracking {
+                    self.tracking = true;
+                    let mut track = TRACKMOUSEEVENT {
+                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: self.hwnd,
+                        dwHoverTime: 0,
+                    };
+                    unsafe { TrackMouseEvent(&mut track)? };
+                }
+                let hot = self.row_at(x, y);
+                self.stale |= hot != self.hot;
+                self.hot = hot;
+                Reply::Done(0)
+            }
+            WM_MOUSELEAVE => {
+                self.tracking = false;
+                self.stale |= self.hot.is_some();
+                self.hot = None;
+                Reply::Done(0)
+            }
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
+                if !self.inside(x, y) {
+                    return Ok(Reply::Dismiss(true));
+                }
+                self.pointer.press(if msg == WM_LBUTTONDOWN { 0 } else { 1 });
+                self.hot = self.row_at(x, y);
+                self.stale = true;
+                unsafe { SetCapture(self.hwnd) };
+                Reply::Done(0)
+            }
+            WM_LBUTTONUP | WM_RBUTTONUP => {
+                // The mouse release from opening a menu belongs to the bar/dock.
+                // Only a new press received by this popup can activate a row.
+                if !self.pointer.release(if msg == WM_LBUTTONUP { 0 } else { 1 }) {
+                    return Ok(Reply::Done(0));
+                }
+                unsafe {
+                    if GetCapture() == self.hwnd {
+                        let _ = ReleaseCapture();
+                    }
+                }
+                match chosen(self.row_at(x, y)) {
+                    Some(action) => Reply::Act(action),
+                    None if self.inside(x, y) => Reply::Done(0),
+                    None => Reply::Dismiss(true),
+                }
+            }
+            WM_CAPTURECHANGED => {
+                self.pointer.clear();
+                Reply::Done(0)
+            }
+            WM_KEYDOWN => match VIRTUAL_KEY(wparam.0 as u16) {
+                VK_ESCAPE => Reply::Dismiss(true),
+                VK_RETURN | VK_SPACE => chosen(self.hot).map_or(Reply::Done(0), Reply::Act),
+                key @ (VK_DOWN | VK_UP) => {
+                    self.step(key == VK_DOWN);
+                    Reply::Done(0)
+                }
+                key @ (VK_HOME | VK_END) => {
+                    self.hot = if key == VK_HOME {
+                        (0..self.rows.len()).find(|&index| self.live(index))
+                    } else {
+                        (0..self.rows.len()).rev().find(|&index| self.live(index))
+                    };
+                    self.stale = true;
+                    Reply::Done(0)
+                }
+                _ => Reply::Done(0),
+            },
+            _ => Reply::Pass,
+        })
+    }
+}
+
+impl Drop for Popup {
+    fn drop(&mut self) {
+        unsafe {
+            if GetCapture() == self.hwnd {
+                let _ = ReleaseCapture();
+            }
+            let _ = DestroyWindow(self.hwnd);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PointerLatch, Spring};
+
+    #[test]
+    fn delayed_frame_keeps_the_same_animation_wall_time() {
+        let mut delayed = Spring::new();
+        let mut regular = Spring::new();
+        delayed.advance(0.2);
+        for _ in 0..12 { regular.advance(1.0 / 60.0); }
+        assert!((delayed.value - regular.value).abs() < 0.0001);
+        assert!((delayed.velocity - regular.velocity).abs() < 0.001);
+    }
+
+    #[test]
+    fn opening_release_does_not_select_or_dismiss() {
+        let mut latch = PointerLatch::default();
+        assert!(!latch.release(0));
+        assert!(!latch.release(1));
+        latch.press(0);
+        assert!(!latch.release(1));
+        assert!(latch.release(0));
+        assert!(!latch.release(0));
+    }
+
+    #[test]
+    fn lost_capture_cancels_a_pending_click() {
+        let mut latch = PointerLatch::default();
+        latch.press(0);
+        latch.clear();
+        assert!(!latch.release(0));
+    }
+
+    #[test]
+    fn spring_is_consistent_across_frame_rates() {
+        let mut slow = Spring::new();
+        let mut fast = Spring::new();
+        for _ in 0..6 { slow.advance(1.0 / 30.0); }
+        for _ in 0..48 { fast.advance(1.0 / 240.0); }
+        assert!((slow.value - fast.value).abs() < 0.0001);
+        assert!((slow.velocity - fast.velocity).abs() < 0.001);
+        assert!(slow.value.is_finite() && slow.velocity.is_finite());
+    }
+
+    #[test]
+    fn spring_opens_and_closes_to_rest() {
+        let mut spring = Spring::new();
+        let mut peak: f32 = 0.0;
+        for _ in 0..120 {
+            spring.advance(1.0 / 120.0);
+            peak = peak.max(spring.value);
+        }
+        assert!(!spring.moving());
+        assert_eq!(spring.value, 1.0);
+        assert!(peak > 1.0 && peak < 1.05);
+        spring.target = 0.0;
+        for _ in 0..120 { spring.advance(1.0 / 120.0); }
+        assert!(!spring.moving());
+        assert_eq!(spring.value, 0.0);
+    }
+}

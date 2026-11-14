@@ -1,0 +1,843 @@
+use std::{
+    f32::consts::PI,
+    time::{Duration, Instant},
+};
+use windows::{
+    Win32::{
+        Foundation::{HWND, LPARAM, POINT, RECT},
+        Graphics::{
+            Direct2D::{
+                D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+                ID2D1Bitmap1,
+            },
+            DirectWrite::IDWriteTextLayout,
+            Gdi::{CreateRectRgn, SetWindowRgn},
+        },
+        System::LibraryLoader::GetModuleHandleW,
+        UI::{
+            Controls::WM_MOUSELEAVE,
+            Input::KeyboardAndMouse::{
+                ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_LWIN,
+            },
+            Shell::ABE_BOTTOM,
+            WindowsAndMessaging::*,
+        },
+    },
+    core::{Error, Result, w},
+};
+use windows_numerics::Vector2;
+
+use crate::{
+    settings_ui,
+    tile::{self, Art},
+};
+use macify_core::settings::{self, DockSettings};
+use macify_glass::gfx::{Canvas, Capture, Gfx, Lens, TEXT_FONT, Uniforms, color, rect, sift};
+use macify_winshell::{
+    apps::{self, TRASH, Win},
+    shell::{self, Action, Entry, Menu, Reply},
+};
+
+const ICON: f32 = 54.0;
+const REST: f32 = 9.5;
+const GAP: f32 = 18.0;
+const EDGE: f32 = 7.0;
+const PILL: f32 = 70.0;
+const RADIUS: f32 = 25.0;
+const FLOAT: f32 = 8.0;
+const HEIGHT: f32 = 320.0;
+const BOUNCE: f32 = 0.56;
+const LAUNCH: Duration = Duration::from_secs(12);
+const SIZES: [(&str, f32); 3] = [("Small", 0.75), ("Medium", 1.0), ("Large", 1.3)];
+const LIMITS: (f32, f32) = (0.6, 1.6);
+pub const SETTLE: usize = 2;
+const CALM: u8 = 3;
+pub const RECYCLE_TIMER: usize = 3;
+
+enum Kind {
+    Start,
+    App(String),
+    Divider,
+}
+
+struct Item {
+    kind: Kind,
+    id: String,
+    name: String,
+    icon: Option<ID2D1Bitmap1>,
+    label: Option<(IDWriteTextLayout, Vector2)>,
+    windows: Vec<HWND>,
+    presence: f32,
+    leaving: bool,
+    bounce: Option<f32>,
+    launched: Option<Instant>,
+    left: f32,
+    width: f32,
+    scale: f32,
+    drawn: Option<RECT>,
+}
+
+pub struct Dock {
+    pub hwnd: HWND,
+    canvas: Canvas,
+    lens: Lens,
+    items: Vec<Item>,
+    pins: Vec<String>,
+    area: RECT,
+    region: RECT,
+    focus: RECT,
+    pill: (f32, f32),
+    dpi: f32,
+    size: f32,
+    settings: DockSettings,
+    zoom_velocity: f32,
+    dark: bool,
+    visible: bool,
+    cursor: f32,
+    hover: bool,
+    zoom: f32,
+    pressed: Option<usize>,
+    tagged: Option<usize>,
+    drag: Option<(f32, f32)>,
+    grip: bool,
+    tracking: bool,
+    recycle_full: Option<bool>,
+    probing: bool,
+    reprobe: bool,
+    calm: u8,
+    stale: bool,
+}
+
+fn approach(value: &mut f32, target: f32, rate: f32, dt: f32) -> bool {
+    let previous = *value;
+    let next = target + (*value - target) * (-rate * dt).exp();
+    *value = if (next - target).abs() < 0.002 { target } else { next };
+    *value != target || *value != previous
+}
+
+fn spring(value: &mut f32, velocity: &mut f32, target: f32, dt: f32) -> bool {
+    // Exact damped-spring integration: missed frames advance by elapsed time
+    // rather than stretching a short hover animation into slow motion.
+    let previous = *value;
+    let dt = dt.clamp(0.0, 0.25);
+    let decay = (-17.0 * dt).exp();
+    let frequency = 151.0_f32.sqrt();
+    let (sine, cosine) = (frequency * dt).sin_cos();
+    let offset = *value - target;
+    let speed = *velocity;
+    *value = target + decay * (offset * cosine + (speed + 17.0 * offset) / frequency * sine);
+    *velocity = decay * (speed * cosine - (17.0 * speed + 440.0 * offset) / frequency * sine);
+    *value = (*value).clamp(0.0, 1.04);
+    if (*value - target).abs() < 0.001 && (*velocity).abs() < 0.01 {
+        *value = target;
+        *velocity = 0.0;
+        *value != previous
+    } else {
+        true
+    }
+}
+
+fn load(gfx: &Gfx, app: &str) -> Result<Option<ID2D1Bitmap1>> {
+    match apps::icon(app) {
+        Some(pixels) => Ok(Some(tile::bake(gfx, Art::Icon(&pixels))?)),
+        None => Ok(None),
+    }
+}
+
+impl Item {
+    fn new(kind: Kind, name: String, icon: Option<ID2D1Bitmap1>) -> Self {
+        let id = match &kind {
+            Kind::App(app) => apps::key(app),
+            _ => String::new(),
+        };
+        Self {
+            kind,
+            id,
+            name,
+            icon,
+            label: None,
+            windows: Vec::new(),
+            presence: 0.0,
+            leaving: false,
+            bounce: None,
+            launched: None,
+            left: 0.0,
+            width: 0.0,
+            scale: 1.0,
+            drawn: None,
+        }
+    }
+
+    fn app(gfx: &Gfx, app: &str) -> Result<Self> {
+        Ok(Self::new(Kind::App(app.into()), apps::name(app), load(gfx, app)?))
+    }
+
+    fn span(&self, spacing: f32) -> f32 {
+        self.presence * if matches!(self.kind, Kind::Divider) { GAP } else { ICON + spacing }
+    }
+}
+
+impl Dock {
+    pub fn new(gfx: &Gfx) -> Result<Self> {
+        unsafe {
+            let dpi = shell::scale();
+            let (width, screen) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+            let height = (HEIGHT * dpi) as i32;
+            let hwnd = CreateWindowExW(
+                WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                macify_winshell::msg::CLASS,
+                w!("Tahoe Dock"),
+                WS_POPUP,
+                0,
+                screen - height,
+                width,
+                height,
+                None,
+                None,
+                Some(GetModuleHandleW(None)?.into()),
+                None,
+            )?;
+            SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
+            let canvas = gfx.canvas(hwnd, width as u32, height as u32)?;
+            let lens = Lens::new(gfx, &canvas)?;
+
+            let pins = apps::load_pins();
+            let mut items = vec![Item::new(Kind::Start, "Apps".into(), Some(tile::bake(gfx, Art::Grid)?))];
+            for pin in &pins {
+                items.push(Item::app(gfx, pin)?);
+            }
+            items.push(Item::new(Kind::Divider, String::new(), None));
+            items.push(Item::new(Kind::App(TRASH.into()), apps::name(TRASH), None));
+
+            let preferences = settings::dock();
+            let size = preferences.size;
+            shell::reserve(hwnd, ABE_BOTTOM, ((FLOAT * 2.0 + PILL) * dpi * size) as i32, macify_winshell::msg::WM_APPBAR);
+            let mut dock = Self {
+                hwnd,
+                canvas,
+                lens,
+                items,
+                pins,
+                area: RECT { left: 0, top: screen - height, right: width, bottom: screen },
+                region: RECT::default(),
+                focus: RECT::default(),
+                pill: (0.0, 0.0),
+                dpi,
+                size,
+                settings: preferences,
+                zoom_velocity: 0.0,
+                dark: shell::dark_theme(),
+                visible: false,
+                cursor: 0.0,
+                hover: false,
+                zoom: 0.0,
+                pressed: None,
+                tagged: None,
+                drag: None,
+                grip: false,
+                tracking: false,
+                recycle_full: None,
+                probing: false,
+                reprobe: false,
+                calm: 0,
+                stale: true,
+            };
+            dock.refresh_recycle_bin(gfx)?;
+            // Refresh when Explorer or another app changes the bin, even if
+            // the pointer never enters the dock. Only state changes reload it.
+            if SetTimer(Some(hwnd), RECYCLE_TIMER, 1500, None) == 0 {
+                return Err(Error::from_thread());
+            }
+            Ok(dock)
+        }
+    }
+
+    pub fn invalidate(&mut self) {
+        self.stale = true;
+    }
+
+    pub fn refresh_recycle_bin(&mut self, gfx: &Gfx) -> Result<()> {
+        let Some(full) = apps::recycle_bin_full() else { return Ok(()) };
+        let is_trash = |item: &&Item| matches!(&item.kind, Kind::App(app) if app.eq_ignore_ascii_case(TRASH));
+        if self.recycle_full == Some(full)
+            && self.items.iter().filter(is_trash).all(|item| item.icon.is_some())
+        {
+            return Ok(());
+        }
+        // Keep the last good icon if a transient Shell call fails, and retry
+        // next time rather than remembering a state we have not displayed.
+        let Some(pixels) = apps::recycle_bin_icon(full) else { return Ok(()) };
+        let icon = tile::bake(gfx, Art::Bare(&pixels))?;
+        for item in &mut self.items {
+            if matches!(&item.kind, Kind::App(app) if app.eq_ignore_ascii_case(TRASH)) {
+                item.icon = Some(icon.clone());
+            }
+        }
+        self.recycle_full = Some(full);
+        self.stale = true;
+        Ok(())
+    }
+
+    pub fn reserved(&self) -> i32 {
+        ((FLOAT * 2.0 + PILL) * self.dpi * self.size) as i32
+    }
+
+    pub fn name(&self, app: &str) -> Option<&str> {
+        let id = apps::key(app);
+        self.items.iter().find(|item| item.id == id).map(|item| item.name.as_str())
+    }
+
+    pub fn rect(&self) -> RECT {
+        RECT {
+            left: self.area.left + self.region.left,
+            top: self.area.top + self.region.top,
+            right: self.area.left + self.region.right,
+            bottom: self.area.top + self.region.bottom,
+        }
+    }
+
+    /// The last drawn icon bounds in screen pixels, including hover size and
+    /// launch bounce. Window animations use Tahoe's dock, never Explorer's tray.
+    pub fn window_target(&self, hwnd: HWND) -> Option<RECT> {
+        self.items.iter().find(|item| item.windows.contains(&hwnd)).and_then(|item| item.drawn)
+    }
+
+    pub fn bounce(&mut self, app: &str) {
+        if !self.settings.bounce || self.settings.reduced_motion { return; }
+        let id = apps::key(app);
+        if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
+            item.bounce = Some(0.0);
+            item.launched = Some(Instant::now());
+        }
+    }
+
+    pub fn attention(&mut self, window: HWND) {
+        if !self.settings.bounce || self.settings.reduced_motion {
+            return;
+        }
+        if let Some(item) = self.items.iter_mut().find(|item| item.windows.contains(&window))
+            && item.bounce.is_none()
+        {
+            item.bounce = Some(0.0);
+        }
+    }
+
+    pub fn sync(&mut self, gfx: &Gfx, wins: &[Win]) -> Result<()> {
+        let ids: Vec<String> = wins.iter().map(|win| apps::key(&win.app)).collect();
+        let mut changed = false;
+        for (win, id) in wins.iter().zip(&ids) {
+            if !self.items.iter().any(|item| item.id == *id) {
+                self.items.insert(self.items.len() - 2, Item::app(gfx, &win.app)?);
+                changed = true;
+            }
+        }
+        let mut moved = false;
+        for item in &mut self.items {
+            let Kind::App(app) = &mut item.kind else { continue };
+            let mut running = wins.iter().zip(&ids).filter(|(_, id)| **id == item.id).map(|(win, _)| win).peekable();
+            if let Some(first) = running.peek()
+                && first.app != *app
+            {
+                if let Some(pin) = self.pins.iter_mut().find(|pin| *pin == app) {
+                    *pin = first.app.clone();
+                    moved = true;
+                }
+                *app = first.app.clone();
+            }
+            let open: Vec<HWND> = running.map(|win| win.hwnd).collect();
+            changed |= open != item.windows;
+            item.windows = open;
+        }
+        if moved {
+            apps::save_pins(&self.pins)?;
+        }
+        if changed {
+            self.settle();
+        }
+        Ok(())
+    }
+
+    pub fn keep(&mut self, app: &str, keep: bool) -> std::io::Result<()> {
+        let id = apps::key(app);
+        self.pins.retain(|pin| apps::key(pin) != id);
+        if keep {
+            self.pins.push(app.into());
+        }
+        self.settle();
+        apps::save_pins(&self.pins)
+    }
+
+    pub fn resize(&mut self, size: f32) -> std::io::Result<()> {
+        self.size = size.clamp(LIMITS.0, LIMITS.1);
+        self.stale = true;
+        let reserved = ((FLOAT * 2.0 + PILL) * self.dpi * self.size) as i32;
+        shell::reserve(self.hwnd, ABE_BOTTOM, reserved, macify_winshell::msg::WM_APPBAR);
+        self.settings.size = self.size;
+        settings_ui::set_size(self.size)
+    }
+
+    pub fn apply_settings(&mut self, preferences: DockSettings) -> Result<()> {
+        let previous_size = self.size;
+        self.settings = preferences.sanitized();
+        self.size = self.settings.size;
+        if !self.settings.labels { self.tagged = None; }
+        if !self.settings.bounce || self.settings.reduced_motion {
+            for item in &mut self.items { item.bounce = None; }
+        }
+        if self.settings.reduced_motion {
+            self.zoom = if self.hover { 1.0 } else { 0.0 };
+            self.zoom_velocity = 0.0;
+        }
+        self.stale = true;
+        if previous_size != self.size {
+            let reserved = ((FLOAT * 2.0 + PILL) * self.dpi * self.size) as i32;
+            shell::reserve(self.hwnd, ABE_BOTTOM, reserved, macify_winshell::msg::WM_APPBAR);
+        }
+        Ok(())
+    }
+
+    fn settle(&mut self) {
+        let kept: Vec<String> = self.pins.iter().map(|pin| apps::key(pin)).collect();
+        for item in &mut self.items {
+            if let Kind::App(app) = &item.kind {
+                item.leaving = item.windows.is_empty() && app != TRASH && !kept.contains(&item.id);
+            }
+        }
+        self.stale = true;
+    }
+
+    pub fn show(&mut self, visible: bool) {
+        if !visible {
+            self.visible = false;
+            let _ = unsafe { ShowWindow(self.hwnd, SW_HIDE) };
+        }
+    }
+
+    pub fn frame(&mut self, gfx: &Gfx, capture: &Capture, dirty: &[RECT], own: &[RECT]) -> Result<()> {
+        if !self.visible {
+            self.visible = true;
+            self.stale = true;
+            let _ = unsafe { ShowWindow(self.hwnd, SW_SHOWNOACTIVATE) };
+            return Ok(());
+        }
+        let focus = RECT {
+            left: self.area.left + self.focus.left,
+            top: self.area.top + self.focus.top,
+            right: self.area.left + self.focus.right,
+            bottom: self.area.top + self.focus.bottom,
+        };
+        let (foreign, echo) = sift(dirty, own, focus);
+        if foreign && self.calm < CALM {
+            self.stale = true;
+        }
+        if self.probing {
+            self.reprobe |= foreign || echo;
+        } else if foreign || echo {
+            self.recheck(gfx, capture)?;
+        }
+        Ok(())
+    }
+
+    pub fn recheck(&mut self, gfx: &Gfx, capture: &Capture) -> Result<()> {
+        match self.lens.changed(gfx, capture, self.area, self.focus)? {
+            None => {
+                self.probing = true;
+                unsafe { SetTimer(Some(self.hwnd), SETTLE, 16, None) };
+            }
+            Some(differs) => {
+                self.probing = false;
+                let _ = unsafe { KillTimer(Some(self.hwnd), SETTLE) };
+                let again = std::mem::take(&mut self.reprobe);
+                if differs {
+                    self.calm = 0;
+                    self.stale = true;
+                } else {
+                    self.calm = (self.calm + 1).min(CALM);
+                    if again {
+                        return self.recheck(gfx, capture);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn tick(&mut self, gfx: &Gfx, capture: &Capture, dt: f32) -> Result<bool> {
+        if !self.visible {
+            return Ok(false);
+        }
+        let target = if self.hover { 1.0 } else { 0.0 };
+        let mut moving = if self.settings.reduced_motion {
+            let changed = self.zoom != target;
+            self.zoom = target;
+            self.zoom_velocity = 0.0;
+            changed
+        } else {
+            spring(&mut self.zoom, &mut self.zoom_velocity, target, dt)
+        };
+        for item in &mut self.items {
+            let target = if item.leaving { 0.0 } else { 1.0 };
+            if self.settings.reduced_motion {
+                moving |= item.presence != target;
+                item.presence = target;
+            } else {
+                moving |= approach(&mut item.presence, target, 11.0, dt);
+            }
+            if let Some(time) = item.bounce {
+                let next = time + dt;
+                let opening = item.windows.is_empty() && item.launched.is_some_and(|since| since.elapsed() < LAUNCH);
+                let landed = (next / BOUNCE).floor() > (time / BOUNCE).floor();
+                item.bounce = if landed && !opening { None } else { Some(next) };
+                if item.bounce.is_none() {
+                    item.launched = None;
+                }
+                moving = true;
+            }
+        }
+        let count = self.items.len();
+        self.items.retain(|item| !item.leaving || item.presence > 0.0);
+        if self.items.len() != count {
+            self.pressed = None;
+            self.tagged = None;
+        }
+        if moving || self.stale {
+            self.stale = false;
+            self.draw(gfx, capture)?;
+        }
+        Ok(moving)
+    }
+
+    fn arrange(&mut self) -> (f32, f32) {
+        let s = self.dpi * self.size;
+        let rest: f32 = self.items.iter().map(|item| item.span(self.settings.spacing) * s).sum();
+        let start = (self.canvas.width as f32 - rest) / 2.0;
+        let cursor = self.cursor.clamp(start, start + rest);
+        let (mut x, mut lead, mut total) = (start, 0.0, 0.0);
+        for item in &mut self.items {
+            let span = item.span(self.settings.spacing) * s;
+            let offset = ((cursor - x - span / 2.0).abs() / (self.settings.hover_range * s)).min(1.0);
+            item.scale = match item.kind {
+                Kind::Divider => 1.0,
+                _ => 1.0 + (self.settings.magnification - 1.0) * self.zoom * (0.5 + 0.5 * (PI * offset).cos()),
+            };
+            item.width = span * item.scale;
+            lead += (cursor - x).clamp(0.0, span) * item.scale;
+            total += item.width;
+            x += span;
+        }
+        let mut left = cursor - lead;
+        for item in &mut self.items {
+            item.left = left;
+            left += item.width;
+        }
+        (cursor - lead - EDGE * s, total + EDGE * s * 2.0)
+    }
+
+    fn clip(&mut self) {
+        let s = self.dpi * self.size;
+        let (left, width) = self.pill;
+        let height = self.canvas.height as i32;
+        let lifted = self.zoom > 0.0 || self.drag.is_some() || self.items.iter().any(|item| item.bounce.is_some());
+        let region = if lifted {
+            let rest: f32 = self.items.iter().map(|item| item.span(self.settings.spacing) * s).sum();
+            let start = (self.canvas.width as f32 - rest) / 2.0;
+            RECT {
+                left: (start - 150.0 * s).min(left - 40.0 * s).max(0.0) as i32,
+                top: 0,
+                right: (start + rest + 150.0 * s).max(left + width + 40.0 * s)
+                    .min(self.canvas.width as f32) as i32,
+                bottom: height,
+            }
+        } else {
+            RECT {
+                left: (left - 20.0 * s) as i32,
+                top: height - ((FLOAT + PILL + 14.0) * s) as i32,
+                right: (left + width + 20.0 * s) as i32,
+                bottom: height,
+            }
+        };
+        self.focus = if lifted {
+            region
+        } else {
+            RECT {
+                left: (left - FLOAT * s) as i32,
+                top: height - ((FLOAT * 2.0 + PILL) * s) as i32,
+                right: (left + width + FLOAT * s) as i32,
+                bottom: height,
+            }
+        };
+        if region != self.region {
+            self.region = region;
+            unsafe {
+                let shape = CreateRectRgn(region.left, region.top, region.right, region.bottom);
+                SetWindowRgn(self.hwnd, Some(shape), false);
+            }
+        }
+    }
+
+    fn draw(&mut self, gfx: &Gfx, capture: &Capture) -> Result<()> {
+        let (dpi, s) = (self.dpi, self.dpi * self.size);
+        let (width, height) = (self.canvas.width as f32, self.canvas.height as f32);
+        let floor = height - (FLOAT + REST) * s;
+        let (left, span) = self.arrange();
+        self.pill = (left, span);
+        self.clip();
+
+        if self.zoom == 0.0 || !self.settings.labels {
+            self.tagged = None;
+        } else if self.hover {
+            self.tagged = self.hit(self.cursor).filter(|&index| !matches!(self.items[index].kind, Kind::Divider));
+        }
+        let mut uniforms = Uniforms {
+            size: [width, height],
+            scale: dpi,
+            dark: self.dark as u8 as f32,
+            pill: [left + span / 2.0, height - (FLOAT + PILL / 2.0) * s, span / 2.0, PILL * s / 2.0],
+            pill_radius: RADIUS * s,
+            frost: self.settings.frost,
+            ..Default::default()
+        };
+        let mut caption = None;
+        if let Some(item) = self.tagged.map(|index| &mut self.items[index]) {
+            if item.label.is_none() {
+                item.label = Some(gfx.layout(&item.name, TEXT_FONT, 500, 13.0 * dpi)?);
+            }
+            let (layout, extent) = item.label.clone().unwrap();
+            let reach = (extent.X / 2.0 + 12.0 * dpi, extent.Y / 2.0 + 5.0 * dpi);
+            let x = (item.left + item.width / 2.0).clamp(reach.0, width - reach.0);
+            let y = floor - ICON * s * item.scale - 16.0 * dpi - reach.1;
+            uniforms.tag = [x, y, reach.0, reach.1];
+            uniforms.tag_radius = reach.1.min(10.0 * dpi);
+            uniforms.tag_alpha = self.zoom;
+            caption = Some((layout, Vector2::new(x - extent.X / 2.0, y - extent.Y / 2.0)));
+        }
+
+        self.lens.draw(gfx, capture, &self.canvas, self.area, &uniforms)?;
+        let tone = if self.dark { 1.0 } else { 0.0 };
+        self.canvas.paint(gfx, |dc| unsafe {
+            for (index, item) in self.items.iter_mut().enumerate() {
+                item.drawn = None;
+                let center = item.left + item.width / 2.0;
+                if matches!(item.kind, Kind::Divider) {
+                    let reach = ICON * s * 0.4 * item.presence;
+                    let middle = floor - ICON * s / 2.0;
+                    dc.FillRectangle(
+                        &rect(center - 0.6 * dpi, middle - reach, center + 0.6 * dpi, middle + reach),
+                        gfx.ink(color(tone, tone, tone, if self.grip { 0.6 } else { 0.3 })),
+                    );
+                    continue;
+                }
+                let side = ICON * s * item.scale * item.presence;
+                let lift = item.bounce.map_or(0.0, |time| (time * PI / BOUNCE).sin().abs() * ICON * s * 0.52);
+                let frame = rect(center - side / 2.0, floor - side - lift, center + side / 2.0, floor - lift);
+                let opacity = item.presence * if self.pressed == Some(index) { 0.55 } else { 1.0 };
+                if let Some(icon) = &item.icon {
+                    let bleed = side * tile::BLEED;
+                    dc.DrawBitmap(
+                        icon,
+                        Some(&rect(frame.left - bleed, frame.top - bleed, frame.right + bleed, frame.bottom + bleed)),
+                        opacity,
+                        D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+                        None,
+                        None,
+                    );
+                    if opacity > 0.01 && side >= 1.0 {
+                        item.drawn = Some(RECT {
+                            left: self.area.left + frame.left.floor() as i32,
+                            top: self.area.top + frame.top.floor() as i32,
+                            right: self.area.left + frame.right.ceil() as i32,
+                            bottom: self.area.top + frame.bottom.ceil() as i32,
+                        });
+                    }
+                }
+                if self.settings.indicators && !item.windows.is_empty() {
+                    dc.FillEllipse(
+                        &D2D1_ELLIPSE {
+                            point: Vector2::new(center, height - (FLOAT + 4.4) * s),
+                            radiusX: 1.7 * s,
+                            radiusY: 1.7 * s,
+                        },
+                        gfx.ink(color(tone, tone, tone, 0.85 * item.presence)),
+                    );
+                }
+            }
+            if let Some((layout, at)) = &caption {
+                dc.DrawTextLayout(*at, layout, gfx.ink(color(tone, tone, tone, self.zoom.clamp(0.0, 1.0))), D2D1_DRAW_TEXT_OPTIONS_NONE);
+            }
+            Ok(())
+        })?;
+        self.canvas.present(0)
+    }
+
+    fn hit(&self, x: f32) -> Option<usize> {
+        self.items.iter().position(|item| x >= item.left && x < item.left + item.width)
+    }
+
+    fn click(&self, index: usize) -> Option<Action> {
+        let item = &self.items[index];
+        let Kind::App(app) = &item.kind else {
+            return matches!(item.kind, Kind::Start).then_some(Action::Keys(&[VK_LWIN]));
+        };
+        let front = unsafe { GetForegroundWindow() };
+        Some(match item.windows.as_slice() {
+            [] => Action::Launch(app.clone()),
+            [only] if *only == front => Action::Minimize(vec![front]),
+            [.., last] if item.windows.contains(&front) => Action::Activate(*last),
+            [first, ..] => Action::Activate(*first),
+        })
+    }
+
+    fn menu(&self, index: Option<usize>) -> Menu {
+        let s = self.dpi * self.size;
+        let mut entries = Vec::new();
+        let mut x = self.cursor;
+        let mut lift = PILL * s;
+        if let Some(item) = index.map(|index| &self.items[index])
+            && let Kind::App(app) = &item.kind
+        {
+            x = item.left + item.width / 2.0;
+            lift = (REST + ICON * item.scale) * s;
+            for &hwnd in &item.windows {
+                let title: String = apps::title(hwnd).chars().take(48).collect();
+                entries.push(Entry::new(title, Action::Activate(hwnd)));
+            }
+            if !item.windows.is_empty() {
+                entries.push(Entry::line());
+            }
+            if app == TRASH {
+                entries.push(Entry::new("Open", Action::Launch(app.clone())));
+                entries.push(Entry::new("Empty Recycle Bin", Action::EmptyTrash));
+            } else {
+                let kept = self.pins.iter().any(|pin| apps::key(pin) == item.id);
+                entries.push(Entry::new("New Window", Action::Launch(app.clone())));
+                entries.push(Entry::new(
+                    if kept { "Remove from Dock" } else { "Keep in Dock" },
+                    Action::Keep(app.clone(), !kept),
+                ));
+                if !item.windows.is_empty() {
+                    entries.push(Entry::new("Quit", Action::Close(item.windows.clone())));
+                }
+            }
+            entries.push(Entry::line());
+            entries.push(Entry::new("Dock Settings…", Action::DockSettings));
+        } else {
+            entries.push(Entry { label: "Dock Size".into(), action: None, checked: false });
+            for (label, size) in SIZES {
+                entries.push(Entry {
+                    label: label.into(),
+                    action: Some(Action::Size(size)),
+                    checked: (self.size - size).abs() < 0.02,
+                });
+            }
+            entries.push(Entry::line());
+            entries.push(Entry::new("Dock Settings…", Action::DockSettings));
+            entries.push(Entry::new("Quit Macify", Action::Quit));
+        }
+        let top = self.area.bottom as f32 - FLOAT * s - lift - 8.0 * self.dpi;
+        Menu { at: POINT { x: self.area.left + x as i32, y: top as i32 }, above: true, entries }
+    }
+
+    pub fn message(&mut self, gfx: &Gfx, msg: u32, lparam: LPARAM) -> Result<Reply> {
+        let s = self.dpi * self.size;
+        let x = (lparam.0 & 0xFFFF) as i16 as f32;
+        let y = (lparam.0 >> 16 & 0xFFFF) as i16 as f32;
+        let over = if self.hover { self.hit(x) } else { None };
+        Ok(match msg {
+            WM_MOUSEACTIVATE => Reply::Done(MA_NOACTIVATE as isize),
+            WM_SETCURSOR if self.grip || self.drag.is_some() => {
+                unsafe { SetCursor(Some(LoadCursorW(None, IDC_SIZENS)?)) };
+                Reply::Done(1)
+            }
+            WM_MOUSEMOVE => {
+                self.stale = true;
+                if let Some((origin, size)) = self.drag {
+                    self.size = (size + (origin - y) / (PILL * self.dpi)).clamp(LIMITS.0, LIMITS.1);
+                    return Ok(Reply::Done(0));
+                }
+                if !self.tracking {
+                    self.tracking = true;
+                    let mut track = TRACKMOUSEEVENT {
+                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: self.hwnd,
+                        dwHoverTime: 0,
+                    };
+                    unsafe { TrackMouseEvent(&mut track)? };
+                    self.refresh_recycle_bin(gfx)?;
+                }
+                let (left, width) = self.pill;
+                let reach = self.canvas.height as f32 - (FLOAT + PILL + ICON * (self.settings.magnification - 1.0)) * s;
+                self.hover = x >= left && x < left + width && y >= reach;
+                if self.hover {
+                    self.cursor = x;
+                }
+                self.grip = self.hover && self.hit(x).is_some_and(|index| matches!(self.items[index].kind, Kind::Divider));
+                Reply::Done(0)
+            }
+            WM_MOUSELEAVE => {
+                self.tracking = false;
+                self.hover = false;
+                self.grip = false;
+                self.pressed = None;
+                self.stale = true;
+                Reply::Done(0)
+            }
+            WM_LBUTTONDOWN => {
+                if self.grip {
+                    self.drag = Some((y, self.size));
+                    self.hover = false;
+                    unsafe { SetCapture(self.hwnd) };
+                } else {
+                    self.pressed = over;
+                }
+                self.stale = true;
+                Reply::Done(0)
+            }
+            WM_LBUTTONUP => {
+                self.stale = true;
+                if self.drag.take().is_some() {
+                    unsafe { ReleaseCapture()? };
+                    return Ok(Reply::Act(Action::Size(self.size)));
+                }
+                match self.pressed.take() {
+                    Some(index) if over == Some(index) => self.click(index).map_or(Reply::Done(0), Reply::Act),
+                    _ => Reply::Done(0),
+                }
+            }
+            WM_CAPTURECHANGED => {
+                self.drag = None;
+                self.stale = true;
+                Reply::Done(0)
+            }
+            WM_MBUTTONUP => match over.map(|index| &self.items[index].kind) {
+                Some(Kind::App(app)) => Reply::Act(Action::Launch(app.clone())),
+                _ => Reply::Done(0),
+            },
+            WM_RBUTTONUP => Reply::Menu(self.menu(over)),
+            _ => Reply::Pass,
+        })
+    }
+}
+
+impl Drop for Dock {
+    fn drop(&mut self) {
+        let _ = unsafe { KillTimer(Some(self.hwnd), RECYCLE_TIMER) };
+        shell::release(self.hwnd);
+        let _ = unsafe { DestroyWindow(self.hwnd) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::spring;
+
+    #[test]
+    fn hover_progress_tracks_elapsed_time_after_a_delayed_frame() {
+        let (mut delayed, mut delayed_speed) = (0.0, 0.0);
+        let (mut regular, mut regular_speed) = (0.0, 0.0);
+        spring(&mut delayed, &mut delayed_speed, 1.0, 0.2);
+        for _ in 0..12 { spring(&mut regular, &mut regular_speed, 1.0, 1.0 / 60.0); }
+        assert!((delayed - regular).abs() < 0.0001);
+        assert!((delayed_speed - regular_speed).abs() < 0.001);
+    }
+}

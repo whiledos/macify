@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "Event access for the island window",
+  "windows": ["island"],
+  "permissions": ["core:default"]
+}

@@ -1,0 +1,16 @@
+[package]
+name = "macify-glass"
+description = "D3D11/Direct2D device, desktop capture and the glass shader"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+# No doctests here, and a doctest run needs rustdoc.exe, which not every setup has.
+doctest = false
+
+[dependencies]
+macify-winshell.workspace = true
+windows.workspace = true
+windows-numerics.workspace = true

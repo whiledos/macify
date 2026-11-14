@@ -1,0 +1,18 @@
+# Build output
+/target/
+**/target/
+**/gen/schemas/
+
+# Upstream reference material (vexar's dock/island, own liquid-glass prototype).
+# Contains Apple assets (SF Pro, SF Symbols outlines) and third-party code that must
+# not be redistributed from this repository. See PLAN.md section 0.
+/sources/
+
+# Node / Vite (ui/ kit and later panels)
+node_modules/
+ui/**/dist/
+
+# Local state
+*.log
+*.bad
+.claude/

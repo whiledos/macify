@@ -1,0 +1,461 @@
+//! The single settings file: `%APPDATA%\Macify\settings.json`.
+//!
+//! One typed [`Settings`] value with a section per feature, loaded once, changed through
+//! [`Store::update`] / [`Store::set_path`], saved 250 ms after the last change, and announced
+//! to subscribers (the compositor thread, the WebView windows) on every change.
+
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    sync::{Arc, Condvar, Mutex, OnceLock},
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::{legacy, paths};
+
+pub const SCHEMA_VERSION: u32 = 1;
+/// A change is written this long after the *last* change in a burst (slider drags).
+pub const SAVE_DELAY: Duration = Duration::from_millis(250);
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub version: u32,
+    pub general: GeneralSettings,
+    pub dock: DockSettings,
+    pub island: IslandSettings,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            version: SCHEMA_VERSION,
+            general: GeneralSettings::default(),
+            dock: DockSettings::default(),
+            island: IslandSettings::default(),
+        }
+    }
+}
+
+impl Settings {
+    /// Clamp every value into its valid range. Applied to everything that enters the store.
+    pub fn sanitized(mut self) -> Self {
+        self.version = SCHEMA_VERSION;
+        self.dock = self.dock.sanitized();
+        self.island = self.island.sanitized();
+        self
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GeneralSettings {
+    /// Start Macify when the user signs in (`HKCU\...\Run`).
+    pub open_at_login: bool,
+}
+
+/// Tahoe Dock preferences (vexar). Ranges are the ones the dock was built around.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DockSettings {
+    pub size: f32,
+    pub magnification: f32,
+    pub hover_range: f32,
+    pub spacing: f32,
+    pub frost: f32,
+    pub labels: bool,
+    pub indicators: bool,
+    pub bounce: bool,
+    pub reduced_motion: bool,
+    pub window_effects: bool,
+    pub window_effect_ms: f32,
+}
+
+impl Default for DockSettings {
+    fn default() -> Self {
+        Self {
+            size: 1.0,
+            magnification: 1.7,
+            hover_range: 170.0,
+            spacing: 14.0,
+            frost: 0.10,
+            labels: true,
+            indicators: true,
+            bounce: true,
+            reduced_motion: false,
+            window_effects: true,
+            window_effect_ms: 380.0,
+        }
+    }
+}
+
+impl DockSettings {
+    pub fn sanitized(mut self) -> Self {
+        let defaults = Self::default();
+        fn finite(value: f32, fallback: f32, low: f32, high: f32) -> f32 {
+            if value.is_finite() { value.clamp(low, high) } else { fallback }
+        }
+        self.size = finite(self.size, defaults.size, 0.6, 1.6);
+        self.magnification = finite(self.magnification, defaults.magnification, 1.0, 2.2);
+        self.hover_range = finite(self.hover_range, defaults.hover_range, 60.0, 360.0);
+        self.spacing = finite(self.spacing, defaults.spacing, 4.0, 28.0);
+        self.frost = finite(self.frost, defaults.frost, 0.0, 1.0);
+        self.window_effect_ms = finite(self.window_effect_ms, defaults.window_effect_ms, 180.0, 800.0);
+        self
+    }
+}
+
+/// Islet preferences (vexar). The JSON names are the ones the island frontend reads.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct IslandSettings {
+    /// Hide the island completely while nothing is going on.
+    pub hide_idle: bool,
+    /// Suppress the native Windows volume flyout.
+    pub hide_popup: bool,
+    /// Show calls (Discord, Telegram, Teams, ...).
+    pub show_calls: bool,
+    /// Keep the island visible over fullscreen apps.
+    pub show_in_fullscreen: bool,
+    /// Artwork glow around the island.
+    pub glow: bool,
+    /// Look songs up online to show the "E" badge.
+    pub explicit_badge: bool,
+    /// "inline" | "stacked" | "minimal"
+    pub compact_style: String,
+}
+
+pub const COMPACT_STYLES: [&str; 3] = ["inline", "stacked", "minimal"];
+
+impl Default for IslandSettings {
+    fn default() -> Self {
+        Self {
+            hide_idle: false,
+            hide_popup: true,
+            show_calls: true,
+            show_in_fullscreen: false,
+            glow: true,
+            explicit_badge: true,
+            compact_style: "inline".into(),
+        }
+    }
+}
+
+impl IslandSettings {
+    pub fn sanitized(mut self) -> Self {
+        if !COMPACT_STYLES.contains(&self.compact_style.as_str()) {
+            self.compact_style = Self::default().compact_style;
+        }
+        self
+    }
+}
+
+type Listener = Arc<dyn Fn(&Settings) + Send + Sync>;
+
+struct Inner {
+    settings: Settings,
+    /// When the last unsaved change happened; `None` while the file is up to date.
+    dirty: Option<Instant>,
+    closed: bool,
+    listeners: Vec<(u64, Listener)>,
+    next_listener: u64,
+}
+
+struct Shared {
+    path: PathBuf,
+    inner: Mutex<Inner>,
+    wake: Condvar,
+    /// Serialises snapshot-and-write so an older snapshot can never land after a newer one.
+    write: Mutex<()>,
+}
+
+pub struct Store {
+    shared: Arc<Shared>,
+    saver: Option<JoinHandle<()>>,
+}
+
+impl Store {
+    /// Open the store. A missing file is created from `initial` (the legacy import on the
+    /// very first run); an unreadable one is kept as `settings.json.bad` and replaced by defaults.
+    pub fn open(path: PathBuf, initial: impl FnOnce() -> Settings) -> Self {
+        let (settings, dirty) = match fs::read_to_string(&path) {
+            Ok(text) => match serde_json::from_str::<Settings>(&text) {
+                Ok(settings) => (settings.sanitized(), None),
+                Err(error) => {
+                    crate::log::error(format!("{} is unreadable ({error}); starting from defaults", path.display()));
+                    let _ = fs::rename(&path, path.with_extension("json.bad"));
+                    (Settings::default(), Some(Instant::now()))
+                }
+            },
+            Err(_) => (initial().sanitized(), Some(Instant::now())),
+        };
+        let shared = Arc::new(Shared {
+            path,
+            inner: Mutex::new(Inner { settings, dirty, closed: false, listeners: Vec::new(), next_listener: 1 }),
+            wake: Condvar::new(),
+            write: Mutex::new(()),
+        });
+        let worker = shared.clone();
+        let saver = thread::Builder::new().name("macify-settings".into()).spawn(move || saver(worker)).ok();
+        Self { shared, saver }
+    }
+
+    pub fn get(&self) -> Settings {
+        self.shared.inner.lock().unwrap().settings.clone()
+    }
+
+    /// Change settings. The result is sanitized; a change that alters nothing is dropped.
+    pub fn update(&self, change: impl FnOnce(&mut Settings)) -> Settings {
+        let (next, listeners) = {
+            let mut inner = self.shared.inner.lock().unwrap();
+            let mut next = inner.settings.clone();
+            change(&mut next);
+            let next = next.sanitized();
+            if next == inner.settings {
+                return next;
+            }
+            inner.settings = next.clone();
+            inner.dirty = Some(Instant::now());
+            (next, inner.listeners.iter().map(|(_, listener)| listener.clone()).collect::<Vec<_>>())
+        };
+        self.shared.wake.notify_all();
+        // Outside the lock, so a listener may read the store again.
+        for listener in listeners {
+            listener(&next);
+        }
+        next
+    }
+
+    /// Set one value by its dotted JSON path, e.g. `dock.size` or `island.compactStyle`.
+    /// The path must exist and the value must have the right type.
+    pub fn set_path(&self, path: &str, value: Value) -> Result<Settings, String> {
+        if path.is_empty() || path == "version" {
+            return Err(format!("'{path}' cannot be set"));
+        }
+        let mut json = serde_json::to_value(self.get()).map_err(|error| error.to_string())?;
+        let pointer = format!("/{}", path.replace('.', "/"));
+        *json.pointer_mut(&pointer).ok_or_else(|| format!("unknown setting '{path}'"))? = value;
+        let next: Settings =
+            serde_json::from_value(json).map_err(|error| format!("invalid value for '{path}': {error}"))?;
+        Ok(self.update(|settings| *settings = next))
+    }
+
+    /// Call `listener` after every change. Returns an id for [`Store::unsubscribe`].
+    pub fn subscribe(&self, listener: impl Fn(&Settings) + Send + Sync + 'static) -> u64 {
+        let mut inner = self.shared.inner.lock().unwrap();
+        let id = inner.next_listener;
+        inner.next_listener += 1;
+        inner.listeners.push((id, Arc::new(listener)));
+        id
+    }
+
+    pub fn unsubscribe(&self, id: u64) {
+        self.shared.inner.lock().unwrap().listeners.retain(|(other, _)| *other != id);
+    }
+
+    /// Write pending changes now.
+    pub fn flush(&self) -> io::Result<()> {
+        persist(&self.shared)
+    }
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        self.shared.inner.lock().unwrap().closed = true;
+        self.shared.wake.notify_all();
+        if let Some(saver) = self.saver.take() {
+            let _ = saver.join();
+        }
+        let _ = persist(&self.shared);
+    }
+}
+
+fn write_file(path: &Path, settings: &Settings) -> io::Result<()> {
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let text = serde_json::to_vec_pretty(settings).map_err(io::Error::other)?;
+    let temporary = path.with_extension("json.tmp");
+    fs::write(&temporary, text)?;
+    fs::rename(&temporary, path)
+}
+
+fn persist(shared: &Shared) -> io::Result<()> {
+    let _write = shared.write.lock().unwrap();
+    let snapshot = {
+        let mut inner = shared.inner.lock().unwrap();
+        if inner.dirty.take().is_none() {
+            return Ok(());
+        }
+        inner.settings.clone()
+    };
+    write_file(&shared.path, &snapshot)
+}
+
+fn saver(shared: Arc<Shared>) {
+    let mut inner = shared.inner.lock().unwrap();
+    loop {
+        match inner.dirty {
+            None if inner.closed => return,
+            None => inner = shared.wake.wait(inner).unwrap(),
+            Some(since) => {
+                let due = since + SAVE_DELAY;
+                let now = Instant::now();
+                if inner.closed || now >= due {
+                    drop(inner);
+                    if let Err(error) = persist(&shared) {
+                        crate::log::error(format!("could not save {}: {error}", shared.path.display()));
+                    }
+                    inner = shared.inner.lock().unwrap();
+                } else {
+                    inner = shared.wake.wait_timeout(inner, due - now).unwrap().0;
+                }
+            }
+        }
+    }
+}
+
+static STORE: OnceLock<Store> = OnceLock::new();
+
+/// Open the process-wide store at `%APPDATA%\Macify\settings.json`, importing the old
+/// Tahoe Dock / Islet files on the very first run.
+pub fn init() -> &'static Store {
+    STORE.get_or_init(|| Store::open(paths::settings_file(), || legacy::import(&legacy::Dirs::system())))
+}
+
+pub fn global() -> &'static Store {
+    STORE.get().expect("settings::init() must be called before the settings are used")
+}
+
+pub fn get() -> Settings {
+    global().get()
+}
+
+pub fn dock() -> DockSettings {
+    global().get().dock
+}
+
+pub fn island() -> IslandSettings {
+    global().get().island
+}
+
+pub fn update(change: impl FnOnce(&mut Settings)) -> Settings {
+    global().update(change)
+}
+
+pub fn flush() {
+    if let Some(store) = STORE.get() {
+        let _ = store.flush();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("macify-core-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir.join("settings.json")
+    }
+
+    #[test]
+    fn first_run_writes_the_initial_settings() {
+        let path = scratch("first-run");
+        let mut wanted = Settings::default();
+        wanted.dock.size = 1.25;
+        let store = Store::open(path.clone(), || wanted.clone());
+        store.flush().unwrap();
+        let saved: Settings = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.dock.size, 1.25);
+        drop(store);
+        // The next run reads the file and ignores the (legacy) initial value.
+        let again = Store::open(path, || unreachable!("file exists"));
+        assert_eq!(again.get().dock.size, 1.25);
+    }
+
+    #[test]
+    fn update_sanitizes_and_notifies_only_on_change() {
+        let store = Store::open(scratch("update"), Settings::default);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        store.subscribe(move |_| {
+            seen.fetch_add(1, Ordering::SeqCst);
+        });
+        let after = store.update(|settings| settings.dock.size = 9.0);
+        assert_eq!(after.dock.size, 1.6, "clamped into range");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        store.update(|settings| settings.dock.size = 1.6);
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "no-op change is not announced");
+    }
+
+    #[test]
+    fn set_path_validates_path_and_type() {
+        let store = Store::open(scratch("set-path"), Settings::default);
+        store.set_path("dock.magnification", serde_json::json!(2.0)).unwrap();
+        store.set_path("island.compactStyle", serde_json::json!("minimal")).unwrap();
+        store.set_path("general.openAtLogin", serde_json::json!(true)).unwrap();
+        let now = store.get();
+        assert_eq!(now.dock.magnification, 2.0);
+        assert_eq!(now.island.compact_style, "minimal");
+        assert!(now.general.open_at_login);
+
+        assert!(store.set_path("dock.nope", serde_json::json!(1)).is_err(), "unknown key");
+        assert!(store.set_path("dock.size", serde_json::json!("big")).is_err(), "wrong type");
+        assert!(store.set_path("version", serde_json::json!(9)).is_err(), "version is read-only");
+        assert_eq!(store.get(), now, "failed sets change nothing");
+
+        // A value outside the enum falls back to the default instead of being stored.
+        store.set_path("island.compactStyle", serde_json::json!("huge")).unwrap();
+        assert_eq!(store.get().island.compact_style, "inline");
+    }
+
+    #[test]
+    fn changes_are_saved_after_the_debounce_delay() {
+        let path = scratch("debounce");
+        let store = Store::open(path.clone(), Settings::default);
+        store.flush().unwrap();
+        store.update(|settings| settings.dock.spacing = 20.0);
+        let saved = |path: &Path| -> f32 {
+            serde_json::from_str::<Settings>(&fs::read_to_string(path).unwrap()).unwrap().dock.spacing
+        };
+        assert_eq!(saved(&path), 14.0, "not written yet");
+        thread::sleep(SAVE_DELAY + Duration::from_millis(400));
+        assert_eq!(saved(&path), 20.0, "written by the saver thread");
+    }
+
+    #[test]
+    fn dropping_the_store_flushes_pending_changes() {
+        let path = scratch("drop");
+        {
+            let store = Store::open(path.clone(), Settings::default);
+            store.update(|settings| settings.dock.frost = 0.5);
+        }
+        let saved: Settings = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.dock.frost, 0.5);
+    }
+
+    #[test]
+    fn a_corrupt_file_is_kept_aside_and_defaults_are_used() {
+        let path = scratch("corrupt");
+        fs::write(&path, "{ not json").unwrap();
+        let store = Store::open(path.clone(), || unreachable!("file exists"));
+        assert_eq!(store.get(), Settings::default());
+        assert!(path.with_extension("json.bad").exists());
+    }
+
+    #[test]
+    fn old_files_without_new_sections_still_load() {
+        let path = scratch("forward");
+        fs::write(&path, r#"{ "version": 1, "dock": { "size": 1.2 } }"#).unwrap();
+        let store = Store::open(path, || unreachable!());
+        assert_eq!(store.get().dock.size, 1.2);
+        assert_eq!(store.get().island, IslandSettings::default());
+    }
+}

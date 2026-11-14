@@ -1,0 +1,15 @@
+[package]
+name = "macify-guard"
+description = "Watchdog: undoes Macify system changes if it dies, owns the emergency hotkey"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "macify-guard"
+path = "src/main.rs"
+
+[dependencies]
+macify-core.workspace = true
+windows.workspace = true

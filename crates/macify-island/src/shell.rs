@@ -1,0 +1,226 @@
+//! The island window: placement, click-through hit testing and the 16 ms input loop
+//! (hover, volume keys, Caps Lock, battery, fullscreen detection, native volume flyout).
+
+use std::ffi::c_void;
+use std::sync::atomic::Ordering;
+use std::thread;
+use std::time::Duration;
+
+use serde_json::json;
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
+use windows::core::w;
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetKeyState};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+use crate::state::{now_ms, State};
+
+/// Logical height of the transparent stage window.
+const STAGE_HEIGHT: f64 = 340.0;
+
+const VK_LBUTTON: i32 = 0x01;
+const VK_CAPITAL: i32 = 0x14;
+const VK_VOLUME_MUTE: i32 = 0xAD;
+const VK_VOLUME_DOWN: i32 = 0xAE;
+const VK_VOLUME_UP: i32 = 0xAF;
+
+const EX_BASE: isize = (WS_EX_LAYERED.0 | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) as isize;
+const EX_CLICK_THROUGH: isize = WS_EX_TRANSPARENT.0 as isize;
+
+/// Stretch the window across the top of the primary monitor.
+pub fn place_window(app: &AppHandle) {
+    let Some(win) = app.get_webview_window(crate::WINDOW) else { return };
+    let Ok(Some(mon)) = app.primary_monitor() else { return };
+    let scale = mon.scale_factor();
+    let size = mon.size();
+    let _ = win.set_size(PhysicalSize::new(size.width, (STAGE_HEIGHT * scale).round() as u32));
+    let _ = win.set_position(PhysicalPosition::new(mon.position().x, mon.position().y));
+}
+
+fn hwnd_of(app: &AppHandle) -> Option<HWND> {
+    let win = app.get_webview_window(crate::WINDOW)?;
+    let raw = win.hwnd().ok()?;
+    Some(HWND(raw.0 as *mut c_void))
+}
+
+fn set_click_through(hwnd: HWND, through: bool) {
+    unsafe {
+        let cur = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let want = EX_BASE | if through { EX_CLICK_THROUGH } else { 0 };
+        if cur != want {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want);
+        }
+    }
+}
+
+fn keep_topmost(hwnd: HWND) {
+    unsafe {
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+    }
+}
+
+fn key_down(vk: i32) -> bool {
+    unsafe { GetAsyncKeyState(vk) != 0 }
+}
+
+/// Hide the Windows 11 volume flyout (hosted by `XamlExplorerHostIslandWindow`).
+fn hide_native_volume_popup() {
+    unsafe {
+        let mut prev: Option<HWND> = None;
+        for _ in 0..0x40 {
+            let Ok(found) = FindWindowExW(None, prev, w!("XamlExplorerHostIslandWindow"), None) else { break };
+            if IsWindowVisible(found).as_bool() {
+                let _ = ShowWindow(found, SW_HIDE);
+            }
+            prev = Some(found);
+        }
+    }
+}
+
+fn battery_status() -> serde_json::Value {
+    let mut sps = SYSTEM_POWER_STATUS::default();
+    let ok = unsafe { GetSystemPowerStatus(&mut sps).is_ok() };
+    // BatteryFlag: 128 = no system battery, 255 = unknown.
+    let present = ok && sps.BatteryFlag != 128 && sps.BatteryFlag != 255 && sps.BatteryLifePercent <= 100;
+    json!({
+        "present": present,
+        "percent": if present { sps.BatteryLifePercent as f64 } else { 0.0 },
+        "charging": sps.ACLineStatus == 1,
+    })
+}
+
+/// A window that covers its whole monitor and is not the desktop/taskbar.
+fn foreground_is_fullscreen(own: HWND) -> bool {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() || fg == own || !IsWindowVisible(fg).as_bool() {
+            return false;
+        }
+        let mut class = [0u16; 64];
+        let n = GetClassNameW(fg, &mut class) as usize;
+        let class = String::from_utf16_lossy(&class[..n]);
+        if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+            return false;
+        }
+        let mut rect = RECT::default();
+        if GetWindowRect(fg, &mut rect).is_err() {
+            return false;
+        }
+        let mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(mon, &mut info).as_bool() {
+            return false;
+        }
+        let m = info.rcMonitor;
+        rect.left <= m.left && rect.top <= m.top && rect.right >= m.right && rect.bottom >= m.bottom
+    }
+}
+
+/// Emit the one-shot snapshot the UI needs right after `ready`.
+pub fn emit_snapshot(app: &AppHandle, st: &State) {
+    let _ = app.emit("battery", battery_status());
+    let _ = app.emit("fullscreen", st.fullscreen.load(Ordering::Relaxed));
+}
+
+pub fn spawn(app: AppHandle, st: State) {
+    thread::Builder::new()
+        .name("islet-shell".into())
+        .spawn(move || run(app, st))
+        .expect("spawn shell thread");
+}
+
+fn run(app: AppHandle, st: State) {
+    let Some(hwnd) = hwnd_of(&app) else { return };
+    let win = app.get_webview_window(crate::WINDOW).expect("main window");
+
+    let mut tick: u64 = 0;
+    let mut hover = false;
+    let mut interactive = false;
+    let mut caps = unsafe { GetKeyState(VK_CAPITAL) } & 1 != 0;
+    let mut keys_prev = false;
+    let mut battery_prev = String::new();
+    let mut fullscreen_prev = false;
+
+    loop {
+        thread::sleep(Duration::from_millis(16));
+        tick += 1;
+        if !st.ready.load(Ordering::Relaxed) {
+            continue;
+        }
+
+        if tick % 60 == 0 {
+            keep_topmost(hwnd);
+        }
+
+        // --- hover / click-through -------------------------------------------------------
+        let scale = win.scale_factor().unwrap_or(1.0);
+        let hit = *st.hit.lock().unwrap();
+        let mut pt = POINT::default();
+        let mut wr = RECT::default();
+        let inside = unsafe {
+            if GetCursorPos(&mut pt).is_ok() && GetWindowRect(hwnd, &mut wr).is_ok() && hit.w > 0 && hit.h > 0 {
+                let x = (pt.x - wr.left) as f64 / scale;
+                let y = (pt.y - wr.top) as f64 / scale;
+                x >= hit.x as f64 && x < (hit.x + hit.w) as f64 && y >= hit.y as f64 && y < (hit.y + hit.h) as f64
+            } else {
+                false
+            }
+        };
+        let captured = st.capture.load(Ordering::Relaxed);
+        let mouse_down = unsafe { GetAsyncKeyState(VK_LBUTTON) } < 0;
+        // A press that started on the island keeps the window interactive until released.
+        let want = inside || captured || (mouse_down && interactive);
+        if want != interactive {
+            interactive = want;
+            set_click_through(hwnd, !interactive);
+        }
+        let now_hover = inside || captured;
+        if now_hover != hover {
+            hover = now_hover;
+            let _ = app.emit("hover", hover);
+        }
+
+        // --- volume keys + native flyout ---------------------------------------------------
+        let keys = key_down(VK_VOLUME_MUTE) || key_down(VK_VOLUME_DOWN) || key_down(VK_VOLUME_UP);
+        if keys && !keys_prev {
+            let _ = app.emit("volkey", ());
+            if macify_core::settings::island().hide_popup {
+                st.hide_popup_until.store(now_ms() + 1500, Ordering::Relaxed);
+            }
+        }
+        keys_prev = keys;
+        if now_ms() < st.hide_popup_until.load(Ordering::Relaxed) && tick % 2 == 0 {
+            hide_native_volume_popup();
+        }
+
+        // --- Caps Lock ----------------------------------------------------------------------
+        let caps_now = unsafe { GetKeyState(VK_CAPITAL) } & 1 != 0;
+        if caps_now != caps {
+            caps = caps_now;
+            let _ = app.emit("caps", caps);
+        }
+
+        // --- battery (every ~3 s) -------------------------------------------------------------
+        if tick % 188 == 1 {
+            let status = battery_status();
+            let key = status.to_string();
+            if key != battery_prev {
+                battery_prev = key;
+                let _ = app.emit("battery", status);
+            }
+        }
+
+        // --- fullscreen (every ~0.5 s) ------------------------------------------------------
+        if tick % 30 == 0 {
+            let fs = foreground_is_fullscreen(hwnd);
+            st.fullscreen.store(fs, Ordering::Relaxed);
+            if fs != fullscreen_prev {
+                fullscreen_prev = fs;
+                let _ = app.emit("fullscreen", fs);
+            }
+        }
+    }
+}

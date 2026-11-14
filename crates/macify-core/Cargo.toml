@@ -1,0 +1,17 @@
+[package]
+name = "macify-core"
+description = "Settings, rollback journal, single-instance, autostart, guard protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+# No doctests here, and a doctest run needs rustdoc.exe, which not every setup has.
+doctest = false
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+windows.workspace = true
+winreg.workspace = true

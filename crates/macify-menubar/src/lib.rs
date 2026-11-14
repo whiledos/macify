@@ -1,0 +1,6 @@
+//! The menu bar, its popup menus, Control Center, and the vector status icons.
+
+pub mod bar;
+pub mod control;
+pub mod popup;
+pub mod symbols;

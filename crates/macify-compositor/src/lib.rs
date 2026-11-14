@@ -1,0 +1,660 @@
+//! The compositor thread (PLAN.md 2.2): every native surface — dock, menu bar, popup menus,
+//! Control Center, Genie overlay — lives on this one thread, with the frame loop that used to
+//! be `main()` in vexar's Tahoe Dock. State stays in a `thread_local`, exactly as before.
+//!
+//! The Tauri side talks to it through [`spawn`] / [`Compositor::quit`] and the settings store
+//! (a change is posted to this thread as a thread message).
+
+use std::{
+    cell::{Cell, RefCell},
+    os::windows::process::CommandExt,
+    panic::AssertUnwindSafe,
+    process::Command,
+    sync::mpsc,
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+use windows::{
+    Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Graphics::Dwm::DwmFlush,
+        System::{
+            Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
+            LibraryLoader::GetModuleHandleW,
+            Power::SetSuspendState,
+            Shutdown::LockWorkStation,
+            Threading::{CREATE_NO_WINDOW, GetCurrentThreadId},
+        },
+        UI::{
+            Shell::{ABN_FULLSCREENAPP, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, SHEmptyRecycleBinW, SHQueryUserNotificationState},
+            WindowsAndMessaging::*,
+        },
+    },
+    core::{Error, HSTRING, Result, w},
+};
+
+use macify_core::settings;
+use macify_dock::{
+    dock::{self, Dock},
+    genie::{self, Genie},
+    settings_ui,
+};
+use macify_glass::{
+    capture_mode,
+    gfx::{self, Capture, Gfx},
+};
+use macify_menubar::{bar::Bar, control::ControlCenter, popup::Popup};
+use macify_winshell::{
+    apps::{self, Win},
+    msg::{CLASS, WM_APPBAR, WM_FRAME, WM_STATUS},
+    shell::{self, Action, Menu, Reply, Taskbar},
+    tray,
+};
+
+const WM_REBUILD: u32 = WM_APP + 4;
+/// Posted to this thread by the settings store after every change.
+const WM_SETTINGS_CHANGED: u32 = WM_APP + 20;
+const HSHELL_FLASH: u32 = HSHELL_REDRAW | HSHELL_HIGHBIT;
+struct App {
+    popup: Option<Popup>,
+    control: Option<ControlCenter>,
+    capture: Option<Capture>,
+    genie: Genie,
+    dock: Dock,
+    bar: Bar,
+    gfx: Gfx,
+    wins: Vec<Win>,
+    area: RECT,
+    shellhook: u32,
+    restarted: u32,
+    fullscreen: bool,
+}
+
+thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
+
+impl Drop for App {
+    fn drop(&mut self) {
+        let mut bar = RECT::default();
+        let _ = unsafe { GetWindowRect(self.bar.hwnd, &mut bar) };
+        let freed = RECT { top: self.area.top - (bar.bottom - bar.top), bottom: self.area.bottom + self.dock.reserved(), ..self.area };
+        self.fit(freed);
+    }
+}
+
+impl App {
+    fn new() -> Result<Self> {
+        let area = work_area();
+        let gfx = Gfx::new()?;
+        let dock = Dock::new(&gfx)?;
+        let mut app = Self {
+            popup: None,
+            control: None,
+            capture: Some(Capture::new(&gfx, dock.hwnd, WM_FRAME)?),
+            genie: Genie::new(&gfx)?,
+            area,
+            dock,
+            bar: Bar::new(&gfx)?,
+            gfx,
+            wins: Vec::new(),
+            shellhook: unsafe { RegisterWindowMessageW(w!("SHELLHOOK")) },
+            restarted: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
+            fullscreen: false,
+        };
+        if busy() {
+            app.fullscreen = true;
+            app.set_visible(false)?;
+        }
+        app.refresh()?;
+        if app.fullscreen && !busy() {
+            app.fullscreen = false;
+            app.set_visible(true)?;
+        }
+        Ok(app)
+    }
+
+    fn refresh(&mut self) -> Result<()> {
+        self.wins = apps::windows();
+        self.dock.sync(&self.gfx, &self.wins)?;
+        let front = unsafe { GetForegroundWindow() };
+        let mut owner = 0;
+        unsafe { GetWindowThreadProcessId(front, Some(&mut owner)) };
+        if owner != std::process::id()
+            && let Some(app) = apps::app_of(front)
+        {
+            let name = self.dock.name(&app).map_or_else(|| apps::name(&app), String::from);
+            self.bar.focus(&self.gfx, front, app, name)?;
+        }
+        for win in &self.wins {
+            self.genie.note(win.hwnd);
+        }
+        self.refit();
+        Ok(())
+    }
+
+    fn refit(&mut self) {
+        let area = work_area();
+        if area != self.area {
+            self.fit(area);
+        }
+    }
+
+    fn fit(&mut self, area: RECT) {
+        for win in &self.wins {
+            unsafe {
+                let mut frame = RECT::default();
+                let style = WINDOW_STYLE(GetWindowLongW(win.hwnd, GWL_STYLE) as u32);
+                if GetWindowRect(win.hwnd, &mut frame).is_ok()
+                    && frame == self.area
+                    && !IsZoomed(win.hwnd).as_bool()
+                    && style.contains(WS_SYSMENU)
+                    && shell::class(win.hwnd).starts_with("Qt")
+                {
+                    let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+                    let _ = SetWindowPos(win.hwnd, None, area.left, area.top, area.right - area.left, area.bottom - area.top, flags);
+                }
+            }
+        }
+        self.area = area;
+    }
+
+    fn open(&mut self, menu: Menu, target: Option<HWND>) -> Result<()> {
+        let replaced = self.popup.take();
+        let replaced_control = self.control.take();
+        let front = target.filter(|hwnd| !hwnd.is_invalid()).unwrap_or_else(|| {
+            replaced.as_ref().filter(|popup| !popup.is_closing())
+                .map(|popup| popup.front)
+                .or_else(|| replaced_control.as_ref().map(|control| control.front))
+                .unwrap_or_else(|| unsafe { GetForegroundWindow() })
+        });
+        let mut popup = Popup::new(&self.gfx, menu, front)?;
+        popup.set_reduced_motion(settings::dock().reduced_motion);
+        self.popup = Some(popup);
+        Ok(())
+    }
+
+    fn toggle_control(&mut self, sound: bool) -> Result<()> {
+        if self.control.as_ref().is_some_and(|control| !control.is_closing() && control.sound == sound) {
+            return self.close(true);
+        }
+        let front = self.bar.target_window();
+        self.popup.take();
+        self.control.take();
+        let mut control = ControlCenter::new(&self.gfx, self.bar.anchor(sound), front, self.bar.volume_endpoint(), sound)?;
+        control.set_reduced_motion(settings::dock().reduced_motion);
+        self.control = Some(control);
+        self.bar.opened(&self.gfx, sound)
+    }
+
+    fn close(&mut self, restore: bool) -> Result<()> {
+        if let Some(popup) = self.popup.as_mut() {
+            if !popup.is_closing() {
+                if restore {
+                    let _ = unsafe { SetForegroundWindow(popup.front) };
+                }
+                popup.dismiss(settings::dock().reduced_motion);
+            }
+        }
+        if let Some(control) = self.control.as_mut() {
+            if !control.is_closing() {
+                if restore {
+                    let _ = unsafe { SetForegroundWindow(control.front) };
+                }
+                control.dismiss(settings::dock().reduced_motion);
+            }
+        }
+        self.bar.closed(&self.gfx)
+    }
+
+    fn set_visible(&mut self, visible: bool) -> Result<()> {
+        if visible == self.capture.is_some() {
+            return Ok(());
+        }
+        self.capture = None;
+        if visible {
+            self.capture = Some(Capture::new(&self.gfx, self.dock.hwnd, WM_FRAME)?);
+            self.dock.invalidate();
+        } else {
+            self.close(false)?;
+            self.popup.take();
+            self.control.take();
+        }
+        self.dock.show(visible);
+        self.bar.show(visible);
+        Ok(())
+    }
+
+    fn apply_settings(&mut self) -> Result<()> {
+        let preferences = settings::dock();
+        self.dock.apply_settings(preferences)?;
+        if let Some(popup) = self.popup.as_mut() {
+            popup.set_reduced_motion(preferences.reduced_motion);
+        }
+        if let Some(control) = self.control.as_mut() {
+            control.set_reduced_motion(preferences.reduced_motion);
+        }
+        Ok(())
+    }
+
+    fn tick(&mut self, dt: f32) -> Result<bool> {
+        if capture_mode::take_resume_request() {
+            // Restart the frame pool only after the excluded surfaces have
+            // committed, so a queued screenshot frame cannot feed back into glass.
+            if self.fullscreen {
+                self.set_visible(false)?;
+            } else if self.capture.is_some() {
+                self.capture = None;
+                self.capture = Some(Capture::new(&self.gfx, self.dock.hwnd, WM_FRAME)?);
+            }
+            self.dock.invalidate();
+            if let Some(popup) = &mut self.popup {
+                popup.invalidate();
+            }
+            if let Some(control) = &mut self.control {
+                control.invalidate();
+            }
+        }
+        let flying = self.genie.tick(&self.gfx)?;
+        let Some(capture) = &self.capture else { return Ok(flying) };
+        if gfx::frame_ready()
+            && let Some(dirty) = capture.poll()?
+        {
+            let mut own = vec![self.dock.rect()];
+            own.extend(self.popup.as_ref().map(|popup| popup.area));
+            own.extend(self.control.as_ref().map(|control| control.area));
+            self.dock.frame(&self.gfx, capture, &dirty, &own)?;
+            if let Some(popup) = &mut self.popup {
+                popup.frame(&dirty, &own);
+            }
+            if let Some(control) = &mut self.control {
+                control.frame(&dirty, &own);
+            }
+            self.genie.frame(&self.gfx, capture)?;
+        }
+        let mut popup_moving = false;
+        if let Some(popup) = &mut self.popup {
+            popup_moving = popup.tick(&self.gfx, capture, dt)?;
+        }
+        if self.popup.as_ref().is_some_and(Popup::finished) {
+            self.popup.take();
+        }
+        let mut control_moving = false;
+        if let Some(control) = &mut self.control {
+            control_moving = control.tick(&self.gfx, capture, dt)?;
+        }
+        if self.control.as_ref().is_some_and(ControlCenter::finished) {
+            self.control.take();
+        }
+        let dock_moving = self.dock.tick(&self.gfx, capture, dt)? || flying;
+        let moving = popup_moving || control_moving || dock_moving;
+        if gfx::presented() {
+            if unsafe { DwmFlush() }.is_err() {
+                std::thread::sleep(Duration::from_millis(8));
+            }
+        } else if moving {
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        Ok(moving)
+    }
+
+    fn message(&mut self, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Result<Reply> {
+        let menu = self.popup.as_ref().map(|popup| popup.hwnd);
+        let panel = self.control.as_ref().map(|control| control.hwnd);
+        let menu_open = self.popup.as_ref().is_some_and(|popup| !popup.is_closing())
+            || self.control.as_ref().is_some_and(|control| !control.is_closing());
+        let reply = match msg {
+
+            _ if msg == self.shellhook => {
+                match wparam.0 as u32 {
+                    HSHELL_GETMINRECT => {}
+                    HSHELL_FLASH => self.dock.attention(HWND(lparam.0 as _)),
+                    HSHELL_REDRAW if self.wins.iter().any(|win| win.hwnd.0 as isize == lparam.0) => {}
+                    HSHELL_LANGUAGE => self.bar.refresh(&self.gfx)?,
+                    _ => self.refresh()?,
+                }
+                Reply::Done(0)
+            }
+            _ if msg == self.restarted && tray::announcing() => Reply::Done(0),
+            _ if msg == self.restarted || msg == WM_DISPLAYCHANGE || msg == WM_DPICHANGED => {
+                if msg == self.restarted {
+                    shell::show_taskbar(false);
+                }
+                if hwnd == self.bar.hwnd {
+                    unsafe { PostMessageW(None, WM_REBUILD, WPARAM(0), LPARAM(0))? };
+                }
+                Reply::Done(0)
+            }
+            WM_APPBAR if wparam.0 as u32 == ABN_FULLSCREENAPP => {
+                let visible = lparam.0 == 0;
+                self.fullscreen = !visible;
+                // A snipping overlay can be fullscreen too. Keep the dock in
+                // the screenshot, then reconcile the last shell state on resume.
+                if visible || !capture_mode::is_active() {
+                    self.set_visible(visible)?;
+                }
+                Reply::Done(0)
+            }
+            WM_FRAME => Reply::Done(0),
+            genie::WM_FLIGHT if hwnd == self.genie.hwnd => {
+                self.genie.event(&self.dock, HWND(wparam.0 as _), lparam.0 as u32)?;
+                Reply::Done(0)
+            }
+            WM_SETTINGCHANGE if hwnd == self.bar.hwnd && wparam.0 as u32 == SPI_SETWORKAREA.0 => {
+                self.refit();
+                Reply::Done(0)
+            }
+            WM_TIMER if hwnd == self.dock.hwnd && wparam.0 == dock::RECYCLE_TIMER => {
+                self.dock.refresh_recycle_bin(&self.gfx)?;
+                Reply::Done(0)
+            }
+            WM_TIMER if hwnd == self.dock.hwnd && wparam.0 == dock::SETTLE => {
+                if let Some(capture) = &self.capture {
+                    self.dock.recheck(&self.gfx, capture)?;
+                }
+                Reply::Done(0)
+            }
+            _ if menu == Some(hwnd) => match self.popup.as_mut().map(|popup| popup.message(msg, wparam, lparam)) {
+                Some(reply) => reply?,
+                None => Reply::Pass,
+            },
+            _ if panel == Some(hwnd) => match self.control.as_mut().map(|control| control.message(msg, wparam, lparam)) {
+                Some(reply) => reply?,
+                None => Reply::Pass,
+            },
+            WM_CLOSE => {
+                unsafe { PostQuitMessage(0) };
+                Reply::Done(0)
+            }
+            // Keep bar clicks/hover available while a menu is open, so adjacent
+            // menus switch and clicking the active menu toggles it closed.
+            _ if hwnd == self.bar.hwnd => {
+                if msg == WM_STATUS || msg == WM_POWERBROADCAST {
+                    if let Some(control) = &mut self.control {
+                        control.status_changed();
+                    }
+                }
+                self.bar.message(&self.gfx, &self.wins, msg, wparam, lparam)?
+            }
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN if menu_open => {
+                self.close(true)?;
+                if hwnd == self.dock.hwnd {
+                    self.dock.message(&self.gfx, msg, lparam)?
+                } else {
+                    Reply::Pass
+                }
+            }
+            _ if hwnd == self.dock.hwnd => self.dock.message(&self.gfx, msg, lparam)?,
+            _ => Reply::Pass,
+        };
+        match reply {
+            Reply::Act(Action::ControlCenter) => self.toggle_control(false)?,
+            Reply::Act(Action::Sound) => self.toggle_control(true)?,
+            Reply::Act(action) => {
+                if menu_open {
+                    self.close(true)?;
+                }
+                self.run(action)?;
+            }
+            Reply::Menu(menu) => {
+                let target = (hwnd == self.bar.hwnd).then(|| self.bar.target_window());
+                self.open(menu, target)?;
+            }
+            Reply::Dismiss(restore) => self.close(restore)?,
+            reply => return Ok(reply),
+        }
+        Ok(Reply::Done(0))
+    }
+
+    fn run(&mut self, action: Action) -> Result<()> {
+        unsafe {
+            match action {
+                Action::Activate(hwnd) => {
+                    if !IsIconic(hwnd).as_bool() || !self.genie.open(&self.dock, hwnd) {
+                        apps::activate(hwnd);
+                    }
+                }
+                Action::Launch(app) => {
+                    apps::open(&app);
+                    self.dock.bounce(&app);
+                }
+                Action::Keep(app, keep) => self.dock.keep(&app, keep)?,
+                Action::Size(size) => self.dock.resize(size)?,
+                Action::Close(wins) => {
+                    for hwnd in wins {
+                        let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+                    }
+                }
+                Action::Minimize(wins) => {
+                    for hwnd in wins {
+                        if self.capture.is_none() || !self.genie.minimize(&self.dock, hwnd)? {
+                            let _ = ShowWindow(hwnd, SW_MINIMIZE);
+                        }
+                    }
+                }
+                Action::Zoom(hwnd) => {
+                    let _ = ShowWindow(hwnd, if IsZoomed(hwnd).as_bool() { SW_RESTORE } else { SW_MAXIMIZE });
+                }
+                Action::Keys(keys) => shell::press(keys),
+                Action::Open(target) => apps::open(target),
+                Action::EmptyTrash => {
+                    let _ = SHEmptyRecycleBinW(Some(self.dock.hwnd), None, 0);
+                    self.dock.refresh_recycle_bin(&self.gfx)?;
+                }
+                Action::Power(prompt, args) => {
+                    let style = MB_OKCANCEL | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND;
+                    if MessageBoxW(None, &HSTRING::from(prompt), w!("Macify"), style) == IDOK {
+                        Command::new("shutdown").args(args).creation_flags(CREATE_NO_WINDOW.0).spawn()?;
+                    }
+                }
+                Action::Sleep => {
+                    SetSuspendState(false, false, false);
+                }
+                Action::Lock => LockWorkStation()?,
+                Action::DockSettings => settings_ui::show()?,
+                Action::ControlCenter => self.toggle_control(false)?,
+                Action::Sound => self.toggle_control(true)?,
+                Action::Output(device) => self.bar.set_output(&device)?,
+                Action::ScreenshotMode => {
+                    capture_mode::toggle_manual();
+                    self.bar.refresh(&self.gfx)?;
+                }
+                Action::Volume(level) => self.bar.set_volume(level)?,
+                Action::Mute => self.bar.toggle_mute()?,
+                Action::Quit => PostQuitMessage(0),
+            }
+        }
+        Ok(())
+    }
+}
+
+fn busy() -> bool {
+    unsafe { SHQueryUserNotificationState() }.is_ok_and(|state| state == QUNS_BUSY || state == QUNS_RUNNING_D3D_FULL_SCREEN)
+}
+
+fn work_area() -> RECT {
+    let mut area = RECT::default();
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as _), Default::default());
+    }
+    area
+}
+
+fn recover(error: Error) {
+    thread_local!(static LAST: Cell<Option<Instant>> = const { Cell::new(None) });
+    if LAST.replace(Some(Instant::now())).is_some_and(|last| last.elapsed() < Duration::from_secs(5)) {
+        panic!("{error}");
+    }
+    let _ = unsafe { PostMessageW(None, WM_REBUILD, WPARAM(0), LPARAM(0)) };
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if msg == WM_ENDSESSION && wparam.0 != 0 {
+        APP.with(|cell| cell.try_borrow_mut().map(|mut app| app.take())).ok();
+        shell::restore_taskbar();
+        return LRESULT(0);
+    }
+    if msg == WM_FRAME {
+        gfx::frame_woke();
+    }
+    let reply = APP.with(|cell| match cell.try_borrow_mut().as_deref_mut() {
+        Ok(Some(app)) => app.message(hwnd, msg, wparam, lparam),
+        _ => Ok(Reply::Pass),
+    });
+    match reply {
+        Ok(Reply::Done(value)) => LRESULT(value),
+        Ok(_) => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+        Err(error) => {
+            recover(error);
+            LRESULT(0)
+        }
+    }
+}
+
+/// The compositor thread's lifetime handle.
+pub struct Compositor {
+    thread: u32,
+    join: JoinHandle<()>,
+    /// Disconnects when the thread ends (its sender is dropped), which lets `quit` wait with a timeout.
+    stopped: mpsc::Receiver<()>,
+}
+
+impl Compositor {
+    /// Ask the frame loop to end and wait (at most 5 s) until the dock has put the taskbar and
+    /// work area back. If it does not stop in time the guard process restores the system.
+    pub fn quit(self) {
+        // Fails harmlessly when the loop has already ended (the user chose Quit in a menu).
+        let _ = unsafe { PostThreadMessageW(self.thread, WM_QUIT, WPARAM(0), LPARAM(0)) };
+        match self.stopped.recv_timeout(Duration::from_secs(5)) {
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                macify_core::log::warn("the compositor did not stop within 5 s; leaving the rollback to the guard");
+            }
+            _ => {
+                let _ = self.join.join();
+            }
+        }
+    }
+}
+
+/// Start the compositor on its own thread and wait until the dock and bar are on screen.
+///
+/// `on_exit` runs on the compositor thread once it has stopped and restored the system after
+/// startup succeeded: the user picked Quit, or the thread panicked. A startup failure is
+/// returned instead, and `on_exit` does not run.
+pub fn spawn(on_exit: impl FnOnce() + Send + 'static) -> std::result::Result<Compositor, String> {
+    let (started, ready) = mpsc::channel::<std::result::Result<u32, String>>();
+    let (stopped_tx, stopped) = mpsc::channel::<()>();
+    let join = thread::Builder::new()
+        .name("macify-compositor".into())
+        .spawn(move || {
+            let _stopped = stopped_tx; // dropped when the thread ends
+            let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| run(&started)));
+            let launched = match outcome {
+                Ok(Ok(launched)) => launched,
+                Ok(Err(error)) => {
+                    let _ = started.send(Err(error.to_string()));
+                    return;
+                }
+                Err(_) => {
+                    // The panic hook has already reported it. Never leave the taskbar hidden.
+                    shell::restore_taskbar();
+                    let _ = started.send(Err("the compositor thread panicked".into()));
+                    on_exit();
+                    return;
+                }
+            };
+            if launched {
+                on_exit();
+            }
+        })
+        .map_err(|error| error.to_string())?;
+    match ready.recv() {
+        Ok(Ok(thread)) => Ok(Compositor { thread, join, stopped }),
+        Ok(Err(error)) => {
+            let _ = join.join();
+            Err(error)
+        }
+        Err(_) => Err("the compositor thread ended before it started".into()),
+    }
+}
+
+/// The thread body. `Ok(true)` means the loop ran and ended; it reported readiness on the way.
+fn run(started: &mpsc::Sender<std::result::Result<u32, String>>) -> Result<bool> {
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(wndproc),
+            hInstance: GetModuleHandleW(None)?.into(),
+            lpszClassName: CLASS,
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            ..Default::default()
+        });
+        // These guards span App reconstruction as well as normal operation.
+        // Display changes and capture recovery must never reveal the taskbar.
+        let _taskbar = Taskbar::hide()?;
+        let _capture_mode = capture_mode::CaptureMode::install()?;
+        let _tray_host = tray::TrayHost::install()?;
+        APP.set(Some(App::new()?));
+        tray::announce();
+
+        let this_thread = GetCurrentThreadId();
+        let subscription = settings::global().subscribe(move |_| {
+            let _ = PostThreadMessageW(this_thread, WM_SETTINGS_CHANGED, WPARAM(0), LPARAM(0));
+        });
+        let _ = started.send(Ok(this_thread));
+
+        let mut msg = MSG::default();
+        let mut last = Instant::now();
+        'pump: loop {
+            // Render between bounded input batches, even with high-rate mouse
+            // input or a desktop capture source that never becomes idle.
+            for _ in 0..64 {
+                if !PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() { break; }
+                if settings_ui::preprocess(&msg) {
+                    continue;
+                }
+                match msg.message {
+                    WM_QUIT => break 'pump,
+                    WM_REBUILD if msg.hwnd.is_invalid() => {
+                        capture_mode::cancel_for_rebuild();
+                        APP.take();
+                        APP.set(Some(App::new()?));
+                    }
+                    WM_SETTINGS_CHANGED if msg.hwnd.is_invalid() => {
+                        let applied = APP.with_borrow_mut(|app| match app {
+                            Some(app) => app.apply_settings(),
+                            None => Ok(()),
+                        });
+                        if let Err(error) = applied {
+                            recover(error);
+                        }
+                    }
+                    _ => {
+                        DispatchMessageW(&msg);
+                    }
+                }
+            }
+            let dt = last.elapsed().as_secs_f32().min(0.25);
+            last = Instant::now();
+            let moving = APP.with_borrow_mut(|app| match app {
+                Some(app) => app.tick(dt),
+                None => Ok(false),
+            });
+            match moving {
+                Ok(true) => {}
+                Ok(false) => {
+                    // A bounded message batch may leave already-seen input in
+                    // the queue; WaitMessage would wait only for *new* input.
+                    if !PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE).as_bool() {
+                        WaitMessage()?;
+                        // Time spent idle is not part of a newly opened popup's
+                        // first animation frame. Active stalls still count.
+                        last = Instant::now();
+                    }
+                }
+                Err(error) => recover(error),
+            }
+        }
+        settings::global().unsubscribe(subscription);
+        APP.take();
+    }
+    Ok(true)
+}

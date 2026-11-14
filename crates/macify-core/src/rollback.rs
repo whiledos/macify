@@ -1,0 +1,279 @@
+//! The rollback journal (PLAN.md 2.5).
+//!
+//! Macify hides the taskbar and switches off the system minimize animation. Before each such
+//! change the *original* state is written to `%LOCALAPPDATA%\Macify\rollback.json`; a clean exit
+//! removes the entry again. If the process dies instead, three independent paths read the journal
+//! and put the system back: the panic hook, `macify-guard.exe`, and [`recover_stale`] on the next start.
+
+use std::{fs, io, path::PathBuf, sync::Mutex};
+
+use serde::{Deserialize, Serialize};
+use windows::{
+    Win32::{
+        Foundation::{CloseHandle, FILETIME, LPARAM},
+        System::Threading::{GetCurrentProcessId, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+        UI::{
+            Shell::{ABM_SETSTATE, APPBARDATA, SHAppBarMessage},
+            WindowsAndMessaging::{
+                ANIMATIONINFO, FindWindowExW, FindWindowW, SPI_SETANIMATION, SW_SHOWNOACTIVATE, ShowWindow,
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+            },
+        },
+    },
+    core::w,
+};
+
+use crate::paths;
+
+/// One reversible change to the system, with the value to put back.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Undo {
+    /// The taskbar was hidden and set to auto-hide. `appbar_state` is its original `ABS_*` state.
+    Taskbar { appbar_state: u32 },
+    /// "Animate windows when minimizing" was switched off. `value` is the original `iMinAnimate`.
+    MinAnimate { value: i32 },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Journal {
+    /// The process that made the changes. Together with `started` it identifies that exact run,
+    /// so a reused process id is never mistaken for the owner.
+    pub pid: u32,
+    pub started: u64,
+    pub entries: Vec<Undo>,
+}
+
+impl Undo {
+    fn same_kind(&self, other: &Undo) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+    }
+}
+
+/// The journal file. Tests point it at a scratch directory; production code uses [`Log::system`].
+pub struct Log {
+    path: PathBuf,
+}
+
+impl Log {
+    pub fn at(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
+    }
+
+    pub fn system() -> Self {
+        Self::at(paths::rollback_file())
+    }
+
+    pub fn read(&self) -> Option<Journal> {
+        serde_json::from_str(&fs::read_to_string(&self.path).ok()?).ok()
+    }
+
+    fn write(&self, journal: &Journal) -> io::Result<()> {
+        if let Some(folder) = self.path.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        fs::write(&self.path, serde_json::to_vec_pretty(journal).map_err(io::Error::other)?)
+    }
+
+    fn delete(&self) {
+        let _ = fs::remove_file(&self.path);
+    }
+
+    /// Remember `undo` for the run `(pid, started)`. If that run already recorded the same kind
+    /// of change, the earlier (original) value is kept. A journal left by another run is replaced.
+    pub fn record(&self, pid: u32, started: u64, undo: Undo) -> io::Result<()> {
+        let mut journal = self
+            .read()
+            .filter(|journal| journal.pid == pid && journal.started == started)
+            .unwrap_or(Journal { pid, started, entries: Vec::new() });
+        if !journal.entries.iter().any(|entry| entry.same_kind(&undo)) {
+            journal.entries.push(undo);
+        }
+        self.write(&journal)
+    }
+
+    /// Drop every entry of the given kind; the file goes away when nothing is left.
+    pub fn forget(&self, kind: &Undo) {
+        let Some(mut journal) = self.read() else { return };
+        journal.entries.retain(|entry| !entry.same_kind(kind));
+        if journal.entries.is_empty() {
+            self.delete();
+        } else {
+            let _ = self.write(&journal);
+        }
+    }
+}
+
+// All in-process access goes through one lock; the guard process only reads.
+static LOCK: Mutex<()> = Mutex::new(());
+
+/// Creation time of a *running* process as raw FILETIME ticks, `None` if it is gone.
+pub fn process_started(pid: u32) -> Option<u64> {
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let (mut created, mut exited, mut kernel, mut user) =
+            (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+        let read = GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user).is_ok();
+        let _ = CloseHandle(process);
+        let still_running = exited.dwLowDateTime == 0 && exited.dwHighDateTime == 0;
+        (read && still_running).then(|| (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+    }
+}
+
+fn this_run() -> (u32, u64) {
+    let pid = unsafe { GetCurrentProcessId() };
+    (pid, process_started(pid).unwrap_or(0))
+}
+
+/// Call *before* changing the system.
+pub fn record(undo: Undo) {
+    let _lock = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (pid, started) = this_run();
+    if let Err(error) = Log::system().record(pid, started, undo) {
+        crate::log::error(format!("could not write the rollback journal: {error}"));
+    }
+}
+
+/// Call after the change has been undone in-process.
+pub fn forget_taskbar() {
+    let _lock = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    Log::system().forget(&Undo::Taskbar { appbar_state: 0 });
+}
+
+pub fn forget_min_animate() {
+    let _lock = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    Log::system().forget(&Undo::MinAnimate { value: 0 });
+}
+
+/// Put the system back as described by `journal`. Safe to run more than once.
+pub fn apply(journal: &Journal) {
+    for entry in &journal.entries {
+        undo(entry);
+    }
+}
+
+fn undo(entry: &Undo) {
+    unsafe {
+        match *entry {
+            Undo::Taskbar { appbar_state } => {
+                for class in [w!("Shell_TrayWnd"), w!("Shell_SecondaryTrayWnd")] {
+                    let mut last = None;
+                    while let Ok(bar) = FindWindowExW(None, last, class, None) {
+                        let _ = ShowWindow(bar, SW_SHOWNOACTIVATE);
+                        last = Some(bar);
+                    }
+                }
+                let mut data = APPBARDATA {
+                    cbSize: size_of::<APPBARDATA>() as u32,
+                    hWnd: FindWindowW(w!("Shell_TrayWnd"), None).unwrap_or_default(),
+                    lParam: LPARAM(appbar_state as isize),
+                    ..Default::default()
+                };
+                SHAppBarMessage(ABM_SETSTATE, &mut data);
+            }
+            Undo::MinAnimate { value } => {
+                let mut info = ANIMATIONINFO { cbSize: size_of::<ANIMATIONINFO>() as u32, iMinAnimate: value };
+                let _ = SystemParametersInfoW(
+                    SPI_SETANIMATION,
+                    info.cbSize,
+                    Some(&mut info as *mut _ as _),
+                    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+                );
+            }
+        }
+    }
+}
+
+/// For `macify-guard`: the watched process `pid` is gone; undo what it left behind.
+pub fn recover_for(pid: u32) -> bool {
+    let log = Log::system();
+    match log.read() {
+        Some(journal) if journal.pid == pid => {
+            apply(&journal);
+            log.delete();
+            true
+        }
+        _ => false,
+    }
+}
+
+/// For startup: a journal whose owner is no longer running is a crash that nobody cleaned up
+/// (for instance the guard was killed with it). Undo it before touching anything.
+pub fn recover_stale() -> bool {
+    let _lock = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let log = Log::system();
+    let Some(journal) = log.read() else { return false };
+    if process_started(journal.pid) == Some(journal.started) {
+        return false;
+    }
+    apply(&journal);
+    log.delete();
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn log(name: &str) -> Log {
+        let dir = std::env::temp_dir().join(format!("macify-rollback-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        Log::at(dir.join("rollback.json"))
+    }
+
+    #[test]
+    fn the_first_recorded_value_of_a_kind_is_the_one_kept() {
+        let log = log("original");
+        log.record(7, 100, Undo::MinAnimate { value: 1 }).unwrap();
+        // A second Genie (after a rebuild) would read the already-switched-off value.
+        log.record(7, 100, Undo::MinAnimate { value: 0 }).unwrap();
+        log.record(7, 100, Undo::Taskbar { appbar_state: 2 }).unwrap();
+        assert_eq!(
+            log.read().unwrap(),
+            Journal { pid: 7, started: 100, entries: vec![Undo::MinAnimate { value: 1 }, Undo::Taskbar { appbar_state: 2 }] }
+        );
+    }
+
+    #[test]
+    fn forgetting_the_last_entry_removes_the_file() {
+        let log = log("forget");
+        log.record(7, 100, Undo::Taskbar { appbar_state: 2 }).unwrap();
+        log.record(7, 100, Undo::MinAnimate { value: 1 }).unwrap();
+        log.forget(&Undo::Taskbar { appbar_state: 0 });
+        assert_eq!(log.read().unwrap().entries, vec![Undo::MinAnimate { value: 1 }]);
+        log.forget(&Undo::MinAnimate { value: 0 });
+        assert!(log.read().is_none());
+        assert!(!log.path.exists());
+    }
+
+    #[test]
+    fn a_journal_from_another_run_is_replaced_not_extended() {
+        let log = log("other-run");
+        log.record(7, 100, Undo::Taskbar { appbar_state: 2 }).unwrap();
+        log.record(7, 999, Undo::MinAnimate { value: 1 }).unwrap(); // same pid, different start time
+        assert_eq!(
+            log.read().unwrap(),
+            Journal { pid: 7, started: 999, entries: vec![Undo::MinAnimate { value: 1 }] }
+        );
+    }
+
+    #[test]
+    fn the_wire_format_is_stable() {
+        let journal = Journal { pid: 1, started: 2, entries: vec![Undo::Taskbar { appbar_state: 3 }, Undo::MinAnimate { value: 1 }] };
+        let json = serde_json::to_string(&journal).unwrap();
+        assert_eq!(
+            json,
+            r#"{"pid":1,"started":2,"entries":[{"kind":"taskbar","appbarState":3},{"kind":"minAnimate","value":1}]}"#
+        );
+        assert_eq!(serde_json::from_str::<Journal>(&json).unwrap(), journal);
+    }
+
+    #[test]
+    fn process_identity_distinguishes_live_from_gone_processes() {
+        let me = unsafe { GetCurrentProcessId() };
+        let first = process_started(me).expect("the current process is running");
+        assert_eq!(process_started(me), Some(first), "stable across calls");
+        assert_eq!(process_started(0xFFFF_FFF0), None, "no such process");
+    }
+}

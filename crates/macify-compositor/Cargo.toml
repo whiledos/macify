@@ -1,0 +1,19 @@
+[package]
+name = "macify-compositor"
+description = "The native compositor thread: owns dock, bar, menus and the frame loop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+# No doctests here, and a doctest run needs rustdoc.exe, which not every setup has.
+doctest = false
+
+[dependencies]
+macify-core.workspace = true
+macify-winshell.workspace = true
+macify-glass.workspace = true
+macify-dock.workspace = true
+macify-menubar.workspace = true
+windows.workspace = true

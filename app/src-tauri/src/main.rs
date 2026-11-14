@@ -1,0 +1,173 @@
+//! `macify.exe` — one process for the whole shell (PLAN.md phase 1).
+//!
+//! * the **main thread** runs Tauri: the island's WebView window and the tray;
+//! * the **compositor thread** (`macify-compositor`) owns the dock, menu bar and menus;
+//! * `macify-guard.exe` watches this process and undoes the system changes if it dies.
+
+#![windows_subsystem = "windows"]
+
+mod commands;
+mod tray;
+
+use std::sync::{
+    Mutex, OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
+
+use macify_core::{
+    autostart, guard, log,
+    instance::SingleInstance,
+    rollback,
+    settings::{self, IslandSettings},
+};
+use tauri::{AppHandle, Emitter, Manager, RunEvent};
+use windows::{
+    Win32::UI::{
+        HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
+        WindowsAndMessaging::{MB_ICONERROR, MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW},
+    },
+    core::{HSTRING, w},
+};
+
+/// The compositor handle, kept in Tauri's state so the exit handler can stop it and let it
+/// put the taskbar and work area back before the process ends.
+struct Native(Mutex<Option<macify_compositor::Compositor>>);
+
+/// For the emergency exit, which can arrive before or after Tauri is up.
+static APP: OnceLock<AppHandle> = OnceLock::new();
+
+fn alert(text: &str) {
+    unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Macify"), MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND) };
+}
+
+fn main() {
+    // One policy for every thread: put the system back, say what happened, leave. With the dock
+    // alone a panic ended the process anyway; here a half-alive shell without a taskbar would be worse.
+    std::panic::set_hook(Box::new(|info| {
+        log::error(format!("panic: {info}"));
+        macify_winshell::shell::restore_taskbar();
+        rollback::recover_for(std::process::id());
+        alert(&info.to_string());
+        std::process::exit(1);
+    }));
+    if let Err(error) = run() {
+        log::error(&error);
+        macify_winshell::shell::restore_taskbar();
+        alert(&error);
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<(), String> {
+    // Before the first window of any thread exists, so tao and the compositor agree.
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+    let Some(_instance) = SingleInstance::acquire("Macify.SingleInstance") else {
+        return Ok(());
+    };
+    // A previous run that died without its guard leaves a journal; undo it before touching anything.
+    if rollback::recover_stale() {
+        log::warn("the previous run did not restore the system; rolled it back");
+    }
+
+    let store = settings::init();
+    let initial = store.get();
+    if let Err(error) = autostart::sync(initial.general.open_at_login) {
+        log::warn(format!("could not update the login entry: {error}"));
+    }
+
+    // The event must exist before the guard can signal it.
+    guard::on_quit_request(|| {
+        log::warn("emergency exit requested");
+        match APP.get() {
+            Some(app) => app.exit(0),
+            None => {
+                macify_winshell::shell::restore_taskbar();
+                std::process::exit(0);
+            }
+        }
+    })
+    .map_err(|error| format!("could not arm the emergency exit: {error}"))?;
+    match guard::spawn() {
+        Ok(()) => log::info(format!("guard started; emergency exit: {}", guard::EMERGENCY_HOTKEY)),
+        Err(error) => log::warn(format!("guard not started ({error}); a crash is only rolled back on the next start")),
+    }
+
+    tauri::Builder::default()
+        .manage(Native(Mutex::new(None)))
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            let _ = APP.set(handle.clone());
+            fan_out_settings(&handle, &initial);
+
+            // The native shell first: it is the part that can fail, and it must not leave
+            // half a shell behind.
+            let on_exit = handle.clone();
+            let compositor = macify_compositor::spawn(move || on_exit.exit(0))?;
+            *app.state::<Native>().0.lock().unwrap() = Some(compositor);
+
+            macify_island::start(&handle);
+            tray::build(&handle)?;
+            log::info("macify is up");
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            macify_island::commands::ready,
+            macify_island::commands::set_capture,
+            macify_island::commands::set_meter,
+            macify_island::commands::set_hit_rect,
+            macify_island::commands::set_volume,
+            macify_island::commands::media_cmd,
+            macify_island::commands::media_seek,
+            macify_island::commands::toggle_mic,
+            macify_island::commands::toggle_sound,
+            macify_island::commands::call_focus,
+            macify_island::commands::announce_output,
+            macify_island::commands::explicit_lookup,
+            macify_island::commands::shelf_info,
+            macify_island::commands::shelf_drag,
+            macify_island::commands::shelf_import,
+            commands::settings_get,
+            commands::settings_set,
+        ])
+        .build(tauri::generate_context!())
+        .map_err(|error| format!("could not start the interface: {error}"))?
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                if let Some(compositor) = app.state::<Native>().0.lock().unwrap().take() {
+                    compositor.quit();
+                }
+                settings::flush();
+                log::info("macify exited cleanly");
+            }
+        });
+    Ok(())
+}
+
+/// Every settings change reaches the WebViews and the tray, and keeps the login entry in sync.
+/// (The compositor subscribes to the same store from its own thread.)
+fn fan_out_settings(app: &AppHandle, initial: &settings::Settings) {
+    let handle = app.clone();
+    let island = Mutex::new(initial.island.clone());
+    let at_login = AtomicBool::new(initial.general.open_at_login);
+    settings::global().subscribe(move |now| {
+        // The island frontend reads its own section under the original event name.
+        let changed = {
+            let mut last: std::sync::MutexGuard<'_, IslandSettings> = island.lock().unwrap();
+            let changed = *last != now.island;
+            *last = now.island.clone();
+            changed
+        };
+        if changed {
+            macify_island::emit_settings(&handle);
+        }
+        let _ = handle.emit("settings:all", now);
+        if at_login.swap(now.general.open_at_login, Ordering::Relaxed) != now.general.open_at_login {
+            if let Err(error) = autostart::sync(now.general.open_at_login) {
+                log::warn(format!("could not update the login entry: {error}"));
+            }
+        }
+        tray::refresh(&handle);
+    });
+}

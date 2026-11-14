@@ -1,0 +1,342 @@
+use std::path::{Path, PathBuf};
+use windows::{
+    Win32::{
+        Foundation::{CloseHandle, ERROR_SUCCESS, HWND, LPARAM, SIZE},
+        Graphics::{
+            Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
+            Gdi::{
+                BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC,
+                GetDIBits, GetObjectW, HBITMAP, ReleaseDC,
+            },
+        },
+        Storage::{
+            EnhancedStorage::{PKEY_FileDescription, PKEY_Link_TargetParsingPath},
+            Packaging::Appx::GetApplicationUserModelId,
+        },
+        System::{
+            Com::CoTaskMemFree,
+            Threading::{
+                GetCurrentThreadId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+                QueryFullProcessImageNameW,
+            },
+        },
+        UI::{
+            Controls::{IImageList, ILD_TRANSPARENT},
+            Shell::{
+                IShellItem2, IShellItemImageFactory, SHCreateItemFromParsingName,
+                SHGetImageList, SHGetStockIconInfo, SHQueryRecycleBinW,
+                SHGSI_ICON, SHGSI_LARGEICON, SHGSI_SYSICONINDEX, SHIL_JUMBO,
+                SHQUERYRBINFO, SHSTOCKICONINFO, SIGDN_NORMALDISPLAY, SIID_RECYCLER,
+                SIID_RECYCLERFULL, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SIIGBF_THUMBNAILONLY, ShellExecuteW,
+            },
+            WindowsAndMessaging::*,
+        },
+    },
+    core::{BOOL, HSTRING, PWSTR, w},
+};
+
+use crate::shell::class;
+
+pub const TRASH: &str = "shell:RecycleBinFolder";
+
+pub struct Win {
+    pub hwnd: HWND,
+    pub app: String,
+}
+
+pub struct Pixels {
+    pub width: u32,
+    pub height: u32,
+    pub data: Vec<u8>,
+}
+
+pub fn key(app: &str) -> String {
+    let lower = app.to_lowercase();
+    let path = Path::new(&lower);
+    if let (Some(folder), Some(file)) = (path.parent(), path.file_name())
+        && folder.file_name().is_some_and(|name| name.to_string_lossy().starts_with("app-"))
+        && let Some(root) = folder.parent()
+    {
+        return root.join(file).to_string_lossy().into_owned();
+    }
+    lower
+}
+
+pub fn title(hwnd: HWND) -> String {
+    let mut text = [0u16; 256];
+    let len = unsafe { GetWindowTextW(hwnd, &mut text) };
+    String::from_utf16_lossy(&text[..len as usize])
+}
+
+unsafe extern "system" fn hosted(child: HWND, out: LPARAM) -> BOOL {
+    unsafe {
+        let pid = out.0 as *mut u32;
+        let mut owner = 0;
+        GetWindowThreadProcessId(child, Some(&mut owner));
+        if owner == *pid {
+            return true.into();
+        }
+        *pid = owner;
+        false.into()
+    }
+}
+
+pub fn app_of(hwnd: HWND) -> Option<String> {
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if class(hwnd) == "ApplicationFrameWindow" {
+            let _ = EnumChildWindows(Some(hwnd), Some(hosted), LPARAM(&mut pid as *mut u32 as isize));
+        }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut text = [0u16; 1024];
+        let mut len = text.len() as u32;
+        let app = if GetApplicationUserModelId(process, &mut len, Some(PWSTR(text.as_mut_ptr()))) == ERROR_SUCCESS {
+            Some(format!("shell:AppsFolder\\{}", String::from_utf16_lossy(&text[..len as usize - 1])))
+        } else {
+            len = text.len() as u32;
+            QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(text.as_mut_ptr()), &mut len)
+                .ok()
+                .map(|_| String::from_utf16_lossy(&text[..len as usize]))
+        };
+        let _ = CloseHandle(process);
+        app
+    }
+}
+
+unsafe fn listed(hwnd: HWND) -> bool {
+    unsafe {
+        if !IsWindowVisible(hwnd).as_bool() || GetWindowTextLengthW(hwnd) == 0 {
+            return false;
+        }
+        let style = WINDOW_EX_STYLE(GetWindowLongW(hwnd, GWL_EXSTYLE) as u32);
+        if style.contains(WS_EX_TOOLWINDOW) {
+            return false;
+        }
+        let owned = GetWindow(hwnd, GW_OWNER).is_ok_and(|owner| !owner.is_invalid());
+        if !style.contains(WS_EX_APPWINDOW) && (owned || style.contains(WS_EX_NOACTIVATE)) {
+            return false;
+        }
+        let mut cloaked = 0u32;
+        let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4);
+        (cloaked == 0 || !GetPropW(hwnd, w!("TahoeMotion.Active.v1")).is_invalid())
+            && !matches!(class(hwnd).as_str(), "Progman" | "Windows.UI.Core.CoreWindow")
+    }
+}
+
+unsafe extern "system" fn collect(hwnd: HWND, out: LPARAM) -> BOOL {
+    unsafe {
+        let wins = &mut *(out.0 as *mut Vec<Win>);
+        // Windows this process created on *other* threads (the Tauri island, later Settings and
+        // Finder) are off limits here: reading a title sends WM_GETTEXTLENGTH to their thread,
+        // which blocks this one whenever that thread is busy or waiting for us.
+        let mut owner = 0;
+        let thread = GetWindowThreadProcessId(hwnd, Some(&mut owner));
+        if owner == std::process::id() && thread != GetCurrentThreadId() {
+            return true.into();
+        }
+        if listed(hwnd)
+            && let Some(app) = app_of(hwnd)
+        {
+            wins.push(Win { hwnd, app });
+        }
+        true.into()
+    }
+}
+
+pub fn windows() -> Vec<Win> {
+    let mut wins: Vec<Win> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(collect), LPARAM(&mut wins as *mut _ as isize));
+    }
+    wins
+}
+
+unsafe fn take(text: PWSTR) -> String {
+    unsafe {
+        let owned = text.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(text.0 as _));
+        owned
+    }
+}
+
+pub fn name(app: &str) -> String {
+    let stem = || Path::new(app).file_stem().map_or(app.into(), |stem| stem.to_string_lossy().into_owned());
+    unsafe {
+        let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem2>(&HSTRING::from(app), None) else {
+            return stem();
+        };
+        let described = item.GetString(&PKEY_FileDescription).map(|text| take(text)).unwrap_or_default();
+        if !described.trim().is_empty() {
+            return described.trim().into();
+        }
+        item.GetDisplayName(SIGDN_NORMALDISPLAY)
+            .map(|text| take(text).trim_end_matches(".exe").into())
+            .unwrap_or_else(|_| stem())
+    }
+}
+
+pub fn icon(app: &str) -> Option<Pixels> {
+    if app.eq_ignore_ascii_case(TRASH) {
+        return recycle_bin_full().and_then(recycle_bin_icon);
+    }
+    unsafe {
+        let factory: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(app), None).ok()?;
+        let bitmap = factory.GetImage(SIZE { cx: 256, cy: 256 }, SIIGBF_ICONONLY).ok()?;
+        let pixels = bitmap_pixels(bitmap);
+        let _ = DeleteObject(bitmap.into());
+        pixels
+    }
+}
+
+pub fn picture(path: &std::path::Path) -> Option<Pixels> {
+    unsafe {
+        let factory: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None).ok()?;
+        let bitmap = factory.GetImage(SIZE { cx: 256, cy: 256 }, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK).ok()?;
+        let pixels = bitmap_pixels(bitmap);
+        let _ = DeleteObject(bitmap.into());
+        pixels
+    }
+}
+
+/// `%APPDATA%\Macify`: `pins.txt`, `logo.png` (copied from `%APPDATA%\Tahoe` on first run).
+pub fn folder() -> PathBuf {
+    macify_core::paths::config_dir()
+}
+
+pub fn recycle_bin_full() -> Option<bool> {
+    let mut info = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };
+    // A null root queries every drive. A failed query is unknown, not empty.
+    unsafe { SHQueryRecycleBinW(None, &mut info).ok()?; }
+    Some(info.i64NumItems > 0)
+}
+
+pub fn recycle_bin_icon(full: bool) -> Option<Pixels> {
+    unsafe {
+        // Resolve a specific stock icon instead of the cached Recycle Bin shell
+        // item image, which can keep returning its previous full/empty state.
+        let id = if full { SIID_RECYCLERFULL } else { SIID_RECYCLER };
+        let mut stock = SHSTOCKICONINFO { cbSize: size_of::<SHSTOCKICONINFO>() as u32, ..Default::default() };
+        SHGetStockIconInfo(id, SHGSI_ICON | SHGSI_LARGEICON | SHGSI_SYSICONINDEX, &mut stock).ok()?;
+        // Prefer 256px artwork so magnification remains sharp, with the large
+        // stock icon as a fallback when the jumbo image list is unavailable.
+        let pixels = SHGetImageList::<IImageList>(SHIL_JUMBO as i32).ok()
+            .and_then(|images| images.GetIcon(stock.iSysImageIndex, ILD_TRANSPARENT.0).ok())
+            .and_then(|icon| {
+                let pixels = icon_pixels(icon);
+                let _ = DestroyIcon(icon);
+                pixels
+            })
+            .or_else(|| icon_pixels(stock.hIcon));
+        let _ = DestroyIcon(stock.hIcon);
+        pixels
+    }
+}
+
+unsafe fn icon_pixels(icon: HICON) -> Option<Pixels> {
+    unsafe {
+        let mut info = ICONINFO::default();
+        GetIconInfo(icon, &mut info).ok()?;
+        let pixels = bitmap_pixels(info.hbmColor);
+        // GetIconInfo creates both bitmaps; neither belongs to the image list.
+        if !info.hbmColor.is_invalid() { let _ = DeleteObject(info.hbmColor.into()); }
+        if !info.hbmMask.is_invalid() { let _ = DeleteObject(info.hbmMask.into()); }
+        pixels
+    }
+}
+
+// Reads a borrowed bitmap. Its caller retains responsibility for DeleteObject.
+unsafe fn bitmap_pixels(bitmap: HBITMAP) -> Option<Pixels> {
+    unsafe {
+        let mut shape = BITMAP::default();
+        if GetObjectW(bitmap.into(), size_of::<BITMAP>() as i32, Some(&mut shape as *mut _ as _)) == 0
+            || shape.bmWidth <= 0 || shape.bmHeight <= 0
+        {
+            return None;
+        }
+        let (width, height) = (shape.bmWidth as usize, shape.bmHeight as usize);
+        let mut info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width as i32,
+                biHeight: -(height as i32),
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut data = vec![0u8; width.checked_mul(height)?.checked_mul(4)?];
+        let screen = GetDC(None);
+        if screen.is_invalid() { return None; }
+        let rows = GetDIBits(screen, bitmap, 0, height as u32, Some(data.as_mut_ptr() as _), &mut info, DIB_RGB_COLORS);
+        ReleaseDC(None, screen);
+        if rows != height as i32 { return None; }
+
+        let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
+        for y in 0..height {
+            for x in 0..width {
+                if data[(y * width + x) * 4 + 3] > 12 {
+                    left = left.min(x);
+                    right = right.max(x + 1);
+                    top = top.min(y);
+                    bottom = bottom.max(y + 1);
+                }
+            }
+        }
+        if right <= left {
+            return None;
+        }
+        let mut trimmed = Vec::with_capacity((right - left) * (bottom - top) * 4);
+        for y in top..bottom {
+            trimmed.extend_from_slice(&data[(y * width + left) * 4..(y * width + right) * 4]);
+        }
+        Some(Pixels { width: (right - left) as u32, height: (bottom - top) as u32, data: trimmed })
+    }
+}
+
+pub fn activate(hwnd: HWND) {
+    unsafe {
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
+pub fn open(target: &str) {
+    unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(target), None, None, SW_SHOWNORMAL) };
+}
+
+fn roaming() -> PathBuf {
+    PathBuf::from(std::env::var_os("APPDATA").expect("APPDATA is set for every user session"))
+}
+
+pub fn load_pins() -> Vec<String> {
+    if let Ok(saved) = std::fs::read_to_string(folder().join("pins.txt")) {
+        return saved.lines().filter(|line| !line.is_empty()).map(String::from).collect();
+    }
+    let windir = std::env::var("WINDIR").expect("WINDIR is set for every user session");
+    let mut pins = vec![format!("{windir}\\explorer.exe")];
+    let taskbar = roaming().join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
+    for link in std::fs::read_dir(taskbar).into_iter().flatten().flatten() {
+        let target = unsafe {
+            SHCreateItemFromParsingName::<_, _, IShellItem2>(&HSTRING::from(link.path().as_os_str()), None)
+                .and_then(|item| item.GetString(&PKEY_Link_TargetParsingPath))
+                .map(|text| take(text))
+        };
+        if let Ok(target) = target
+            && target.to_lowercase().ends_with(".exe")
+            && !pins.iter().any(|pin| key(pin) == key(&target))
+        {
+            pins.push(target);
+        }
+    }
+    pins
+}
+
+pub fn save_pins(pins: &[String]) -> std::io::Result<()> {
+    let dir = folder();
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("pins.txt"), pins.join("\n"))
+}

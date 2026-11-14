@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Islet</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="activities.css">
+  <link rel="stylesheet" href="apple.css">
+</head>
+<body>
+  <div id="stage">
+    <div id="halo"></div>
+    <svg class="defs" width="0" height="0" aria-hidden="true">
+      <filter id="gooFilter" x="-10%" y="-40%" width="120%" height="180%" color-interpolation-filters="sRGB">
+        <feGaussianBlur in="SourceGraphic" stdDeviation="4.5"/>
+        <feColorMatrix mode="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 24 -11"/>
+      </filter>
+    </svg>
+    <div id="goo"><i id="gooPill"></i><i id="gooBubble"></i></div>
+    <div id="bubble" data-kind="">
+      <span class="bub bub-media"><i></i><i></i><i></i><i></i></span>
+      <span class="bub bub-call" data-sf="phone"></span>
+      <span class="bub bub-timer" data-sf="timer"></span>
+      <span class="bub bub-rec"><i></i><i></i><i></i><i></i><i></i></span>
+      <span class="bub bub-shelf"><span data-icon="tray"></span><b id="bubbleCount">1</b></span>
+    </div>
+    <div id="island">
+      <div id="ambient">
+        <div class="ambient-art" id="ambA"></div>
+        <div class="ambient-art" id="ambB"></div>
+        <div class="ambient-shade"></div>
+      </div>
+
+      <section class="view" data-view="idle">
+        <span class="idle-day" id="idleDay"></span>
+        <span class="idle-time" id="idleTime"></span>
+        <span class="idle-bat" id="idleBat" hidden>
+          <svg viewBox="0 0 24 24"><circle class="bat-bg" cx="12" cy="12" r="9.5"/><circle class="bat-fg" id="idleBatArc" cx="12" cy="12" r="9.5"/></svg>
+          <b id="idleBatPct">80</b>
+        </span>
+      </section>
+
+      <div id="aura">
+        <div class="aura-art" id="auraA"></div>
+        <div class="aura-art" id="auraB"></div>
+      </div>
+
+      <section class="view" data-view="compact" data-style="inline">
+        <div class="slot slot-art" data-r="7" style="width:24px;height:24px"></div>
+        <div class="line-text">
+          <div class="line marquee" data-field="combo"><span class="mq"></span></div>
+        </div>
+        <div class="mini-text">
+          <div class="title-row">
+            <div class="mini-title marquee" data-field="title"><span class="mq"></span></div>
+            <span class="e-badge" aria-label="Explicit">E</span>
+          </div>
+          <div class="mini-artist marquee" data-field="artist"><span class="mq"></span></div>
+        </div>
+        <div class="grow"></div>
+        <div class="slot slot-wave" style="width:31px;height:16px"></div>
+      </section>
+
+      <section class="view" data-view="expanded">
+        <div class="xp-top">
+          <div class="slot slot-art art-button" data-r="14" style="width:60px;height:60px" id="artButton"></div>
+          <div class="xp-meta">
+            <div class="xp-source"><span class="src-dot"></span><span id="srcName">Spotify</span><span class="xp-out" id="xpOut" hidden><span data-icon="headphones"></span><b id="xpOutPct">80%</b></span></div>
+            <div class="title-row">
+              <div class="xp-title marquee" data-field="title"><span class="mq"></span></div>
+              <span class="e-badge" aria-label="Explicit">E</span>
+            </div>
+            <div class="xp-artist marquee" data-field="artist"><span class="mq"></span></div>
+          </div>
+          <div class="slot slot-wave" style="width:43px;height:22px"></div>
+        </div>
+        <div class="xp-progress" id="progressRow">
+          <span class="time" id="tEl">0:00</span>
+          <div class="track" id="track"><div class="track-bg" id="trackBg"><div class="track-fill" id="trackFill"></div></div></div>
+          <span class="time right" id="tRem">-0:00</span>
+        </div>
+        <div class="xp-volume" id="volumeRow">
+          <svg class="vol-icon" viewBox="0 0 26 24" id="volIconPanel">
+            <path class="spk" d="M2.6 9.1h3.3l4.6-4c.7-.6 1.7-.1 1.7.8v12.2c0 .9-1 1.4-1.7.8l-4.6-4H2.6c-.6 0-1.1-.5-1.1-1.1V10.2c0-.6.5-1.1 1.1-1.1z"/>
+            <path class="wv wv1" d="M15.6 9.2a4 4 0 0 1 0 5.6"/>
+            <path class="wv wv2" d="M18.4 6.6a7.6 7.6 0 0 1 0 10.8"/>
+            <path class="wv wv3" d="M21.2 4a11.4 11.4 0 0 1 0 16"/>
+            <path class="slash" d="M3 3.5 L22 20.5"/>
+          </svg>
+          <div class="vol-track"><div class="vol-fill" id="volFillPanel"></div></div>
+          <span class="vol-pct" id="volPctPanel">50</span>
+        </div>
+        <div class="xp-controls">
+          <button class="ctl mini" id="btnShuffle" aria-label="Shuffle" data-icon="shuffle"></button>
+          <button class="ctl skip prev" id="btnPrev" aria-label="Previous">
+            <svg viewBox="0 0 30 20"><path class="tri tri-c" d="M2 2.6 L14 10 L2 17.4 Z"/><path class="tri tri-a" d="M2 2.6 L14 10 L2 17.4 Z"/><path class="tri tri-b" d="M14 2.6 L26 10 L14 17.4 Z"/></svg>
+          </button>
+          <button class="ctl play" id="btnPlay" aria-label="Play or pause">
+            <svg viewBox="0 0 24 24"><path id="ppA"/><path id="ppB"/></svg>
+          </button>
+          <button class="ctl skip next" id="btnNext" aria-label="Next">
+            <svg viewBox="0 0 30 20"><path class="tri tri-c" d="M2 2.6 L14 10 L2 17.4 Z"/><path class="tri tri-a" d="M2 2.6 L14 10 L2 17.4 Z"/><path class="tri tri-b" d="M14 2.6 L26 10 L14 17.4 Z"/></svg>
+          </button>
+          <button class="ctl mini" id="btnRepeat" aria-label="Repeat" data-icon="repeat"></button>
+        </div>
+      </section>
+
+      <section class="view" data-view="call">
+        <span class="call-glyph" data-sf="phone"></span>
+        <span class="call-time" id="callTime">0:00</span>
+        <div class="grow"></div>
+        <div class="slot slot-wave" style="width:31px;height:16px"></div>
+      </section>
+
+      <section class="view" data-view="callx">
+        <div class="cx-top">
+          <div class="cx-avatar" id="callAvatar" data-sf="phone"></div>
+          <div class="cx-meta">
+            <div class="cx-name" id="callName">Discord</div>
+            <div class="cx-sub" id="callSub">Voice call</div>
+          </div>
+        </div>
+        <div class="cx-actions">
+          <button class="round" id="btnSound" aria-label="Mute this app's sound" title="Deafen (this app only)"><span class="g-speaker" data-sf="speaker"></span><i class="strike"></i></button>
+          <button class="round" id="btnMic" aria-label="Mute your microphone in this app" title="Mute (this app only)"><span class="g-mic" data-sf="mic"></span><i class="strike"></i></button>
+          <button class="round" id="btnCallOpen" aria-label="Open the app" title="Open the app"><span class="g-open" data-icon="open"></span></button>
+          <div class="grow"></div>
+          <span class="cx-time" id="callTimeX">0:00</span>
+        </div>
+      </section>
+
+      <section class="view" data-view="timerx">
+        <button class="round orange" id="btnTimerPause" aria-label="Pause timer"><span class="g-pause" data-sf="pause"></span></button>
+        <button class="round gray" id="btnTimerCancel" aria-label="Cancel timer"><span class="g-xmark" data-sf="xmark"></span></button>
+        <div class="grow"></div>
+        <span class="tx-label" id="timerLabelX">Timer</span>
+        <span class="tx-time" id="timerTimeX">5:00</span>
+      </section>
+
+      <section class="view" data-view="rec">
+        <span class="rec-wave" id="recWave"></span>
+        <div class="grow"></div>
+        <span class="rec-time" id="recTime">00:00</span>
+      </section>
+
+      <section class="view" data-view="shelf">
+        <span class="shelf-glyph" data-icon="tray"></span>
+        <span class="hud-label">Shelf</span>
+        <div class="grow"></div>
+        <span class="shelf-count" id="shelfCount">1 file</span>
+      </section>
+
+      <section class="view" data-view="shelfx">
+        <div class="sx-head">
+          <span class="sx-title">Shelf</span>
+          <span class="sx-hint">Drag a file out to use it</span>
+          <div class="grow"></div>
+          <button class="chip" id="btnShelfClear">Clear</button>
+        </div>
+        <div class="sx-row" id="shelfRow"></div>
+      </section>
+
+      <section class="view" data-view="drop">
+        <div class="drop-frame">
+          <span class="drop-glyph" data-icon="tray"></span>
+          <span class="drop-label">Drop to keep on the shelf</span>
+        </div>
+      </section>
+
+      <section class="view" data-view="device">
+        <span class="dev-glyph" id="devGlyph" data-icon="headphones"></span>
+        <div class="dev-meta">
+          <div class="dev-sub" id="devSub">Connected</div>
+          <div class="dev-name" id="devName">Headphones</div>
+        </div>
+        <span class="dev-ring" id="devRing">
+          <svg viewBox="0 0 40 40"><circle class="ring-bg" cx="20" cy="20" r="16.5"/><circle class="ring-fg" id="devRingArc" cx="20" cy="20" r="16.5"/></svg>
+          <b id="devPct">80</b>
+        </span>
+      </section>
+
+      <section class="view" data-view="hud">
+        <span class="hud-glyph" id="hudGlyph" data-icon="caps"></span>
+        <span class="hud-label" id="hudLabel">Caps Lock</span>
+        <div class="grow"></div>
+        <span class="hud-value" id="hudValue">On</span>
+      </section>
+
+      <section class="view" data-view="volume">
+        <svg class="vol-icon" viewBox="0 0 26 24" id="volIcon">
+          <path class="spk" d="M2.6 9.1h3.3l4.6-4c.7-.6 1.7-.1 1.7.8v12.2c0 .9-1 1.4-1.7.8l-4.6-4H2.6c-.6 0-1.1-.5-1.1-1.1V10.2c0-.6.5-1.1 1.1-1.1z"/>
+          <path class="wv wv1" d="M15.6 9.2a4 4 0 0 1 0 5.6"/>
+          <path class="wv wv2" d="M18.4 6.6a7.6 7.6 0 0 1 0 10.8"/>
+          <path class="wv wv3" d="M21.2 4a11.4 11.4 0 0 1 0 16"/>
+          <path class="slash" d="M3 3.5 L22 20.5"/>
+        </svg>
+        <div class="vol-track"><div class="vol-fill" id="volFill"></div></div>
+        <span class="vol-pct" id="volPct">50</span>
+      </section>
+
+      <section class="view" data-view="charge">
+        <span class="hud-label">Charging</span>
+        <span class="hud-right">
+          <span class="hud-pct green" id="chgPct">78%</span>
+          <span class="battery green"><span class="battery-fill" id="chgFill"></span>
+            <svg class="bolt" viewBox="0 0 10 14"><path d="M6.1 0.6 L1.2 7.8 H4.6 L3.9 13.4 L8.8 6.2 H5.4 Z"/></svg>
+          </span>
+        </span>
+      </section>
+
+      <section class="view" data-view="lowbat">
+        <span class="hud-label">Low Battery</span>
+        <span class="hud-right">
+          <span class="hud-pct red" id="lowPct">19%</span>
+          <span class="battery red"><span class="battery-fill" id="lowFill"></span></span>
+        </span>
+      </section>
+
+      <section class="view" data-view="timer">
+        <span class="timer-left">
+          <span class="timer-glyph" data-sf="timer"></span>
+          <span class="hud-label">Timer</span>
+        </span>
+        <span class="timer-time" id="timerTime">5:00</span>
+      </section>
+
+      <i id="micDot"></i>
+      <div id="heroArt"><img id="artA" alt=""><img id="artB" alt=""></div>
+      <div id="heroWave"></div>
+    </div>
+  </div>
+
+  <div id="devhint" hidden>
+    <b>Preview keys</b> · click island to expand · <kbd>M</kbd> media on/off · <kbd>Space</kbd> play/pause · <kbd>N</kbd> next track · <kbd>V</kbd> volume · <kbd>C</kbd> charging · <kbd>L</kbd> low battery · <kbd>T</kbd> timer · <kbd>I</kbd> idle pill · <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> pill style · <kbd>G</kbd> glow · <kbd>K</kbd> call · <kbd>D</kbd> device · <kbd>P</kbd> caps lock · <kbd>U</kbd> mic mute · <kbd>S</kbd> shelf file · <kbd>X</kbd> drop zone · <kbd>E</kbd> explicit · <kbd>R</kbd> screen recording · scroll = volume
+  </div>
+
+  <script type="module" src="island.js"></script>
+</body>
+</html>

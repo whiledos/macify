@@ -1,0 +1,268 @@
+use std::{
+    cell::RefCell,
+    time::{Duration, Instant},
+};
+use windows::{
+    Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+        System::LibraryLoader::GetModuleHandleW,
+        UI::{
+            Input::{
+                GetRawInputData, HRAWINPUT, KeyboardAndMouse::{GetAsyncKeyState, VIRTUAL_KEY, VK_LWIN, VK_RWIN, VK_S, VK_SHIFT, VK_SNAPSHOT},
+                RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT, RIDEV_INPUTSINK, RIM_TYPEKEYBOARD,
+                RegisterRawInputDevices,
+            },
+            WindowsAndMessaging::*,
+        },
+    },
+    core::{Result, w},
+};
+
+use macify_winshell::apps;
+
+const TIMER: usize = 1;
+const SETTLE: Duration = Duration::from_millis(200);
+const GRACE: Duration = Duration::from_millis(1200);
+const LIMIT: Duration = Duration::from_secs(20);
+const SNIPPERS: [&str; 3] = ["snippingtool", "screenclippinghost", "screensketch"];
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Live,
+    Shown { manual: bool, since: Instant },
+    Settling(Instant),
+}
+
+struct Surface {
+    id: u64,
+    hwnd: HWND,
+    excluded: bool,
+}
+
+struct State {
+    surfaces: Vec<Surface>,
+    next_id: u64,
+    window: HWND,
+    mode: Mode,
+    resume: bool,
+}
+
+thread_local! {
+    static STATE: RefCell<State> = const {
+        RefCell::new(State { surfaces: Vec::new(), next_id: 0, window: HWND(std::ptr::null_mut()), mode: Mode::Live, resume: false })
+    };
+}
+
+pub struct CaptureMode {
+    window: HWND,
+}
+
+pub(crate) struct SurfaceGuard {
+    id: u64,
+}
+
+fn apply(shown: bool) {
+    let targets: Vec<HWND> = STATE.with_borrow(|state| {
+        state.surfaces.iter().filter(|surface| surface.excluded).map(|surface| surface.hwnd).collect()
+    });
+    for hwnd in targets {
+        let _ = unsafe { SetWindowDisplayAffinity(hwnd, if shown { WDA_NONE } else { WDA_EXCLUDEFROMCAPTURE }) };
+    }
+}
+
+fn show(manual: bool) {
+    let window = STATE.with_borrow_mut(|state| {
+        if matches!(state.mode, Mode::Shown { manual: true, .. }) && !manual {
+            return None;
+        }
+        state.mode = Mode::Shown { manual, since: Instant::now() };
+        state.resume = false;
+        Some(state.window)
+    });
+    let Some(window) = window else { return };
+    apply(true);
+    unsafe {
+        if manual {
+            let _ = KillTimer(Some(window), TIMER);
+        } else {
+            SetTimer(Some(window), TIMER, 100, None);
+        }
+    }
+}
+
+fn conceal() {
+    apply(false);
+    let window = STATE.with_borrow_mut(|state| {
+        state.mode = Mode::Settling(Instant::now() + SETTLE);
+        state.window
+    });
+    unsafe { SetTimer(Some(window), TIMER, 50, None) };
+}
+
+fn snipping() -> bool {
+    unsafe {
+        let front = GetForegroundWindow();
+        let mut frame = RECT::default();
+        let _ = GetWindowRect(front, &mut frame);
+        let covers = (frame.right - frame.left) * 10 >= GetSystemMetrics(SM_CXSCREEN) * 9
+            && (frame.bottom - frame.top) * 10 >= GetSystemMetrics(SM_CYSCREEN) * 9;
+        covers
+            && apps::app_of(front).is_some_and(|app| {
+                let app = app.to_lowercase();
+                SNIPPERS.iter().any(|name| app.contains(name))
+            })
+    }
+}
+
+unsafe fn shortcut(lparam: LPARAM) -> bool {
+    unsafe {
+        let mut input = RAWINPUT::default();
+        let mut size = size_of::<RAWINPUT>() as u32;
+        let read = GetRawInputData(
+            HRAWINPUT(lparam.0 as _),
+            RID_INPUT,
+            Some(&mut input as *mut _ as _),
+            &mut size,
+            size_of::<RAWINPUTHEADER>() as u32,
+        );
+        if read == u32::MAX || input.header.dwType != RIM_TYPEKEYBOARD.0 {
+            return false;
+        }
+        let key = input.data.keyboard;
+        let held = |key: VIRTUAL_KEY| GetAsyncKeyState(key.0 as i32) < 0;
+        key.Flags & RI_KEY_BREAK as u16 == 0
+            && (key.VKey == VK_SNAPSHOT.0 || (key.VKey == VK_S.0 && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN))))
+    }
+}
+
+unsafe extern "system" fn watcher(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match message {
+        WM_INPUT => {
+            if unsafe { shortcut(lparam) } {
+                show(false);
+            }
+        }
+        WM_TIMER if wparam.0 == TIMER => {
+            match STATE.with_borrow(|state| state.mode) {
+                Mode::Shown { manual: false, since } if since.elapsed() > LIMIT || (since.elapsed() > GRACE && !snipping()) => {
+                    conceal();
+                }
+                Mode::Settling(until) if Instant::now() >= until => {
+                    STATE.with_borrow_mut(|state| {
+                        state.mode = Mode::Live;
+                        state.resume = true;
+                    });
+                    let _ = unsafe { KillTimer(Some(hwnd), TIMER) };
+                }
+                Mode::Live => {
+                    let _ = unsafe { KillTimer(Some(hwnd), TIMER) };
+                }
+                _ => {}
+            }
+            return LRESULT(0);
+        }
+        _ => {}
+    }
+    unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+}
+
+impl CaptureMode {
+    pub fn install() -> Result<Self> {
+        unsafe {
+            let instance = GetModuleHandleW(None)?.into();
+            let class = w!("TahoeScreenshotMode");
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(watcher), hInstance: instance, lpszClassName: class, ..Default::default() });
+            let window = CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                class,
+                w!(""),
+                WINDOW_STYLE::default(),
+                0,
+                0,
+                0,
+                0,
+                Some(HWND_MESSAGE),
+                None,
+                Some(instance),
+                None,
+            )?;
+            STATE.with_borrow_mut(|state| state.window = window);
+            let keyboard = RAWINPUTDEVICE { usUsagePage: 1, usUsage: 6, dwFlags: RIDEV_INPUTSINK, hwndTarget: window };
+            let _ = RegisterRawInputDevices(&[keyboard], size_of::<RAWINPUTDEVICE>() as u32);
+            Ok(Self { window })
+        }
+    }
+}
+
+impl Drop for CaptureMode {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = KillTimer(Some(self.window), TIMER);
+            let _ = DestroyWindow(self.window);
+        }
+        STATE.with_borrow_mut(|state| {
+            state.window = HWND::default();
+            state.mode = Mode::Live;
+            state.resume = false;
+        });
+    }
+}
+
+impl SurfaceGuard {
+    pub(crate) fn register(hwnd: HWND) -> Result<Self> {
+        let id = STATE.with_borrow_mut(|state| {
+            state.next_id += 1;
+            state.surfaces.push(Surface { id: state.next_id, hwnd, excluded: false });
+            state.next_id
+        });
+        Ok(Self { id })
+    }
+
+    pub(crate) fn exclude_from_backdrop(&self) -> Result<()> {
+        let target = STATE.with_borrow_mut(|state| {
+            let shown = matches!(state.mode, Mode::Shown { .. });
+            state.surfaces.iter_mut().find(|surface| surface.id == self.id).map(|surface| {
+                surface.excluded = true;
+                (surface.hwnd, shown)
+            })
+        });
+        if let Some((hwnd, shown)) = target {
+            unsafe { SetWindowDisplayAffinity(hwnd, if shown { WDA_NONE } else { WDA_EXCLUDEFROMCAPTURE })? };
+        }
+        Ok(())
+    }
+}
+
+impl Drop for SurfaceGuard {
+    fn drop(&mut self) {
+        STATE.with_borrow_mut(|state| state.surfaces.retain(|surface| surface.id != self.id));
+    }
+}
+
+pub fn is_active() -> bool {
+    STATE.with_borrow(|state| state.mode != Mode::Live || state.resume)
+}
+
+pub fn manual_active() -> bool {
+    STATE.with_borrow(|state| matches!(state.mode, Mode::Shown { manual: true, .. }))
+}
+
+pub fn take_resume_request() -> bool {
+    STATE.with_borrow_mut(|state| std::mem::take(&mut state.resume))
+}
+
+pub fn cancel_for_rebuild() {
+    if STATE.with_borrow(|state| matches!(state.mode, Mode::Shown { .. })) {
+        conceal();
+    }
+}
+
+pub fn toggle_manual() -> bool {
+    if manual_active() {
+        conceal();
+        false
+    } else {
+        show(true);
+        true
+    }
+}
