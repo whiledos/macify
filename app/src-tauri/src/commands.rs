@@ -68,3 +68,25 @@ pub fn glass_set_regions(window: tauri::WebviewWindow, regions: Vec<RegionArg>) 
     macify_compositor::set_glass_regions(hwnd.0 as isize, scale, regions);
     Ok(())
 }
+/// Put one section of the settings back to its defaults.
+#[tauri::command]
+pub fn settings_reset(section: String) -> Result<Settings, String> {
+    settings::global().reset_section(&section)
+}
+
+#[derive(serde::Serialize)]
+pub struct AppInfo {
+    name: &'static str,
+    version: &'static str,
+}
+
+#[tauri::command]
+pub fn app_info() -> AppInfo {
+    AppInfo { name: "Macify", version: env!("CARGO_PKG_VERSION") }
+}
+
+/// Open the Settings window (optionally at a panel: `general`, `appearance`, `dock`, ...).
+#[tauri::command]
+pub fn open_settings(app: tauri::AppHandle, panel: Option<String>) {
+    crate::tray::open_settings(&app, panel.as_deref());
+}

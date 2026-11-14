@@ -1,0 +1,38 @@
+// Development stand-in for window.__TAURI__ (see ui-dev-server.mjs). Not shipped.
+(() => {
+  const defaults = {
+    version: 1,
+    general: { openAtLogin: false },
+    appearance: { mode: "dark", liquidGlass: 0, accentColor: "#7f9db9" },
+    accessibility: { reduceTransparency: false, increaseContrast: false },
+    dock: { size: 1, magnification: 1.7, hoverRange: 170, spacing: 14, frost: 0.1, labels: true, indicators: true, bounce: true, reducedMotion: false, windowEffects: true, windowEffectMs: 380 },
+    island: { hideIdle: false, hidePopup: true, showCalls: true, showInFullscreen: false, glow: true, explicitBadge: true, compactStyle: "inline" },
+  };
+  let settings = structuredClone(defaults);
+  const listeners = {};
+  const emit = (name, payload) => (listeners[name] || []).forEach((f) => f({ payload }));
+  const handlers = {
+    settings_get: () => settings,
+    settings_set: ({ path, value }) => {
+      const keys = path.split(".");
+      let node = settings;
+      for (const key of keys.slice(0, -1)) node = node[key];
+      node[keys.at(-1)] = value;
+      emit("settings:all", settings);
+      return settings;
+    },
+    settings_reset: ({ section }) => { settings[section] = structuredClone(defaults[section]); emit("settings:all", settings); return settings; },
+    app_info: () => ({ name: "Macify", version: "0.1.0" }),
+    glass_set_regions: ({ regions }) => { window.__glassRegions = regions; },
+  };
+  window.__TAURI__ = {
+    core: { invoke: (cmd, args) => Promise.resolve(handlers[cmd]?.(args)) },
+    event: { listen: (name, fn) => { (listeners[name] ||= []).push(fn); return Promise.resolve(() => {}); } },
+    window: { getCurrentWindow: () => ({ close() {}, minimize() {}, toggleMaximize() {}, startDragging() {} }) },
+  };
+  const style = document.createElement("style");
+  style.textContent = `html { background: linear-gradient(135deg, #2b4a6b, #6d4b8c 60%, #c07a5a); }
+    [data-glass] { backdrop-filter: blur(22px) saturate(1.5); background-color: rgba(120,120,128,0.22); }
+    .slider .thumb { background-color: rgba(255,255,255,0.55); }`;
+  document.head.append(style);
+})();

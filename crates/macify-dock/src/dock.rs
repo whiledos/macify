@@ -27,10 +27,8 @@ use windows::{
 };
 use windows_numerics::Vector2;
 
-use crate::{
-    settings_ui,
-    tile::{self, Art},
-};
+use crate::tile::{self, Art};
+
 use macify_core::settings::{self, DockSettings};
 use macify_glass::{
     engine::{Scene, Shape},
@@ -377,7 +375,9 @@ impl Dock {
         let reserved = ((FLOAT * 2.0 + PILL) * self.dpi * self.size) as i32;
         shell::reserve(self.hwnd, ABE_BOTTOM, reserved, macify_winshell::msg::WM_APPBAR);
         self.settings.size = self.size;
-        settings_ui::set_size(self.size)
+        // The Settings window follows through the store.
+        settings::update(|all| all.dock.size = self.size);
+        Ok(())
     }
 
     pub fn apply_settings(&mut self, preferences: DockSettings) -> Result<()> {
@@ -733,7 +733,7 @@ impl Dock {
                 }
             }
             entries.push(Entry::line());
-            entries.push(Entry::new("Dock Settings…", Action::DockSettings));
+            entries.push(Entry::new("Dock Settings…", Action::Settings("dock")));
         } else {
             entries.push(Entry { label: "Dock Size".into(), action: None, checked: false });
             for (label, size) in SIZES {
@@ -744,7 +744,7 @@ impl Dock {
                 });
             }
             entries.push(Entry::line());
-            entries.push(Entry::new("Dock Settings…", Action::DockSettings));
+            entries.push(Entry::new("Dock Settings…", Action::Settings("dock")));
             entries.push(Entry::new("Quit Macify", Action::Quit));
         }
         let top = self.area.bottom as f32 - FLOAT * s - lift - 8.0 * self.dpi;

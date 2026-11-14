@@ -109,6 +109,11 @@ fn run() -> Result<(), String> {
 
             macify_island::start(&handle);
             tray::build(&handle)?;
+            let opener = handle.clone();
+            macify_compositor::set_settings_opener(move |panel| tray::open_settings(&opener, Some(panel)));
+            if std::env::var_os("MACIFY_OPEN_SETTINGS").is_some() {
+                tray::open_settings(&handle, None);
+            }
             // Developer aid: open the Glass Lab straight away.
             if std::env::var_os("MACIFY_OPEN_GLASS_LAB").is_some() {
                 tray::open_glass_lab(&handle);
@@ -135,6 +140,9 @@ fn run() -> Result<(), String> {
             commands::settings_get,
             commands::settings_set,
             commands::glass_set_regions,
+            commands::settings_reset,
+            commands::app_info,
+            commands::open_settings,
         ])
         .build(tauri::generate_context!())
         .map_err(|error| format!("could not start the interface: {error}"))?

@@ -48,6 +48,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &PredefinedMenuItem::separator(app)?,
             &check("open_at_login", "Open at login", s.general.open_at_login)?,
             &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "settings", "Settings\u{2026}", true, None::<&str>)?,
             &MenuItem::with_id(app, "glass_lab", "Glass Lab", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "quit", "Quit Macify", true, None::<&str>)?,
@@ -87,6 +88,7 @@ fn on_menu(app: &AppHandle, id: &str) {
     }
     match id {
         "quit" => app.exit(0),
+        "settings" => open_settings(app, None),
         "glass_lab" => open_glass_lab(app),
         "hide_idle" => drop(settings::update(|s| s.island.hide_idle = !s.island.hide_idle)),
         "hide_popup" => drop(settings::update(|s| s.island.hide_popup = !s.island.hide_popup)),
@@ -125,6 +127,35 @@ pub fn open_glass_lab(app: &AppHandle) {
             .build();
         if let Err(error) = built {
             macify_core::log::error(format!("could not open the Glass Lab: {error}"));
+        }
+    });
+}
+
+/// The Settings window: a transparent window whose sidebar and slider thumbs are real glass
+/// (Glass Regions). `panel` picks the page; an open window is brought to the front and moved there.
+pub fn open_settings(app: &AppHandle, panel: Option<&str>) {
+    use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+    let panel = panel.unwrap_or("general").to_owned();
+    if let Some(window) = app.get_webview_window("settings") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        let _ = tauri::Emitter::emit(&window, "settings:goto", panel);
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let built = WebviewWindowBuilder::new(&app, "settings", WebviewUrl::App(format!("settings/index.html#{panel}").into()))
+            .title("Macify Settings")
+            .inner_size(900.0, 640.0)
+            .min_inner_size(720.0, 460.0)
+            .transparent(true)
+            .decorations(false)
+            .shadow(false)
+            .center()
+            .build();
+        if let Err(error) = built {
+            macify_core::log::error(format!("could not open Settings: {error}"));
         }
     });
 }

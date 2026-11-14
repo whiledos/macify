@@ -41,7 +41,8 @@ pub enum Action {
     Power(&'static str, &'static [&'static str]),
     Sleep,
     Lock,
-    DockSettings,
+    /// Open the Settings window at this panel (`general`, `dock`, ...).
+    Settings(&'static str),
     ControlCenter,
     Sound,
     Output(String),

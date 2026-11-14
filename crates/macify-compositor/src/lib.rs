@@ -41,7 +41,6 @@ use macify_core::{log, settings};
 use macify_dock::{
     dock::{self, Dock},
     genie::{self, Genie},
-    settings_ui,
 };
 use macify_glass::{
     backing::{Following, GlassBacking},
@@ -73,6 +72,14 @@ struct RegionUpdate {
 }
 
 static REGION_UPDATES: Mutex<Vec<RegionUpdate>> = Mutex::new(Vec::new());
+
+static SETTINGS_OPENER: std::sync::OnceLock<Box<dyn Fn(&str) + Send + Sync>> = std::sync::OnceLock::new();
+
+/// Register what "Dock Settings..." (and any other menu item that opens Settings) does; the app
+/// opens its Settings window at the given panel. Called once at startup.
+pub fn set_settings_opener(open: impl Fn(&str) + Send + Sync + 'static) {
+    let _ = SETTINGS_OPENER.set(Box::new(open));
+}
 /// The compositor thread, for messages from other threads. 0 while it is not running.
 static COMPOSITOR_THREAD: AtomicU32 = AtomicU32::new(0);
 
@@ -580,7 +587,11 @@ impl App {
                     SetSuspendState(false, false, false);
                 }
                 Action::Lock => LockWorkStation()?,
-                Action::DockSettings => settings_ui::show()?,
+                Action::Settings(panel) => {
+                    if let Some(open) = SETTINGS_OPENER.get() {
+                        open(panel);
+                    }
+                }
                 Action::ControlCenter => self.toggle_control(false)?,
                 Action::Sound => self.toggle_control(true)?,
                 Action::Output(device) => self.bar.set_output(&device)?,
@@ -762,9 +773,7 @@ fn run(started: &mpsc::Sender<std::result::Result<u32, String>>) -> Result<bool>
             // input or a desktop capture source that never becomes idle.
             for _ in 0..64 {
                 if !PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() { break; }
-                if settings_ui::preprocess(&msg) {
-                    continue;
-                }
+
                 match msg.message {
                     WM_QUIT => break 'pump,
                     WM_REBUILD if msg.hwnd.is_invalid() => {

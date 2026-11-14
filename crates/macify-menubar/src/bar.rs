@@ -539,7 +539,7 @@ impl Bar {
                 Entry::new("About This PC", Action::Open("ms-settings:about")),
                 Entry::line(),
                 Entry::new("Windows Settings…", Action::Open("ms-settings:")),
-                Entry::new("Dock Settings…", Action::DockSettings),
+                Entry::new("System Settings…", Action::Settings("general")),
                 Entry::new("Control Center…", Action::ControlCenter),
                 Entry {
                     label: "Screenshot / Recording Mode".into(),
@@ -787,7 +787,7 @@ impl Bar {
                 Some(Kind::Volume) => Reply::Act(Action::Open("ms-settings:sound")),
                 Some(Kind::Network) => Reply::Act(Action::Open("ms-settings:network-status")),
                 Some(Kind::Clock) => Reply::Act(Action::Open("ms-settings:dateandtime")),
-                _ => Reply::Act(Action::DockSettings),
+                _ => Reply::Act(Action::Settings("dock")),
             },
             _ => Reply::Pass,
         })

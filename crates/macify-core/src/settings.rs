@@ -79,18 +79,29 @@ pub struct AppearanceSettings {
     pub mode: AppearanceMode,
     /// The Liquid Glass slider: 0 = Clear, 1 = Tinted.
     pub liquid_glass: f32,
+    /// Theme color, `#rrggbb`.
+    pub accent_color: String,
 }
 
 impl Default for AppearanceSettings {
     fn default() -> Self {
-        Self { mode: AppearanceMode::Auto, liquid_glass: 0.0 }
+        Self { mode: AppearanceMode::Auto, liquid_glass: 0.0, accent_color: "#7f9db9".into() }
     }
+}
+
+fn is_hex_color(text: &str) -> bool {
+    text.len() == 7 && text.starts_with('#') && text[1..].chars().all(|c| c.is_ascii_hexdigit())
 }
 
 impl AppearanceSettings {
     pub fn sanitized(mut self) -> Self {
         self.liquid_glass =
             if self.liquid_glass.is_finite() { self.liquid_glass.clamp(0.0, 1.0) } else { Self::default().liquid_glass };
+        self.accent_color = if is_hex_color(&self.accent_color) {
+            self.accent_color.to_ascii_lowercase()
+        } else {
+            Self::default().accent_color
+        };
         self
     }
 }
@@ -290,6 +301,22 @@ impl Store {
         let next: Settings =
             serde_json::from_value(json).map_err(|error| format!("invalid value for '{path}': {error}"))?;
         Ok(self.update(|settings| *settings = next))
+    }
+
+    /// Put one section back to its defaults (`general`, `appearance`, `accessibility`, `dock`, `island`).
+    pub fn reset_section(&self, section: &str) -> Result<Settings, String> {
+        let defaults = Settings::default();
+        let known = ["general", "appearance", "accessibility", "dock", "island"];
+        if !known.contains(&section) {
+            return Err(format!("unknown section '{section}'"));
+        }
+        Ok(self.update(|s| match section {
+            "general" => s.general = defaults.general,
+            "appearance" => s.appearance = defaults.appearance,
+            "accessibility" => s.accessibility = defaults.accessibility,
+            "dock" => s.dock = defaults.dock,
+            _ => s.island = defaults.island,
+        }))
     }
 
     /// Call `listener` after every change. Returns an id for [`Store::unsubscribe`].
@@ -517,6 +544,81 @@ mod tests {
         assert!(store.set_path("appearance.mode", serde_json::json!("sepia")).is_err(), "unknown mode");
         let clamped = store.set_path("appearance.liquidGlass", serde_json::json!(7.0)).unwrap();
         assert_eq!(clamped.appearance.liquid_glass, 1.0);
+    }
+
+    #[test]
+    fn a_section_can_be_reset_and_a_bad_color_falls_back() {
+        let store = Store::open(scratch("reset"), Settings::default);
+        store.update(|s| { s.dock.size = 1.4; s.island.glow = false; });
+        store.reset_section("dock").unwrap();
+        assert_eq!(store.get().dock, DockSettings::default());
+        assert!(!store.get().island.glow, "other sections are untouched");
+        assert!(store.reset_section("nope").is_err());
+        store.set_path("appearance.accentColor", serde_json::json!("not a color")).unwrap();
+        assert_eq!(store.get().appearance.accent_color, "#7f9db9");
+        store.set_path("appearance.accentColor", serde_json::json!("#AABBCC")).unwrap();
+        assert_eq!(store.get().appearance.accent_color, "#aabbcc");
+    }
+
+    fn leaves(prefix: &str, value: &Value, out: &mut Vec<String>) {
+        match value {
+            Value::Object(map) => map.iter().for_each(|(k, v)| leaves(&if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") }, v, out)),
+            _ => out.push(prefix.to_owned()),
+        }
+    }
+
+    /// `ui/settings/panels.json` is the Settings window. Every row must point at a real setting and
+    /// stay inside its range, and every setting must be reachable from some row.
+    #[test]
+    fn the_settings_window_description_matches_the_settings_schema() {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/settings/panels.json");
+        let description: Value = serde_json::from_str(&fs::read_to_string(&file).expect("panels.json")).expect("valid json");
+        let store = Store::open(scratch("panels"), Settings::default);
+        let mut all = Vec::new();
+        leaves("", &serde_json::to_value(Settings::default()).unwrap(), &mut all);
+        let mut shown = std::collections::BTreeSet::new();
+        let mut resets = Vec::new();
+        for panel in description["panels"].as_array().unwrap() {
+            for group in panel["groups"].as_array().into_iter().flatten() {
+                for row in group["rows"].as_array().unwrap() {
+                    let control = row["control"].as_str().unwrap();
+                    if control == "reset" {
+                        resets.push(row["section"].as_str().unwrap().to_owned());
+                        continue;
+                    }
+                    let path = row["path"].as_str().unwrap_or_else(|| panic!("row without a path: {row}"));
+                    assert!(all.iter().any(|leaf| leaf == path), "the Settings window shows '{path}', which does not exist");
+                    shown.insert(path.to_owned());
+                    let close = |a: &Value, b: f64| (a.as_f64().unwrap() - b).abs() < 1e-4;
+                    match control {
+                        "slider" | "stepper" => {
+                            for bound in [row["min"].as_f64().unwrap(), row["max"].as_f64().unwrap()] {
+                                let now = store.set_path(path, serde_json::json!(bound)).unwrap();
+                                let stored = serde_json::to_value(now).unwrap().pointer(&format!("/{}", path.replace('.', "/"))).cloned().unwrap();
+                                assert!(close(&stored, bound), "{path}: {bound} is outside the allowed range (stored {stored})");
+                            }
+                        }
+                        "toggle" => { store.set_path(path, serde_json::json!(true)).unwrap(); store.set_path(path, serde_json::json!(false)).unwrap(); }
+                        "segmented" | "popup" => {
+                            for option in row["options"].as_array().unwrap() {
+                                let value = option[0].clone();
+                                let now = store.set_path(path, value.clone()).unwrap();
+                                let stored = serde_json::to_value(now).unwrap().pointer(&format!("/{}", path.replace('.', "/"))).cloned().unwrap();
+                                assert_eq!(stored, value, "{path}: option {value} was not accepted");
+                            }
+                        }
+                        "color" => { store.set_path(path, serde_json::json!("#336699")).unwrap(); }
+                        other => panic!("unknown control '{other}'"),
+                    }
+                }
+            }
+        }
+        for leaf in all.iter().filter(|leaf| *leaf != "version") {
+            assert!(shown.contains(leaf), "the setting '{leaf}' cannot be changed from the Settings window");
+        }
+        for section in resets {
+            store.reset_section(&section).expect("reset sections exist");
+        }
     }
 
     #[test]

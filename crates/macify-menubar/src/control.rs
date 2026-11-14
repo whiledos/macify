@@ -570,7 +570,7 @@ impl ControlCenter {
             Hit::Network => Reply::Act(Action::Open(if self.wireless { "ms-settings:network-wifi" } else { "ms-settings:network-status" })),
             Hit::Bluetooth => Reply::Act(Action::Open("ms-settings:bluetooth")),
             Hit::Display => Reply::Act(Action::Open("ms-settings:display")),
-            Hit::Dock => Reply::Act(Action::DockSettings),
+            Hit::Dock => Reply::Act(Action::Settings("dock")),
             Hit::Capture => Reply::Act(Action::ScreenshotMode),
             Hit::Settings => Reply::Act(Action::Open("ms-settings:")),
             Hit::Close => Reply::Dismiss(true),

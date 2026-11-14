@@ -1,0 +1,74 @@
+{
+  "panels": [
+    {
+      "id": "general", "title": "General", "icon": "⚙", "color": "#8e8e93",
+      "groups": [
+        { "title": "Startup", "rows": [
+          { "label": "Open at login", "help": "Start Macify when you sign in to Windows.", "path": "general.openAtLogin", "control": "toggle", "keywords": "startup autostart boot" }
+        ] }
+      ]
+    },
+    {
+      "id": "appearance", "title": "Appearance", "icon": "◐", "color": "#5e5ce6",
+      "groups": [
+        { "rows": [
+          { "label": "Appearance", "path": "appearance.mode", "control": "segmented", "options": [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]], "keywords": "theme dark light mode" },
+          { "label": "Liquid Glass", "help": "Clear is see-through; Tinted is more opaque.", "path": "appearance.liquidGlass", "control": "slider", "min": 0, "max": 1, "step": 0.01, "ends": ["Clear", "Tinted"], "keywords": "glass transparency tint clear" },
+          { "label": "Theme color", "path": "appearance.accentColor", "control": "color", "keywords": "accent colour highlight" }
+        ] }
+      ]
+    },
+    {
+      "id": "dock", "title": "Desktop & Dock", "icon": "▭", "color": "#0a84ff",
+      "groups": [
+        { "title": "Dock", "rows": [
+          { "label": "Size", "path": "dock.size", "control": "slider", "min": 0.6, "max": 1.6, "step": 0.01, "format": "percent", "keywords": "dock size" },
+          { "label": "Magnification", "path": "dock.magnification", "control": "slider", "min": 1, "max": 2.2, "step": 0.01, "format": "times", "keywords": "zoom magnify" },
+          { "label": "Minimize windows using Genie effect", "path": "dock.windowEffects", "control": "toggle", "keywords": "genie minimize animation" },
+          { "label": "Window animation duration", "path": "dock.windowEffectMs", "control": "stepper", "min": 180, "max": 800, "step": 20, "format": "ms", "keywords": "genie speed" },
+          { "label": "Animate opening applications", "path": "dock.bounce", "control": "toggle", "keywords": "bounce launch" },
+          { "label": "Show indicators for open applications", "path": "dock.indicators", "control": "toggle", "keywords": "dots running" },
+          { "label": "Show app names on hover", "path": "dock.labels", "control": "toggle", "keywords": "labels tooltip" }
+        ] },
+        { "title": "Advanced", "rows": [
+          { "label": "Hover influence range", "path": "dock.hoverRange", "control": "slider", "min": 60, "max": 360, "step": 1, "format": "px", "keywords": "magnification range" },
+          { "label": "Icon spacing", "path": "dock.spacing", "control": "slider", "min": 4, "max": 28, "step": 1, "format": "px", "keywords": "gap" },
+          { "label": "Glass frost", "path": "dock.frost", "control": "slider", "min": 0, "max": 1, "step": 0.01, "format": "percent", "keywords": "blur scatter" }
+        ] },
+        { "rows": [
+          { "label": "Reset Dock Settings…", "control": "reset", "section": "dock", "confirm": "Reset all Dock settings to their defaults?", "keywords": "defaults" }
+        ] }
+      ]
+    },
+    {
+      "id": "island", "title": "Dynamic Island", "icon": "◎", "color": "#30d158",
+      "groups": [
+        { "rows": [
+          { "label": "Hide when idle", "path": "island.hideIdle", "control": "toggle", "keywords": "island" },
+          { "label": "Hide Windows volume popup", "path": "island.hidePopup", "control": "toggle", "keywords": "flyout" },
+          { "label": "Show calls", "help": "Discord, Telegram, Teams and others.", "path": "island.showCalls", "control": "toggle", "keywords": "microphone call" },
+          { "label": "Show over fullscreen apps", "path": "island.showInFullscreen", "control": "toggle" },
+          { "label": "Artwork glow", "path": "island.glow", "control": "toggle" },
+          { "label": "Explicit badge", "help": "Looks songs up online to show the E badge.", "path": "island.explicitBadge", "control": "toggle", "keywords": "lyrics" },
+          { "label": "Compact style", "path": "island.compactStyle", "control": "segmented", "options": [["inline", "Inline"], ["stacked", "Stacked"], ["minimal", "Minimal"]] }
+        ] },
+        { "rows": [
+          { "label": "Reset Dynamic Island Settings…", "control": "reset", "section": "island", "confirm": "Reset all Dynamic Island settings to their defaults?", "keywords": "defaults" }
+        ] }
+      ]
+    },
+    {
+      "id": "accessibility", "title": "Accessibility", "icon": "♿", "color": "#0a84ff",
+      "groups": [
+        { "rows": [
+          { "label": "Reduce Motion", "help": "Dock and menus skip their spring animations.", "path": "dock.reducedMotion", "control": "toggle", "keywords": "animation" },
+          { "label": "Reduce Transparency", "help": "Glass becomes a matte fill.", "path": "accessibility.reduceTransparency", "control": "toggle", "keywords": "glass blur" },
+          { "label": "Increase Contrast", "help": "Glass gets an outline and a stronger tint.", "path": "accessibility.increaseContrast", "control": "toggle", "keywords": "outline" }
+        ] }
+      ]
+    },
+    {
+      "id": "about", "title": "About", "icon": "ⓘ", "color": "#8e8e93", "about": true
+    }
+  ]
+}
