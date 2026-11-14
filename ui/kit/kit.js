@@ -124,7 +124,8 @@ export function popup({ options, onChange }) {
 // A text field with a list of suggestions behind a chevron; typing a value of one's own is allowed.
 export function combo({ options, placeholder = "", onChange }) {
   const input = h("input", { type: "text", placeholder, spellcheck: false });
-  const chev = h("button", { className: "chev", type: "button", tabIndex: -1, textContent: "⌄" });
+  const chev = h("button", { className: "chev", type: "button", tabIndex: -1 });
+  chev.innerHTML = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4l4 4 4-4"/></svg>';
   const el = h("div", { className: "combo" }, input, chev);
   chev.addEventListener("click", () => openList(el, options, input.value, (v) => { input.value = v; onChange(v); input.focus(); }));
   input.addEventListener("change", () => onChange(input.value));
@@ -172,9 +173,12 @@ export function stepper({ min, max, step = 1, format = formats.plain, onChange }
     n.textContent = format(value);
     if (notify) onChange(value);
   };
-  const el = h("div", { className: "stepper" },
-    h("button", { textContent: "−", onclick: () => apply(value - step, true) }), n,
-    h("button", { textContent: "+", onclick: () => apply(value + step, true) }));
+  const arrow = (d) => `<svg viewBox="0 0 8 8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+  const up = h("button", { title: "Increase", onclick: () => apply(value + step, true) });
+  const down = h("button", { title: "Decrease", onclick: () => apply(value - step, true) });
+  up.innerHTML = arrow("M1.5 5.5L4 3l2.5 2.5");
+  down.innerHTML = arrow("M1.5 2.5L4 5l2.5-2.5");
+  const el = h("div", { className: "stepper" }, n, h("div", { className: "stk" }, up, down));
   return { el, set: (v) => apply(v, false) };
 }
 

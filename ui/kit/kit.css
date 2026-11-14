@@ -125,11 +125,16 @@ body.inactive .lights:not(:hover) button:not(.on) { background: var(--fill-stron
 .seg button[aria-pressed="true"] { background: var(--fill-strong); }
 /* the open list of a pop-up takes the select's own (translucent) background: give it a solid one */
 select option { background: var(--card); color: var(--ink); }
-.popup { appearance: none; height: 28px; padding: 0 30px 0 12px; border-radius: 14px; border: 0; font-weight: 510; background: var(--fill) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='12'><path d='M2 4.5l3-3 3 3M2 7.5l3 3 3-3' fill='none' stroke='gray' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/></svg>") no-repeat right 10px center; }
-.stepper { display: flex; align-items: center; border-radius: 14px; background: var(--fill); overflow: hidden; }
-.stepper button { width: 28px; height: 28px; font-weight: 510; }
-.stepper button:hover { background: var(--fill-strong); }
-.stepper .n { min-width: 56px; text-align: center; font-variant-numeric: tabular-nums; }
+/* pop-up button (kit): a pill, 8 % fill, 14 px left inset, a 28 px chevron cell on the right */
+.popup { appearance: none; height: 28px; padding: 0 30px 0 14px; border-radius: 1000px; border: 0; font-weight: 510; background: var(--fill-strong) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='12'><path d='M2 4.5l3-3 3 3M2 7.5l3 3 3-3' fill='none' stroke='gray' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/></svg>") no-repeat right 10px center; }
+/* stepper outside a field (kit): the value in a field, 4 px gap, a 20 px stack of two halves split by a 14 px line */
+.stepper { display: flex; align-items: center; gap: 4px; height: 28px; }
+.stepper .n { min-width: 48px; height: 28px; line-height: 28px; padding: 0 8px; border-radius: 7px; text-align: center; font-weight: 510; font-variant-numeric: tabular-nums; background: var(--field); box-shadow: 0 0 0 1px var(--field-ring); }
+.stepper .stk { position: relative; width: 20px; height: 28px; border-radius: 6px; overflow: hidden; display: flex; flex-direction: column; background: var(--fill-strong); }
+.stepper .stk::after { content: ""; position: absolute; left: 3px; right: 3px; top: 50%; height: 1px; background: var(--fill-strong); pointer-events: none; }
+.stepper .stk button { flex: 1; display: grid; place-items: center; color: var(--ink); transition: background-color 0.1s ease; }
+.stepper .stk button:active { background: var(--fill-strong); }
+.stepper .stk svg { width: 8px; height: 8px; }
 .color { width: 44px; height: 28px; padding: 0; border: 0; border-radius: 14px; background: none; overflow: hidden; box-shadow: 0 0 0 0.5px var(--line); }
 .color::-webkit-color-swatch-wrapper { padding: 0; }
 .color::-webkit-color-swatch { border: 0; border-radius: 14px; }
@@ -151,17 +156,24 @@ select option { background: var(--card); color: var(--ink); }
 .mi-sep { height: 1px; background: var(--fill-strong); margin: 5px -1px; }
 
 /* ---- tooltip: a small frosted label that appears after the pointer rests on a control ---- */
-.tip { position: fixed; z-index: 90; max-width: 260px; padding: 4px 9px; border-radius: 9px; font-size: 11px; line-height: 14px; font-weight: 510; pointer-events: none; background: var(--menu-fill); -webkit-backdrop-filter: blur(30px) saturate(1.8); backdrop-filter: blur(30px) saturate(1.8); box-shadow: 0 0 0 0.5px var(--menu-ring), 0 4px 16px rgba(0, 0, 0, 0.18); opacity: 0; transform: translateY(-2px) scale(0.97); transition: opacity 0.12s ease, transform 0.14s ease; }
+/* kit values: padding 3/6/2, 11/13 text, "Ultrathick" material (#ececec at 88 %, blur 30), a 1 px and a 4 px shadow */
+.tip { position: fixed; z-index: 90; max-width: 260px; padding: 3px 6px 2px; border-radius: 6px; font-size: 11px; line-height: 13px; font-weight: 510; pointer-events: none; background: var(--tip-fill); -webkit-backdrop-filter: blur(30px) saturate(1.6); backdrop-filter: blur(30px) saturate(1.6); box-shadow: 0 0 1px rgba(0, 0, 0, 0.4), 0 2px 4px rgba(0, 0, 0, 0.2); opacity: 0; transform: translateY(-2px) scale(0.97); transition: opacity 0.12s ease, transform 0.14s ease; }
+:root { --tip-fill: rgba(236, 236, 236, 0.88); --field: #ffffff; --field-soft: rgba(255, 255, 255, 0.5); --field-ring: rgba(0, 0, 0, 0.08); --chev-bg: rgba(0, 0, 0, 0.04); --chev: rgba(0, 0, 0, 0.25); }
+:root[data-theme="dark"] { --tip-fill: rgba(62, 62, 66, 0.9); --field: rgba(255, 255, 255, 0.09); --field-soft: rgba(255, 255, 255, 0.06); --field-ring: rgba(255, 255, 255, 0.1); --chev-bg: rgba(255, 255, 255, 0.08); --chev: rgba(255, 255, 255, 0.4); }
 .tip.on { opacity: 1; transform: none; }
 
 /* ---- text field and combo box: 28 px, rounded, a soft focus ring in the accent colour ---- */
-.field, .combo input { height: 28px; padding: 0 10px; border: 0; border-radius: 9px; outline: none; font-weight: 510; background: var(--fill); box-shadow: inset 0 0 0 0.5px var(--line); user-select: text; transition: box-shadow 0.14s ease, background-color 0.14s ease; }
-.field::placeholder, .combo input::placeholder { color: var(--ink-dim); opacity: 1; }
-.field:focus, .combo:focus-within input { background: var(--card); box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--accent) 45%, transparent), inset 0 0 0 1px var(--accent); }
+/* kit values: 28 px high, radius 7, 8 px insets, a 1 px hairline; focus = 3.5 px ring at 50 % plus a 1 px accent edge; combo button 24 px in a 2 px inset */
+.field, .combo input { height: 28px; padding: 0 8px; border: 0; border-radius: 7px; outline: none; font-weight: 510; color: var(--ink); caret-color: var(--accent); background: var(--field); box-shadow: 0 0 0 1px var(--field-ring); user-select: text; transition: box-shadow 0.14s ease; }
+.field::placeholder, .combo input::placeholder { color: var(--ink-faint); opacity: 1; }
+.field:focus, .combo:focus-within input { box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--accent) 50%, transparent), 0 0 0 1px var(--accent); }
+.field:disabled, .combo input:disabled { opacity: 0.45; }
 .combo { position: relative; display: inline-flex; }
-.combo input { padding-right: 28px; width: 100%; }
-.combo .chev { position: absolute; right: 2px; top: 2px; width: 24px; height: 24px; border-radius: 12px; display: grid; place-items: center; color: var(--ink-dim); line-height: 1; padding-bottom: 4px; }
+.combo input { padding-right: 28px; width: 100%; background: var(--field-soft); box-shadow: 0 0 0 1px rgba(128, 128, 128, 0.12); }
+.combo:focus-within input { background: var(--field); }
+.combo .chev { position: absolute; right: 2px; top: 2px; width: 24px; height: 24px; border-radius: 5.5px; display: grid; place-items: center; color: var(--chev); background: var(--chev-bg); transition: background-color 0.12s ease; }
 .combo .chev:hover { background: var(--fill-strong); }
+.combo .chev svg { width: 11px; height: 11px; }
 .popup .pl { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 
 /* ---- alert (260 px, stacked buttons or two side by side) and sheet --------------------------------------- */
