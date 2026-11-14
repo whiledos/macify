@@ -8,7 +8,8 @@
   --ink: #1d1f22;
   --ink-dim: rgba(29, 31, 34, 0.6);
   --ink-faint: rgba(29, 31, 34, 0.38);
-  --window: #f4f5f7;
+  --window: #ffffff;
+  --sidebar: #f1f1f3;
   --card: #ffffff;
   --line: rgba(0, 0, 0, 0.09);
   --fill: rgba(0, 0, 0, 0.06);
@@ -23,7 +24,8 @@
   --ink: #f2f4f7;
   --ink-dim: rgba(242, 244, 247, 0.64);
   --ink-faint: rgba(242, 244, 247, 0.38);
-  --window: #1c1e21;
+  --window: #1e1f22;
+  --sidebar: #2a2b2f;
   --card: #26282c;
   --line: rgba(255, 255, 255, 0.09);
   --fill: rgba(255, 255, 255, 0.08);
@@ -73,7 +75,7 @@ body.inactive .lights:not(:hover) button:not(.on) { background: var(--fill-stron
 .slider .track { position: absolute; left: 0; right: 0; top: 12px; height: 4px; border-radius: 2px; background: var(--fill-strong); }
 .slider .fill { position: absolute; left: 0; top: 12px; height: 4px; border-radius: 2px; background: var(--accent); }
 /* transparent on purpose: the compositor draws real glass under [data-glass] */
-.slider .thumb { position: absolute; top: 2px; width: 38px; height: 24px; margin-left: -19px; border-radius: 12px; box-shadow: 0 0 0 0.5px var(--line); }
+.slider .thumb { position: absolute; top: 2px; width: 38px; height: 24px; margin-left: -19px; border-radius: 12px; background: var(--knob); box-shadow: 0 0 0 0.5px var(--line), 0 1px 4px rgba(0, 0, 0, 0.3); }
 .slider:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px; }
 
 /* ---- segmented control, pop-up button, stepper, color well, push button --------------------- */

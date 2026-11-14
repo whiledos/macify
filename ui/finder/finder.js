@@ -707,7 +707,6 @@ function renderToolbar(t) {
   $("back").disabled = !t.history.canBack;
   $("fwd").disabled = !t.history.canForward;
   $("title").replaceChildren(h("span", { textContent: titleOf(t) }));
-  for (const button of $("views").children) button.setAttribute("aria-pressed", String(button.dataset.view === t.view));
   document.body.classList.toggle("no-side", S.sideHidden);
   $("act-trash").disabled = !t.selection.size;
   $("act-dup").disabled = !t.selection.size;
@@ -991,11 +990,6 @@ function buildChrome() {
   $("fwd").append(glyph("forward", 16));
   $("back").onclick = back;
   $("fwd").onclick = forward;
-  for (const [key, label] of VIEWS) {
-    const button = h("button", { title: `as ${label}`, onclick: () => setView(key) }, glyph(key, 16));
-    button.dataset.view = key;
-    $("views").append(button);
-  }
   // the actions capsule, as in the macOS toolbar
   $("act-new").append(glyph("folderplus", 18));
   $("act-trash").append(glyph("trashcan", 18));

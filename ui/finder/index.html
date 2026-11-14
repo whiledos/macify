@@ -8,35 +8,31 @@
   <link rel="stylesheet" href="finder.css">
 </head>
 <body>
-  <!-- Tahoe layout: a floating glass sidebar and glass capsules in the toolbar over full-bleed content. The
-       compositor draws real glass under the transparent page; #glass-cutout is the opaque rest. -->
-  <div id="glass-cutout"></div>
-  <div class="window">
+    <div class="window">
     <div id="lights" data-tauri-drag-region>
       <button id="side-toggle" class="plain" title="Hide Sidebar"></button>
     </div>
-    <aside class="sidebar" data-glass data-adapt="1" data-frost="0.8" data-tauri-drag-region>
+    <aside class="sidebar" data-tauri-drag-region>
       <nav id="side"></nav>
     </aside>
     <main class="content">
       <header class="toolbar" data-tauri-drag-region>
-        <div class="pill navs" data-glass data-adapt="1" data-frost="0.7">
+        <div class="pill navs">
           <button id="back" title="Back" disabled></button>
           <i class="bar"></i>
           <button id="fwd" title="Forward" disabled></button>
         </div>
         <div id="title" class="title" data-tauri-drag-region></div>
-        <div id="views" class="pill seg-icons" role="group" data-glass data-adapt="1" data-frost="0.7"></div>
-        <div class="pill acts" data-glass data-adapt="1" data-frost="0.7">
+        <div class="pill acts">
           <button id="act-new" title="New Folder"></button>
           <button id="act-trash" title="Move to Trash"></button>
           <button id="act-dup" title="Duplicate"></button>
           <button id="act-tag" title="Tags"></button>
         </div>
-        <div class="pill one" data-glass data-adapt="1" data-frost="0.7">
+        <div class="pill one">
           <button id="act-opts" title="Sort and Group"></button>
         </div>
-        <label class="search" data-glass data-adapt="1" data-frost="0.7"><input id="search" type="search" placeholder="Search" autocomplete="off" spellcheck="false"></label>
+        <label class="search"><input id="search" type="search" placeholder="Search" autocomplete="off" spellcheck="false"></label>
       </header>
       <div id="tabs" class="tabs" hidden role="tablist"></div>
       <div class="pane">

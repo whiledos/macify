@@ -302,8 +302,9 @@ impl Default for FinderSettings {
             show_hidden: false,
             show_extensions: true,
             folders_on_top: true,
-            show_path_bar: true,
-            show_status_bar: true,
+            // macOS shows neither by default
+            show_path_bar: false,
+            show_status_bar: false,
             show_tags_in_sidebar: true,
             icon_size: 1.0,
         }

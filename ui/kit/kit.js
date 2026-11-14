@@ -32,8 +32,6 @@ export function toggle({ onChange }) {
 export function slider({ min, max, step = 0.01, onChange }) {
   const fill = h("div", { className: "fill" });
   const thumb = h("div", { className: "thumb" });
-  thumb.dataset.glass = "";
-  thumb.dataset.adapt = "1";
   const el = h("div", { className: "slider", tabIndex: 0, role: "slider" }, h("div", { className: "track" }), fill, thumb);
   let value = min;
   const snap = (v) => Math.min(max, Math.max(min, Math.round((v - min) / step) * step + min));
