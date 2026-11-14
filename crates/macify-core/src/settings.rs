@@ -117,6 +117,15 @@ pub struct AccessibilitySettings {
     pub increase_contrast: bool,
 }
 
+/// How a window travels into the dock when it is minimized.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MinimizeEffect {
+    #[default]
+    Genie,
+    Scale,
+}
+
 /// Tahoe Dock preferences (vexar). Ranges are the ones the dock was built around.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -132,6 +141,13 @@ pub struct DockSettings {
     pub reduced_motion: bool,
     pub window_effects: bool,
     pub window_effect_ms: f32,
+    /// Magnification can be switched off without losing the chosen strength.
+    pub magnification_enabled: bool,
+    /// Slide the dock off the screen edge and bring it back when the pointer touches the edge.
+    pub autohide: bool,
+    /// Show recently used apps that are not pinned and not running.
+    pub show_recents: bool,
+    pub minimize_effect: MinimizeEffect,
 }
 
 impl Default for DockSettings {
@@ -148,6 +164,10 @@ impl Default for DockSettings {
             reduced_motion: false,
             window_effects: true,
             window_effect_ms: 380.0,
+            magnification_enabled: true,
+            autohide: false,
+            show_recents: true,
+            minimize_effect: MinimizeEffect::Genie,
         }
     }
 }

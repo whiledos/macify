@@ -335,6 +335,7 @@ impl App {
         self.restyle();
         let preferences = settings::dock();
         self.dock.apply_settings(preferences)?;
+        self.dock.ensure_recents(&self.gfx)?;
         if let Some(popup) = self.popup.as_mut() {
             popup.set_reduced_motion(preferences.reduced_motion);
         }
@@ -478,6 +479,10 @@ impl App {
             }
             WM_SETTINGCHANGE if hwnd == self.bar.hwnd && wparam.0 as u32 == SPI_SETWORKAREA.0 => {
                 self.refit();
+                Reply::Done(0)
+            }
+            WM_TIMER if hwnd == self.dock.hwnd && wparam.0 == dock::AUTOHIDE_TIMER => {
+                self.dock.poll_autohide();
                 Reply::Done(0)
             }
             WM_TIMER if hwnd == self.dock.hwnd && wparam.0 == dock::RECYCLE_TIMER => {

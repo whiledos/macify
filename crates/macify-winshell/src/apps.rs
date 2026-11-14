@@ -340,3 +340,16 @@ pub fn save_pins(pins: &[String]) -> std::io::Result<()> {
     std::fs::create_dir_all(&dir)?;
     std::fs::write(dir.join("pins.txt"), pins.join("\n"))
 }
+
+/// Recently used apps that are not pinned, most recent first (`recents.txt`).
+pub fn load_recents() -> Vec<String> {
+    std::fs::read_to_string(folder().join("recents.txt"))
+        .map(|saved| saved.lines().filter(|line| !line.is_empty()).map(String::from).collect())
+        .unwrap_or_default()
+}
+
+pub fn save_recents(recents: &[String]) -> std::io::Result<()> {
+    let dir = folder();
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("recents.txt"), recents.join("\n"))
+}

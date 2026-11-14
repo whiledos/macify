@@ -5,7 +5,8 @@ cbuffer Flight : register(b0) {
     float4 source;
     float4 target;
     float radius;
-    float3 pad;
+    float mode;   // 0 = Genie, 1 = Scale
+    float2 pad;
 };
 
 Texture2D window : register(t0);
@@ -28,6 +29,16 @@ Vertex vs(uint id : SV_VertexID) {
     uint corner = id % 6;
     float2 offset = float2(corner == 1 || corner == 2 || corner == 4, corner == 2 || corner == 4 || corner == 5);
     float2 uv = (float2(quad % COLUMNS, quad / COLUMNS) + offset) / float2(COLUMNS, ROWS);
+
+    if (mode > 0.5) {
+        // Scale: the window shrinks straight into the icon, no pinch
+        float t = ease(saturate(progress));
+        float2 p = lerp(lerp(source.xy, target.xy, t), lerp(source.zw, target.zw, t), uv);
+        Vertex scaled;
+        scaled.position = float4(p.x / screen.x * 2 - 1, 1 - p.y / screen.y * 2, 0, 1);
+        scaled.uv = uv;
+        return scaled;
+    }
 
     float squeeze = ease(saturate(progress / 0.45));
     float slide = ease(saturate((progress - 0.14) / 0.86));

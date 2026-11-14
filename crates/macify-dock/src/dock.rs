@@ -55,7 +55,38 @@ const LIMITS: (f32, f32) = (0.6, 1.6);
 pub const SETTLE: usize = 2;
 const CALM: u8 = 3;
 pub const RECYCLE_TIMER: usize = 3;
+/// Polls the pointer while the dock hides itself at the screen edge.
+pub const AUTOHIDE_TIMER: usize = 4;
+const MAX_RECENTS: usize = 3;
+const HIDE_DELAY: Duration = Duration::from_millis(350);
+const POOF: Duration = Duration::from_millis(350);
 
+/// An icon being dragged to a new place (or out of the dock).
+struct Reorder {
+    id: String,
+    /// Pointer offset from the icon's centre when it was picked up.
+    grab: f32,
+    /// Held far enough above the dock to be dropped as "remove".
+    removing: bool,
+}
+
+/// The slot a dragged icon drops into: how many of the other icons' centres lie to its left.
+fn slot_for(centers: &[f32], cursor: f32) -> usize {
+    centers.iter().filter(|center| **center < cursor).count()
+}
+
+/// `app` becomes the most recent; pinned apps never appear in the recents, duplicates collapse.
+fn updated_recents(recents: &[String], app: &str, pins: &[String], max: usize) -> Vec<String> {
+    let id = apps::key(app);
+    if app == TRASH || pins.iter().any(|pin| apps::key(pin) == id) {
+        return recents.to_vec();
+    }
+    let mut next = vec![app.to_owned()];
+    next.extend(recents.iter().filter(|recent| apps::key(recent) != id).cloned());
+    next.retain(|recent| !pins.iter().any(|pin| apps::key(pin) == apps::key(recent)));
+    next.truncate(max);
+    next
+}
 enum Kind {
     Start,
     App(String),
@@ -108,6 +139,17 @@ pub struct Dock {
     reprobe: bool,
     calm: u8,
     stale: bool,
+    recents: Vec<String>,
+    /// 0 = shown, 1 = slid off the screen edge (autohide).
+    hide: f32,
+    hide_target: f32,
+    region_hidden: bool,
+    leave_since: Option<Instant>,
+    /// A pinned icon under a pressed button: (index, x, y). Becomes a drag once it moves.
+    candidate: Option<(usize, f32, f32)>,
+    reorder: Option<Reorder>,
+    /// Where the "poof" of a removed icon is, and since when.
+    poof: Option<(f32, f32, Instant)>,
 }
 
 fn approach(value: &mut f32, target: f32, rate: f32, dt: f32) -> bool {
@@ -208,12 +250,20 @@ impl Dock {
             for pin in &pins {
                 items.push(Item::app(gfx, pin)?);
             }
+            let preferences = settings::dock();
+            let recents = apps::load_recents();
+            if preferences.show_recents {
+                for app in recents.iter().filter(|app| !pins.iter().any(|pin| apps::key(pin) == apps::key(app))) {
+                    items.push(Item::app(gfx, app)?);
+                }
+            }
             items.push(Item::new(Kind::Divider, String::new(), None));
             items.push(Item::new(Kind::App(TRASH.into()), apps::name(TRASH), None));
 
-            let preferences = settings::dock();
             let size = preferences.size;
-            shell::reserve(hwnd, ABE_BOTTOM, ((FLOAT * 2.0 + PILL) * dpi * size) as i32, macify_winshell::msg::WM_APPBAR);
+            if !preferences.autohide {
+                shell::reserve(hwnd, ABE_BOTTOM, ((FLOAT * 2.0 + PILL) * dpi * size) as i32, macify_winshell::msg::WM_APPBAR);
+            }
             let mut dock = Self {
                 hwnd,
                 canvas,
@@ -243,7 +293,18 @@ impl Dock {
                 reprobe: false,
                 calm: 0,
                 stale: true,
+                recents,
+                hide: 0.0,
+                hide_target: 0.0,
+                region_hidden: false,
+                leave_since: None,
+                candidate: None,
+                reorder: None,
+                poof: None,
             };
+            if preferences.autohide && SetTimer(Some(hwnd), AUTOHIDE_TIMER, 60, None) == 0 {
+                return Err(Error::from_thread());
+            }
             dock.refresh_recycle_bin(gfx)?;
             // Refresh when Explorer or another app changes the bin, even if
             // the pointer never enters the dock. Only state changes reload it.
@@ -281,7 +342,48 @@ impl Dock {
     }
 
     pub fn reserved(&self) -> i32 {
-        ((FLOAT * 2.0 + PILL) * self.dpi * self.size) as i32
+        if self.settings.autohide { 0 } else { ((FLOAT * 2.0 + PILL) * self.dpi * self.size) as i32 }
+    }
+
+    /// Reserve the bottom strip of the work area, or give it back while the dock hides itself.
+    fn reserve_space(&self) {
+        if self.settings.autohide {
+            shell::release(self.hwnd);
+        } else {
+            shell::reserve(self.hwnd, ABE_BOTTOM, self.reserved(), macify_winshell::msg::WM_APPBAR);
+        }
+    }
+
+    fn magnify(&self) -> f32 {
+        if self.settings.magnification_enabled { self.settings.magnification } else { 1.0 }
+    }
+
+    fn is_pinned(&self, index: usize) -> bool {
+        let item = &self.items[index];
+        matches!(&item.kind, Kind::App(app) if app != TRASH) && self.pins.iter().any(|pin| apps::key(pin) == item.id)
+    }
+
+    /// Record `app` as recently used and keep the file in step.
+    fn note_recent(&mut self, app: &str) {
+        let next = updated_recents(&self.recents, app, &self.pins, MAX_RECENTS);
+        if next != self.recents {
+            self.recents = next;
+            let _ = apps::save_recents(&self.recents);
+        }
+    }
+
+    /// Make sure every recent app has an icon (the setting may have just been switched on).
+    pub fn ensure_recents(&mut self, gfx: &Gfx) -> Result<()> {
+        if self.settings.show_recents {
+            for app in self.recents.clone() {
+                let id = apps::key(&app);
+                if !self.items.iter().any(|item| item.id == id) {
+                    self.items.insert(self.items.len() - 2, Item::app(gfx, &app)?);
+                }
+            }
+        }
+        self.settle();
+        Ok(())
     }
 
     pub fn name(&self, app: &str) -> Option<&str> {
@@ -305,6 +407,7 @@ impl Dock {
     }
 
     pub fn bounce(&mut self, app: &str) {
+        self.note_recent(app);
         if !self.settings.bounce || self.settings.reduced_motion { return; }
         let id = apps::key(app);
         if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
@@ -330,6 +433,7 @@ impl Dock {
         for (win, id) in wins.iter().zip(&ids) {
             if !self.items.iter().any(|item| item.id == *id) {
                 self.items.insert(self.items.len() - 2, Item::app(gfx, &win.app)?);
+                self.note_recent(&win.app);
                 changed = true;
             }
         }
@@ -364,6 +468,8 @@ impl Dock {
         self.pins.retain(|pin| apps::key(pin) != id);
         if keep {
             self.pins.push(app.into());
+            self.recents.retain(|recent| apps::key(recent) != id);
+            let _ = apps::save_recents(&self.recents);
         }
         self.settle();
         apps::save_pins(&self.pins)
@@ -372,8 +478,7 @@ impl Dock {
     pub fn resize(&mut self, size: f32) -> std::io::Result<()> {
         self.size = size.clamp(LIMITS.0, LIMITS.1);
         self.stale = true;
-        let reserved = ((FLOAT * 2.0 + PILL) * self.dpi * self.size) as i32;
-        shell::reserve(self.hwnd, ABE_BOTTOM, reserved, macify_winshell::msg::WM_APPBAR);
+        self.reserve_space();
         self.settings.size = self.size;
         // The Settings window follows through the store.
         settings::update(|all| all.dock.size = self.size);
@@ -382,6 +487,7 @@ impl Dock {
 
     pub fn apply_settings(&mut self, preferences: DockSettings) -> Result<()> {
         let previous_size = self.size;
+        let was_autohide = self.settings.autohide;
         self.settings = preferences.sanitized();
         self.size = self.settings.size;
         if !self.settings.labels { self.tagged = None; }
@@ -393,15 +499,26 @@ impl Dock {
             self.zoom_velocity = 0.0;
         }
         self.stale = true;
-        if previous_size != self.size {
-            let reserved = ((FLOAT * 2.0 + PILL) * self.dpi * self.size) as i32;
-            shell::reserve(self.hwnd, ABE_BOTTOM, reserved, macify_winshell::msg::WM_APPBAR);
+        if previous_size != self.size || was_autohide != self.settings.autohide {
+            self.reserve_space();
+        }
+        if self.settings.autohide && !was_autohide {
+            if unsafe { SetTimer(Some(self.hwnd), AUTOHIDE_TIMER, 60, None) } == 0 {
+                return Err(Error::from_thread());
+            }
+        } else if !self.settings.autohide && was_autohide {
+            let _ = unsafe { KillTimer(Some(self.hwnd), AUTOHIDE_TIMER) };
+            self.hide_target = 0.0;
+            self.leave_since = None;
         }
         Ok(())
     }
 
     fn settle(&mut self) {
-        let kept: Vec<String> = self.pins.iter().map(|pin| apps::key(pin)).collect();
+        let mut kept: Vec<String> = self.pins.iter().map(|pin| apps::key(pin)).collect();
+        if self.settings.show_recents {
+            kept.extend(self.recents.iter().map(|recent| apps::key(recent)));
+        }
         for item in &mut self.items {
             if let Kind::App(app) = &item.kind {
                 item.leaving = item.windows.is_empty() && app != TRASH && !kept.contains(&item.id);
@@ -471,7 +588,25 @@ impl Dock {
             return Ok(false);
         }
         let target = if self.hover { 1.0 } else { 0.0 };
-        let mut moving = if self.settings.reduced_motion {
+        // Autohide: slide off the screen edge. While it is off, the window takes no input.
+        let slide_target = self.hide_target;
+        let sliding = if self.settings.reduced_motion {
+            let changed = self.hide != slide_target;
+            self.hide = slide_target;
+            changed
+        } else {
+            approach(&mut self.hide, slide_target, 9.0, dt)
+        };
+        if sliding {
+            let offset = self.hide * ((FLOAT * 2.0 + PILL + 10.0) * self.dpi * self.size);
+            self.canvas.set_presentation(gfx, 1.0, Vector2::new(0.0, offset), Vector2::new(0.0, 0.0), 1.0)?;
+            if (self.hide >= 0.999) != self.region_hidden {
+                self.region_hidden = self.hide >= 0.999;
+                self.stale = true;
+            }
+        }
+        let mut moving = sliding;
+        moving |= if self.settings.reduced_motion {
             let changed = self.zoom != target;
             self.zoom = target;
             self.zoom_velocity = 0.0;
@@ -479,6 +614,13 @@ impl Dock {
         } else {
             spring(&mut self.zoom, &mut self.zoom_velocity, target, dt)
         };
+        if let Some((_, _, since)) = self.poof {
+            if since.elapsed() > POOF {
+                self.poof = None;
+            }
+            moving = true;
+            self.stale = true;
+        }
         for item in &mut self.items {
             let target = if item.leaving { 0.0 } else { 1.0 };
             if self.settings.reduced_motion {
@@ -517,12 +659,13 @@ impl Dock {
         let start = (self.canvas.width as f32 - rest) / 2.0;
         let cursor = self.cursor.clamp(start, start + rest);
         let (mut x, mut lead, mut total) = (start, 0.0, 0.0);
+        let magnify = self.magnify();
         for item in &mut self.items {
             let span = item.span(self.settings.spacing) * s;
             let offset = ((cursor - x - span / 2.0).abs() / (self.settings.hover_range * s)).min(1.0);
             item.scale = match item.kind {
                 Kind::Divider => 1.0,
-                _ => 1.0 + (self.settings.magnification - 1.0) * self.zoom * (0.5 + 0.5 * (PI * offset).cos()),
+                _ => 1.0 + (magnify - 1.0) * self.zoom * (0.5 + 0.5 * (PI * offset).cos()),
             };
             item.width = span * item.scale;
             lead += (cursor - x).clamp(0.0, span) * item.scale;
@@ -541,7 +684,8 @@ impl Dock {
         let s = self.dpi * self.size;
         let (left, width) = self.pill;
         let height = self.canvas.height as i32;
-        let lifted = self.zoom > 0.0 || self.drag.is_some() || self.items.iter().any(|item| item.bounce.is_some());
+        let lifted = self.zoom > 0.0 || self.drag.is_some() || self.reorder.is_some() || self.poof.is_some()
+            || self.items.iter().any(|item| item.bounce.is_some());
         let region = if lifted {
             let rest: f32 = self.items.iter().map(|item| item.span(self.settings.spacing) * s).sum();
             let start = (self.canvas.width as f32 - rest) / 2.0;
@@ -570,6 +714,7 @@ impl Dock {
                 bottom: height,
             }
         };
+        let region = if self.region_hidden { RECT::default() } else { region };
         if region != self.region {
             self.region = region;
             unsafe {
@@ -628,10 +773,13 @@ impl Dock {
 
         self.lens.draw(gfx, capture, &self.canvas, self.area, &scene)?;
         let tone = if self.dark { 1.0 } else { 0.0 };
+        let dragged = self.reorder.as_ref().map(|r| (r.id.clone(), self.cursor - r.grab, r.removing));
+        let poof = self.poof;
         self.canvas.paint(gfx, |dc| unsafe {
             for (index, item) in self.items.iter_mut().enumerate() {
                 item.drawn = None;
-                let center = item.left + item.width / 2.0;
+                let dragging = dragged.as_ref().filter(|(id, _, _)| *id == item.id && !item.id.is_empty());
+                let center = dragging.map_or(item.left + item.width / 2.0, |(_, at, _)| *at);
                 if matches!(item.kind, Kind::Divider) {
                     let reach = ICON * s * 0.4 * item.presence;
                     let middle = floor - ICON * s / 2.0;
@@ -642,9 +790,12 @@ impl Dock {
                     continue;
                 }
                 let side = ICON * s * item.scale * item.presence;
-                let lift = item.bounce.map_or(0.0, |time| (time * PI / BOUNCE).sin().abs() * ICON * s * 0.52);
+                let lift = item.bounce.map_or(0.0, |time| (time * PI / BOUNCE).sin().abs() * ICON * s * 0.52)
+                    + if dragging.is_some() { ICON * s * 0.3 } else { 0.0 };
                 let frame = rect(center - side / 2.0, floor - side - lift, center + side / 2.0, floor - lift);
-                let opacity = item.presence * if self.pressed == Some(index) { 0.55 } else { 1.0 };
+                let opacity = item.presence
+                    * if self.pressed == Some(index) { 0.55 } else { 1.0 }
+                    * if dragging.is_some_and(|(_, _, removing)| *removing) { 0.5 } else { 1.0 };
                 if let Some(icon) = &item.icon {
                     let bleed = side * tile::BLEED;
                     dc.DrawBitmap(
@@ -675,12 +826,88 @@ impl Dock {
                     );
                 }
             }
+            if let Some((px, py, since)) = poof {
+                let t = (since.elapsed().as_secs_f32() / POOF.as_secs_f32()).clamp(0.0, 1.0);
+                let radius = ICON * s * (0.35 + 0.85 * t);
+                dc.FillEllipse(
+                    &D2D1_ELLIPSE { point: Vector2::new(px, py), radiusX: radius, radiusY: radius },
+                    gfx.ink(color(tone, tone, tone, 0.34 * (1.0 - t))),
+                );
+            }
             if let Some((layout, at)) = &caption {
                 dc.DrawTextLayout(*at, layout, gfx.ink(color(tone, tone, tone, self.zoom.clamp(0.0, 1.0))), D2D1_DRAW_TEXT_OPTIONS_NONE);
             }
             Ok(())
         })?;
         self.canvas.present(0)
+    }
+
+    /// The autohide timer: reveal the dock when the pointer touches the bottom edge, hide it a
+    /// moment after the pointer leaves.
+    pub fn poll_autohide(&mut self) {
+        if !self.settings.autohide {
+            return;
+        }
+        let mut at = POINT::default();
+        if unsafe { GetCursorPos(&mut at) }.is_err() {
+            return;
+        }
+        let s = self.dpi * self.size;
+        let touching_edge = at.y >= self.area.bottom - 1;
+        let top = self.area.bottom - ((FLOAT * 2.0 + PILL + ICON * (self.magnify() - 1.0)) * s) as i32;
+        let (left, width) = self.pill;
+        let over_dock = self.hide_target == 0.0
+            && at.y >= top
+            && at.x >= self.area.left + left as i32
+            && at.x < self.area.left + (left + width) as i32;
+        if touching_edge || over_dock || self.reorder.is_some() || self.drag.is_some() {
+            self.leave_since = None;
+            self.hide_target = 0.0;
+        } else if self.hide_target == 0.0 {
+            let since = *self.leave_since.get_or_insert_with(Instant::now);
+            if since.elapsed() > HIDE_DELAY {
+                self.hide_target = 1.0;
+            }
+        }
+    }
+
+    /// An icon is being dragged: move it among the other pinned icons, and mark it for removal
+    /// when it is held well above the dock.
+    fn drag_icon(&mut self, x: f32, y: f32) {
+        self.stale = true;
+        self.hover = true;
+        self.cursor = x;
+        self.tagged = None; // indexes shift while icons trade places
+        let s = self.dpi * self.size;
+        let Some((id, grab)) = self.reorder.as_ref().map(|held| (held.id.clone(), held.grab)) else { return };
+        let top = self.canvas.height as f32 - (FLOAT * 2.0 + PILL) * s;
+        if let Some(held) = &mut self.reorder {
+            held.removing = y < top - 70.0 * s;
+        }
+        let pinned: Vec<usize> = (0..self.items.len()).filter(|&index| self.is_pinned(index)).collect();
+        let centers: Vec<f32> = pinned
+            .iter()
+            .filter(|&&index| self.items[index].id != id)
+            .map(|&index| self.items[index].left + self.items[index].width / 2.0)
+            .collect();
+        let slot = slot_for(&centers, x - grab);
+        let Some(mut at) = pinned.iter().position(|&index| self.items[index].id == id) else { return };
+        // Walk the icon to its slot by swapping with its pinned neighbours.
+        while at < slot {
+            self.items.swap(pinned[at], pinned[at + 1]);
+            at += 1;
+        }
+        while at > slot {
+            self.items.swap(pinned[at], pinned[at - 1]);
+            at -= 1;
+        }
+        self.pins = pinned
+            .iter()
+            .filter_map(|&index| match &self.items[index].kind {
+                Kind::App(app) => Some(app.clone()),
+                _ => None,
+            })
+            .collect();
     }
 
     fn hit(&self, x: f32) -> Option<usize> {
@@ -768,6 +995,20 @@ impl Dock {
                     self.size = (size + (origin - y) / (PILL * self.dpi)).clamp(LIMITS.0, LIMITS.1);
                     return Ok(Reply::Done(0));
                 }
+                if let Some((index, px, py)) = self.candidate
+                    && unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x01) } < 0
+                    && ((x - px).abs() > 8.0 * self.dpi || (y - py).abs() > 8.0 * self.dpi)
+                {
+                    let item = &self.items[index];
+                    self.reorder = Some(Reorder { id: item.id.clone(), grab: x - (item.left + item.width / 2.0), removing: false });
+                    self.candidate = None;
+                    self.pressed = None;
+                    unsafe { SetCapture(self.hwnd) };
+                }
+                if self.reorder.is_some() {
+                    self.drag_icon(x, y);
+                    return Ok(Reply::Done(0));
+                }
                 if !self.tracking {
                     self.tracking = true;
                     let mut track = TRACKMOUSEEVENT {
@@ -780,7 +1021,7 @@ impl Dock {
                     self.refresh_recycle_bin(gfx)?;
                 }
                 let (left, width) = self.pill;
-                let reach = self.canvas.height as f32 - (FLOAT + PILL + ICON * (self.settings.magnification - 1.0)) * s;
+                let reach = self.canvas.height as f32 - (FLOAT + PILL + ICON * (self.magnify() - 1.0)) * s;
                 self.hover = x >= left && x < left + width && y >= reach;
                 if self.hover {
                     self.cursor = x;
@@ -790,6 +1031,7 @@ impl Dock {
             }
             WM_MOUSELEAVE => {
                 self.tracking = false;
+                self.candidate = None;
                 self.hover = false;
                 self.grip = false;
                 self.pressed = None;
@@ -803,12 +1045,27 @@ impl Dock {
                     unsafe { SetCapture(self.hwnd) };
                 } else {
                     self.pressed = over;
+                    self.candidate = over.filter(|&index| self.is_pinned(index)).map(|index| (index, x, y));
                 }
                 self.stale = true;
                 Reply::Done(0)
             }
             WM_LBUTTONUP => {
                 self.stale = true;
+                self.candidate = None;
+                if let Some(held) = self.reorder.take() {
+                    unsafe { ReleaseCapture()? };
+                    if held.removing {
+                        let floor = self.canvas.height as f32 - (FLOAT + REST + ICON / 2.0) * s;
+                        self.poof = Some((self.cursor - held.grab, floor, Instant::now()));
+                        if let Some(Kind::App(app)) = self.items.iter().find(|item| item.id == held.id).map(|item| &item.kind) {
+                            return Ok(Reply::Act(Action::Keep(app.clone(), false)));
+                        }
+                    } else {
+                        let _ = apps::save_pins(&self.pins);
+                    }
+                    return Ok(Reply::Done(0));
+                }
                 if self.drag.take().is_some() {
                     unsafe { ReleaseCapture()? };
                     return Ok(Reply::Act(Action::Size(self.size)));
@@ -820,6 +1077,8 @@ impl Dock {
             }
             WM_CAPTURECHANGED => {
                 self.drag = None;
+                self.reorder = None;
+                self.candidate = None;
                 self.stale = true;
                 Reply::Done(0)
             }
@@ -853,5 +1112,41 @@ mod tests {
         for _ in 0..12 { spring(&mut regular, &mut regular_speed, 1.0, 1.0 / 60.0); }
         assert!((delayed - regular).abs() < 0.0001);
         assert!((delayed_speed - regular_speed).abs() < 0.001);
+    }
+}
+
+#[cfg(test)]
+mod arrangement_tests {
+    use super::{slot_for, updated_recents};
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_dragged_icon_drops_into_the_slot_under_the_pointer() {
+        let centers = [50.0, 120.0, 190.0];
+        assert_eq!(slot_for(&centers, 10.0), 0);
+        assert_eq!(slot_for(&centers, 100.0), 1);
+        assert_eq!(slot_for(&centers, 500.0), 3);
+        assert_eq!(slot_for(&[], 5.0), 0);
+    }
+
+    #[test]
+    fn recents_are_most_recent_first_unique_and_capped() {
+        let mut recents = Vec::new();
+        for app in ["C:\\a.exe", "C:\\b.exe", "C:\\c.exe", "C:\\d.exe", "C:\\b.exe"] {
+            recents = updated_recents(&recents, app, &[], 3);
+        }
+        assert_eq!(recents, names(&["C:\\b.exe", "C:\\d.exe", "C:\\c.exe"]));
+    }
+
+    #[test]
+    fn pinned_apps_never_become_recents_and_pinning_drops_them() {
+        let pins = names(&["C:\\Pinned\\p.exe"]);
+        let recents = updated_recents(&names(&["C:\\x.exe"]), "C:\\Pinned\\P.EXE", &pins, 3);
+        assert_eq!(recents, names(&["C:\\x.exe"]), "a pinned app (any letter case) is not a recent");
+        let after_pin = updated_recents(&names(&["C:\\x.exe", "C:\\Pinned\\p.exe"]), "C:\\y.exe", &pins, 3);
+        assert_eq!(after_pin, names(&["C:\\y.exe", "C:\\x.exe"]), "a pinned app already in the list is dropped");
     }
 }

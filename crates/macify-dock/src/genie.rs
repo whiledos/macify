@@ -366,7 +366,7 @@ impl Genie {
             target[2],
             target[3],
             flight.radius,
-            0.0,
+            if settings::dock().minimize_effect == settings::MinimizeEffect::Scale { 1.0 } else { 0.0 },
             0.0,
             0.0,
         ];
