@@ -1,0 +1,39 @@
+html, body { background: transparent; }
+.root { display: flex; flex-direction: column; gap: 10px; height: 100%; padding: 14px 18px; }
+.bar { display: flex; align-items: center; gap: 12px; height: 58px; padding: 0 20px; border-radius: 29px; flex: none; box-shadow: 0 0 0 0.5px var(--line); }
+.bar .glyph { color: var(--ink-dim); }
+.bar input { flex: 1; min-width: 0; border: 0; background: none; outline: none; font-size: 22px; font-weight: 300; color: var(--ink); user-select: text; }
+.bar input::placeholder { color: var(--ink-faint); }
+
+.panel { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; border-radius: 22px; padding: 8px; overflow: hidden; box-shadow: 0 0 0 0.5px var(--line); }
+.panel[hidden] { display: none; }
+.chips { display: flex; gap: 4px; padding: 2px 4px 8px; }
+.chip { padding: 3px 11px; border-radius: 12px; font-size: 12px; color: var(--ink-dim); }
+.chip:hover { background: var(--fill); }
+.chip[aria-selected="true"] { background: var(--fill-strong); color: var(--ink); }
+.results { overflow-y: auto; min-height: 0; }
+.group { background: none; border: 0; margin: 0; }
+.head { padding: 8px 12px 3px; font-size: 11px; font-weight: 600; color: var(--ink-dim); }
+.hit { display: flex; align-items: center; gap: 12px; padding: 6px 12px; border-radius: 12px; min-height: 46px; }
+.hit img { width: 30px; height: 30px; object-fit: contain; flex: none; opacity: 0; transition: opacity 0.12s; }
+.hit img.ready { opacity: 1; }
+.hit .mark { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; flex: none; background: var(--fill-strong); font-size: 15px; }
+.hit .t { flex: 1; min-width: 0; }
+.hit .title { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hit .sub { font-size: 11.5px; color: var(--ink-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hit .go { font-size: 11px; color: var(--ink-faint); opacity: 0; }
+.hit.on { background: var(--accent); color: #fff; }
+.hit.on .sub, .hit.on .go { color: rgba(255, 255, 255, 0.8); opacity: 1; }
+.hit.calc .title { font-size: 26px; font-weight: 300; }
+.empty { padding: 28px; text-align: center; color: var(--ink-dim); }
+
+/* the Apps view */
+.root.apps .panel { flex: 1; }
+.root.apps .results { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+.root.apps .apps-grid { flex: 1; }
+.apps-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 6px 4px; padding: 6px; overflow-y: auto; min-height: 0; }
+.apptile { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 4px 8px; border-radius: 14px; }
+.apptile img { width: 56px; height: 56px; object-fit: contain; opacity: 0; transition: opacity 0.12s; }
+.apptile img.ready { opacity: 1; }
+.apptile span { font-size: 12px; text-align: center; max-width: 100%; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.apptile:hover, .apptile.on { background: var(--fill-strong); }

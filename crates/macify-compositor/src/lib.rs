@@ -114,6 +114,14 @@ static SETTINGS_OPENER: std::sync::OnceLock<Box<dyn Fn(&str) + Send + Sync>> = s
 pub fn set_settings_opener(open: impl Fn(&str) + Send + Sync + 'static) {
     let _ = SETTINGS_OPENER.set(Box::new(open));
 }
+/// What Spotlight and the Apps view do: the app shows its Spotlight window in the given mode
+/// (`search` or `apps`).
+static SPOTLIGHT_OPENER: std::sync::OnceLock<Box<dyn Fn(&str) + Send + Sync>> = std::sync::OnceLock::new();
+
+pub fn set_spotlight_opener(open: impl Fn(&str) + Send + Sync + 'static) {
+    let _ = SPOTLIGHT_OPENER.set(Box::new(open));
+}
+
 static FINDER_OPENER: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
 
 /// Register what the dock's Finder icon does: the app opens (or raises) its Finder window.
@@ -232,7 +240,7 @@ impl App {
         let front = unsafe { GetForegroundWindow() };
         let mut owner = 0;
         unsafe { GetWindowThreadProcessId(front, Some(&mut owner)) };
-        if owner != std::process::id()
+        if (owner != std::process::id() || self.wins.iter().any(|win| win.hwnd == front))
             && let Some(app) = apps::app_of(front)
         {
             let name = self.dock.name(&app).map_or_else(|| apps::name(&app), String::from);
@@ -1045,6 +1053,17 @@ impl App {
                 Action::Settings(panel) => {
                     if let Some(open) = SETTINGS_OPENER.get() {
                         open(panel);
+                    }
+                }
+                Action::Spotlight => match SPOTLIGHT_OPENER.get() {
+                    Some(open) if settings::get().spotlight.enabled => open("search"),
+                    _ => shell::press(&[windows::Win32::UI::Input::KeyboardAndMouse::VK_LWIN, windows::Win32::UI::Input::KeyboardAndMouse::VK_S]),
+                },
+                Action::Apps => {
+                    let prefs = settings::get().spotlight;
+                    match SPOTLIGHT_OPENER.get() {
+                        Some(open) if prefs.enabled && prefs.apps_view => open("apps"),
+                        _ => shell::press(&[windows::Win32::UI::Input::KeyboardAndMouse::VK_LWIN]),
                     }
                 }
                 Action::Finder => {

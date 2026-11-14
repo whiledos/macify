@@ -7,6 +7,7 @@
     accessibility: { reduceTransparency: false, increaseContrast: false },
     dock: { size: 1, magnification: 1.7, hoverRange: 170, spacing: 14, frost: 0.1, labels: true, indicators: true, bounce: true, reducedMotion: false, windowEffects: true, windowEffectMs: 380 },
     island: { hideIdle: false, hidePopup: true, showCalls: true, showInFullscreen: false, glow: true, explicitBadge: true, compactStyle: "inline" },
+    spotlight: { enabled: true, hotkey: "altSpace", searchFiles: true, clipboardHistory: false, appsView: true },
     finder: { defaultView: "list", newWindow: "home", showHidden: false, showExtensions: true, foldersOnTop: true, showPathBar: true, showStatusBar: true, showTagsInSidebar: true, iconSize: 1 },
   };
   let settings = structuredClone(defaults);

@@ -8,6 +8,7 @@
 
 mod commands;
 mod finder;
+mod spotlight;
 mod tray;
 
 use std::sync::{
@@ -112,6 +113,9 @@ fn run() -> Result<(), String> {
             tray::build(&handle)?;
             let opener = handle.clone();
             macify_compositor::set_settings_opener(move |panel| tray::open_settings(&opener, Some(panel)));
+            let spot = handle.clone();
+            macify_compositor::set_spotlight_opener(move |mode| spotlight::toggle(&spot, mode));
+            spotlight::start(&handle);
             let finder = handle.clone();
             macify_compositor::set_finder_opener(move || finder::show(&finder));
             if std::env::var_os("MACIFY_OPEN_SETTINGS").is_some() {
@@ -174,6 +178,10 @@ fn run() -> Result<(), String> {
             finder::finder_clipboard_set,
             finder::finder_clipboard_get,
             finder::finder_shell_menu,
+            spotlight::spotlight_query,
+            spotlight::spotlight_apps,
+            spotlight::spotlight_run,
+            spotlight::spotlight_hide,
         ])
         .build(tauri::generate_context!())
         .map_err(|error| format!("could not start the interface: {error}"))?

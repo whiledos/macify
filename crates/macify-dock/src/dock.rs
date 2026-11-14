@@ -17,7 +17,7 @@ use windows::{
         UI::{
             Controls::WM_MOUSELEAVE,
             Input::KeyboardAndMouse::{
-                ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_LWIN,
+                ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
             },
             Shell::ABE_BOTTOM,
             WindowsAndMessaging::*,
@@ -193,6 +193,7 @@ impl Item {
     fn new(kind: Kind, name: String, icon: Option<ID2D1Bitmap1>) -> Self {
         let id = match &kind {
             Kind::App(app) => apps::key(app),
+            Kind::Finder => apps::key(apps::FINDER_APP),
             _ => String::new(),
         };
         Self {
@@ -441,6 +442,9 @@ impl Dock {
         let ids: Vec<String> = wins.iter().map(|win| apps::key(&win.app)).collect();
         let mut changed = false;
         for (win, id) in wins.iter().zip(&ids) {
+            if win.app == apps::FINDER_APP {
+                continue; // grouped under the Finder icon
+            }
             if !self.items.iter().any(|item| item.id == *id) {
                 self.items.insert(self.items.len() - 2, Item::app(gfx, &win.app)?);
                 self.note_recent(&win.app);
@@ -449,6 +453,12 @@ impl Dock {
         }
         let mut moved = false;
         for item in &mut self.items {
+            if matches!(item.kind, Kind::Finder) {
+                let open: Vec<HWND> = wins.iter().filter(|win| win.app == apps::FINDER_APP).map(|win| win.hwnd).collect();
+                changed |= open != item.windows;
+                item.windows = open;
+                continue;
+            }
             let Kind::App(app) = &mut item.kind else { continue };
             let mut running = wins.iter().zip(&ids).filter(|(_, id)| **id == item.id).map(|(win, _)| win).peekable();
             if let Some(first) = running.peek()
@@ -928,7 +938,7 @@ impl Dock {
         let item = &self.items[index];
         let Kind::App(app) = &item.kind else {
             return match item.kind {
-                Kind::Start => Some(Action::Keys(&[VK_LWIN])),
+                Kind::Start => Some(Action::Apps),
                 Kind::Finder => Some(Action::Finder),
                 _ => None,
             };

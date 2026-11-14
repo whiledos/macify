@@ -84,6 +84,21 @@
       ]
     },
     {
+      "id": "spotlight", "title": "Spotlight", "icon": "\u2315", "color": "#8e8e93",
+      "groups": [
+        { "rows": [
+          { "label": "Enable Spotlight", "path": "spotlight.enabled", "control": "toggle", "keywords": "search launcher" },
+          { "label": "Keyboard shortcut", "path": "spotlight.hotkey", "control": "popup", "options": [["altSpace", "Alt+Space"], ["ctrlSpace", "Ctrl+Space"], ["ctrlAltSpace", "Ctrl+Alt+Space"]], "keywords": "hotkey key" },
+          { "label": "Search files", "help": "Desktop, Documents and Downloads.", "path": "spotlight.searchFiles", "control": "toggle", "keywords": "documents" },
+          { "label": "Clipboard history", "help": "Keeps recently copied text in memory only. Off by default.", "path": "spotlight.clipboardHistory", "control": "toggle", "keywords": "copy paste" },
+          { "label": "Apps button opens the Apps view", "help": "The first button of the Dock; off opens the Start menu.", "path": "spotlight.appsView", "control": "toggle", "keywords": "launchpad start dock" }
+        ] },
+        { "rows": [
+          { "label": "Reset Spotlight Settings\u2026", "control": "reset", "section": "spotlight", "confirm": "Reset all Spotlight settings to their defaults?", "keywords": "defaults" }
+        ] }
+      ]
+    },
+    {
       "id": "dock", "title": "Desktop & Dock", "icon": "▭", "color": "#0a84ff",
       "groups": [
         { "title": "Dock", "rows": [

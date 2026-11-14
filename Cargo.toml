@@ -9,6 +9,7 @@ members = [
     "crates/macify-switcher",
     "crates/macify-spaces",
     "crates/macify-files",
+    "crates/macify-spotlight",
     "crates/macify-compositor",
     "crates/macify-island",
     "app/src-tauri",
@@ -30,6 +31,7 @@ macify-menubar = { path = "crates/macify-menubar" }
 macify-switcher = { path = "crates/macify-switcher" }
 macify-spaces = { path = "crates/macify-spaces" }
 macify-files = { path = "crates/macify-files" }
+macify-spotlight = { path = "crates/macify-spotlight" }
 macify-compositor = { path = "crates/macify-compositor" }
 macify-island = { path = "crates/macify-island" }
 

@@ -83,8 +83,13 @@ pub fn open(app: &AppHandle, path: Option<String>) {
             .disable_drag_drop_handler()
             .center()
             .build();
-        if let Err(error) = built {
-            macify_core::log::error(format!("could not open Finder: {error}"));
+        match built {
+            Ok(window) => {
+                if let Ok(hwnd) = window.hwnd() {
+                    macify_winshell::apps::mark_own(hwnd, true);
+                }
+            }
+            Err(error) => macify_core::log::error(format!("could not open Finder: {error}")),
         }
     });
 }

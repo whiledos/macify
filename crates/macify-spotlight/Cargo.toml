@@ -1,0 +1,16 @@
+[package]
+name = "macify-spotlight"
+description = "Spotlight backend: installed apps, fuzzy matching, clipboard history"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+# No doctests here, and a doctest run needs rustdoc.exe, which not every setup has.
+doctest = false
+
+[dependencies]
+macify-core.workspace = true
+serde.workspace = true
+windows.workspace = true

@@ -798,7 +798,7 @@ impl Bar {
                         Reply::Done(0)
                     }
                     Kind::Recording => Reply::Act(Action::ScreenshotMode),
-                    Kind::Search => Reply::Act(Action::Keys(&[VK_LWIN, VK_S])),
+                    Kind::Search => Reply::Act(Action::Spotlight),
                     _ => self.pop(gfx, wins, index)?,
                 }
             }

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, ERROR_SUCCESS, HWND, LPARAM, SIZE},
+        Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, HWND, LPARAM, SIZE},
         Graphics::{
             Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
             Gdi::{
@@ -39,6 +39,41 @@ use crate::shell::class;
 
 pub const TRASH: &str = "shell:RecycleBinFolder";
 
+/// The "app" of Finder windows: the dock groups them under its Finder icon.
+pub const FINDER_APP: &str = "macify:finder";
+
+/// Marks a window of this process as a real document window: the dock, Alt+Tab, Mission Control and
+/// the minimize effect see it like any other app window. `finder` windows go under the Finder icon.
+pub fn mark_own(hwnd: HWND, finder: bool) {
+    unsafe {
+        let _ = SetPropW(hwnd, w!("Macify.Window"), Some(HANDLE(if finder { 1 } else { 2 } as *mut _)));
+    }
+}
+
+/// 0 = not one of ours, 1 = Finder window, 2 = other document window (Settings, ...).
+/// Reading a property sends no message, so it is safe across our own threads.
+fn own_kind(hwnd: HWND) -> usize {
+    unsafe { GetPropW(hwnd, w!("Macify.Window")).0 as usize }
+}
+
+/// A window of this process that lives on another thread: asking it for text sends it a message,
+/// which can block this thread for as long as that one waits for us.
+fn foreign_thread_own(hwnd: HWND) -> bool {
+    let mut owner = 0;
+    let thread = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut owner)) };
+    owner == std::process::id() && thread != unsafe { GetCurrentThreadId() }
+}
+
+fn title_length(hwnd: HWND) -> usize {
+    if foreign_thread_own(hwnd) {
+        let mut text = [0u16; 8];
+        // InternalGetWindowText reads the caption straight from the window, without a message.
+        unsafe { InternalGetWindowText(hwnd, &mut text) as usize }
+    } else {
+        unsafe { GetWindowTextLengthW(hwnd) as usize }
+    }
+}
+
 pub struct Win {
     pub hwnd: HWND,
     pub app: String,
@@ -64,7 +99,7 @@ pub fn key(app: &str) -> String {
 
 pub fn title(hwnd: HWND) -> String {
     let mut text = [0u16; 256];
-    let len = unsafe { GetWindowTextW(hwnd, &mut text) };
+    let len = if foreign_thread_own(hwnd) { unsafe { InternalGetWindowText(hwnd, &mut text) } } else { unsafe { GetWindowTextW(hwnd, &mut text) } };
     String::from_utf16_lossy(&text[..len as usize])
 }
 
@@ -83,6 +118,9 @@ unsafe extern "system" fn hosted(child: HWND, out: LPARAM) -> BOOL {
 
 pub fn app_of(hwnd: HWND) -> Option<String> {
     unsafe {
+        if own_kind(hwnd) == 1 {
+            return Some(FINDER_APP.to_owned());
+        }
         let mut pid = 0;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
         if class(hwnd) == "ApplicationFrameWindow" {
@@ -106,7 +144,7 @@ pub fn app_of(hwnd: HWND) -> Option<String> {
 
 unsafe fn listed(hwnd: HWND) -> bool {
     unsafe {
-        if !IsWindowVisible(hwnd).as_bool() || GetWindowTextLengthW(hwnd) == 0 {
+        if !IsWindowVisible(hwnd).as_bool() || title_length(hwnd) == 0 {
             return false;
         }
         let style = WINDOW_EX_STYLE(GetWindowLongW(hwnd, GWL_EXSTYLE) as u32);
@@ -127,12 +165,11 @@ unsafe fn listed(hwnd: HWND) -> bool {
 unsafe extern "system" fn collect(hwnd: HWND, out: LPARAM) -> BOOL {
     unsafe {
         let wins = &mut *(out.0 as *mut Vec<Win>);
-        // Windows this process created on *other* threads (the Tauri island, later Settings and
-        // Finder) are off limits here: reading a title sends WM_GETTEXTLENGTH to their thread,
-        // which blocks this one whenever that thread is busy or waiting for us.
-        let mut owner = 0;
-        let thread = GetWindowThreadProcessId(hwnd, Some(&mut owner));
-        if owner == std::process::id() && thread != GetCurrentThreadId() {
+        // Windows this process created on *other* threads (the Tauri island, Settings, Finder) are
+        // off limits unless they are marked document windows, and even those are read without
+        // sending them a message (`title_length`): a message would block this thread whenever theirs
+        // is busy or waiting for us.
+        if foreign_thread_own(hwnd) && own_kind(hwnd) == 0 {
             return true.into();
         }
         if listed(hwnd)
@@ -161,6 +198,9 @@ unsafe fn take(text: PWSTR) -> String {
 }
 
 pub fn name(app: &str) -> String {
+    if app == FINDER_APP {
+        return "Finder".into();
+    }
     let stem = || Path::new(app).file_stem().map_or(app.into(), |stem| stem.to_string_lossy().into_owned());
     unsafe {
         let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem2>(&HSTRING::from(app), None) else {
@@ -177,6 +217,9 @@ pub fn name(app: &str) -> String {
 }
 
 pub fn icon(app: &str) -> Option<Pixels> {
+    if app == FINDER_APP {
+        return icon(&std::env::current_exe().ok()?.to_string_lossy());
+    }
     if app.eq_ignore_ascii_case(TRASH) {
         return recycle_bin_full().and_then(recycle_bin_icon);
     }

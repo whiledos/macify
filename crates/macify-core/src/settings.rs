@@ -33,6 +33,7 @@ pub struct Settings {
     pub tiling: TilingSettings,
     pub hot_corners: HotCornersSettings,
     pub finder: FinderSettings,
+    pub spotlight: SpotlightSettings,
     pub dock: DockSettings,
     pub island: IslandSettings,
 }
@@ -49,6 +50,7 @@ impl Default for Settings {
             tiling: TilingSettings::default(),
             hot_corners: HotCornersSettings::default(),
             finder: FinderSettings::default(),
+            spotlight: SpotlightSettings::default(),
             dock: DockSettings::default(),
             island: IslandSettings::default(),
         }
@@ -205,6 +207,36 @@ pub struct TilingSettings {
 impl Default for TilingSettings {
     fn default() -> Self {
         Self { enabled: false, padding: 8.0, require_alt: false }
+    }
+}
+
+/// The key that opens Spotlight.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SpotlightHotkey {
+    #[default]
+    AltSpace,
+    CtrlSpace,
+    CtrlAltSpace,
+}
+
+/// Spotlight: Alt+Space search over apps, files, actions, a calculator and the clipboard history.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SpotlightSettings {
+    pub enabled: bool,
+    pub hotkey: SpotlightHotkey,
+    /// Look for files in Desktop, Documents and Downloads too.
+    pub search_files: bool,
+    /// Remember copied text (in memory only, never written to disk).
+    pub clipboard_history: bool,
+    /// The dock's Apps button opens the Apps view instead of the Start menu.
+    pub apps_view: bool,
+}
+
+impl Default for SpotlightSettings {
+    fn default() -> Self {
+        Self { enabled: true, hotkey: SpotlightHotkey::AltSpace, search_files: true, clipboard_history: false, apps_view: true }
     }
 }
 
@@ -537,7 +569,7 @@ impl Store {
     /// Put one section back to its defaults (`general`, `appearance`, `accessibility`, `dock`, `island`).
     pub fn reset_section(&self, section: &str) -> Result<Settings, String> {
         let defaults = Settings::default();
-        let known = ["general", "appearance", "accessibility", "switcher", "menuBar", "tiling", "hotCorners", "finder", "dock", "island"];
+        let known = ["general", "appearance", "accessibility", "switcher", "menuBar", "tiling", "hotCorners", "finder", "spotlight", "dock", "island"];
         if !known.contains(&section) {
             return Err(format!("unknown section '{section}'"));
         }
@@ -550,6 +582,7 @@ impl Store {
             "tiling" => s.tiling = defaults.tiling,
             "hotCorners" => s.hot_corners = defaults.hot_corners,
             "finder" => s.finder = defaults.finder,
+            "spotlight" => s.spotlight = defaults.spotlight,
             "dock" => s.dock = defaults.dock,
             _ => s.island = defaults.island,
         }))

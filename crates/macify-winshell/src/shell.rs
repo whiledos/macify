@@ -49,6 +49,10 @@ pub enum Action {
     Settings(&'static str),
     /// Open (or bring forward) the Finder window.
     Finder,
+    /// The dock's Apps button: the Apps view, or the Start menu when that is switched off.
+    Apps,
+    /// Open Spotlight search.
+    Spotlight,
     ControlCenter,
     Sound,
     Output(String),

@@ -127,8 +127,13 @@ pub fn open_glass_lab(app: &AppHandle) {
             .always_on_top(true)
             .center()
             .build();
-        if let Err(error) = built {
-            macify_core::log::error(format!("could not open the Glass Lab: {error}"));
+        match built {
+            Ok(window) => {
+                if let Ok(hwnd) = window.hwnd() {
+                    macify_winshell::apps::mark_own(hwnd, false);
+                }
+            }
+            Err(error) => macify_core::log::error(format!("could not open the Glass Lab: {error}")),
         }
     });
 }
@@ -156,8 +161,13 @@ pub fn open_settings(app: &AppHandle, panel: Option<&str>) {
             .shadow(false)
             .center()
             .build();
-        if let Err(error) = built {
-            macify_core::log::error(format!("could not open Settings: {error}"));
+        match built {
+            Ok(window) => {
+                if let Ok(hwnd) = window.hwnd() {
+                    macify_winshell::apps::mark_own(hwnd, false);
+                }
+            }
+            Err(error) => macify_core::log::error(format!("could not open Settings: {error}")),
         }
     });
 }
