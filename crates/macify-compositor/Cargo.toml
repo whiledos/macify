@@ -16,4 +16,5 @@ macify-winshell.workspace = true
 macify-glass.workspace = true
 macify-dock.workspace = true
 macify-menubar.workspace = true
+macify-switcher.workspace = true
 windows.workspace = true

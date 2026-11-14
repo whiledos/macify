@@ -1,0 +1,17 @@
+[package]
+name = "macify-switcher"
+description = "App Switcher: Alt-Tab as Cmd-Tab (apps, not windows), HUD, keyboard hook"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+macify-core.workspace = true
+macify-winshell.workspace = true
+macify-glass.workspace = true
+windows.workspace = true
+windows-numerics.workspace = true

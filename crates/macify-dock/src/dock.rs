@@ -391,6 +391,11 @@ impl Dock {
         self.items.iter().find(|item| item.id == id).map(|item| item.name.as_str())
     }
 
+    /// The baked icon of an app (by `apps::key`), for the App Switcher.
+    pub fn icon(&self, id: &str) -> Option<ID2D1Bitmap1> {
+        self.items.iter().find(|item| item.id == id).and_then(|item| item.icon.clone())
+    }
+
     pub fn rect(&self) -> RECT {
         RECT {
             left: self.area.left + self.region.left,

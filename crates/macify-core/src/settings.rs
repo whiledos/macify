@@ -28,6 +28,7 @@ pub struct Settings {
     pub general: GeneralSettings,
     pub appearance: AppearanceSettings,
     pub accessibility: AccessibilitySettings,
+    pub switcher: SwitcherSettings,
     pub dock: DockSettings,
     pub island: IslandSettings,
 }
@@ -39,6 +40,7 @@ impl Default for Settings {
             general: GeneralSettings::default(),
             appearance: AppearanceSettings::default(),
             accessibility: AccessibilitySettings::default(),
+            switcher: SwitcherSettings::default(),
             dock: DockSettings::default(),
             island: IslandSettings::default(),
         }
@@ -50,6 +52,7 @@ impl Settings {
     pub fn sanitized(mut self) -> Self {
         self.version = SCHEMA_VERSION;
         self.appearance = self.appearance.sanitized();
+        self.switcher = self.switcher.sanitized();
         self.dock = self.dock.sanitized();
         self.island = self.island.sanitized();
         self
@@ -115,6 +118,40 @@ pub struct AccessibilitySettings {
     pub reduce_transparency: bool,
     /// Glass gets an outline and a stronger tint.
     pub increase_contrast: bool,
+}
+
+/// The App Switcher (Alt+Tab as Cmd+Tab).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SwitcherSettings {
+    /// Take over Alt+Tab. Off by default: it installs a global keyboard hook.
+    pub enabled: bool,
+    /// How long Alt+Tab is held before the HUD appears; a quicker tap switches without it.
+    pub hud_delay_ms: f32,
+    /// Icon size in the HUD, 0.75 .. 1.5.
+    pub icon_size: f32,
+    /// Bring every window of the chosen app forward (macOS), not only the last used one.
+    pub all_windows_forward: bool,
+    /// Alt+` cycles through the windows of the current app.
+    pub alt_backtick: bool,
+}
+
+impl Default for SwitcherSettings {
+    fn default() -> Self {
+        Self { enabled: false, hud_delay_ms: 200.0, icon_size: 1.0, all_windows_forward: true, alt_backtick: true }
+    }
+}
+
+impl SwitcherSettings {
+    pub fn sanitized(mut self) -> Self {
+        let defaults = Self::default();
+        let finite = |value: f32, fallback: f32, low: f32, high: f32| {
+            if value.is_finite() { value.clamp(low, high) } else { fallback }
+        };
+        self.hud_delay_ms = finite(self.hud_delay_ms, defaults.hud_delay_ms, 0.0, 1000.0);
+        self.icon_size = finite(self.icon_size, defaults.icon_size, 0.75, 1.5);
+        self
+    }
 }
 
 /// How a window travels into the dock when it is minimized.
@@ -326,7 +363,7 @@ impl Store {
     /// Put one section back to its defaults (`general`, `appearance`, `accessibility`, `dock`, `island`).
     pub fn reset_section(&self, section: &str) -> Result<Settings, String> {
         let defaults = Settings::default();
-        let known = ["general", "appearance", "accessibility", "dock", "island"];
+        let known = ["general", "appearance", "accessibility", "switcher", "dock", "island"];
         if !known.contains(&section) {
             return Err(format!("unknown section '{section}'"));
         }
@@ -334,6 +371,7 @@ impl Store {
             "general" => s.general = defaults.general,
             "appearance" => s.appearance = defaults.appearance,
             "accessibility" => s.accessibility = defaults.accessibility,
+            "switcher" => s.switcher = defaults.switcher,
             "dock" => s.dock = defaults.dock,
             _ => s.island = defaults.island,
         }))

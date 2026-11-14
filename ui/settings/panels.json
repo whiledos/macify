@@ -45,6 +45,21 @@
       ]
     },
     {
+      "id": "switcher", "title": "App Switcher", "icon": "\u2318", "color": "#ff9f0a",
+      "groups": [
+        { "rows": [
+          { "label": "Replace Alt+Tab with the App Switcher", "help": "Off by default: it installs a keyboard hook. It does not see windows running as administrator.", "path": "switcher.enabled", "control": "toggle", "keywords": "alt tab cmd switcher hook" },
+          { "label": "HUD delay", "help": "A quick Alt+Tab switches without showing the HUD.", "path": "switcher.hudDelayMs", "control": "stepper", "min": 0, "max": 1000, "step": 50, "format": "ms", "keywords": "delay hud" },
+          { "label": "Icon size", "path": "switcher.iconSize", "control": "slider", "min": 0.75, "max": 1.5, "step": 0.01, "format": "percent", "keywords": "size tiles" },
+          { "label": "Bring all windows of an app forward", "path": "switcher.allWindowsForward", "control": "toggle", "keywords": "raise windows" },
+          { "label": "Alt+` switches windows of the current app", "path": "switcher.altBacktick", "control": "toggle", "keywords": "backtick grave windows" }
+        ] },
+        { "rows": [
+          { "label": "Reset App Switcher Settings\u2026", "control": "reset", "section": "switcher", "confirm": "Reset all App Switcher settings to their defaults?", "keywords": "defaults" }
+        ] }
+      ]
+    },
+    {
       "id": "island", "title": "Dynamic Island", "icon": "◎", "color": "#30d158",
       "groups": [
         { "rows": [

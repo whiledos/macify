@@ -41,12 +41,19 @@ use macify_core::{log, settings};
 use macify_dock::{
     dock::{self, Dock},
     genie::{self, Genie},
+    tile,
 };
 use macify_glass::{
     backing::{Following, GlassBacking},
     capture_mode,
     gfx::{self, Capture, Gfx},
     look, monitors,
+};
+use macify_switcher::{
+    hook::{self, Hook, WM_SWITCHER},
+    hud::{Hud, HudEntry},
+    keys::Signal,
+    model::{Effect, Entry, Mru, Switcher, cycle_index},
 };
 pub use macify_glass::{backing::Region, engine::Variant};
 use macify_menubar::{bar::Bar, control::ControlCenter, popup::Popup};
@@ -72,6 +79,25 @@ struct RegionUpdate {
 }
 
 static REGION_UPDATES: Mutex<Vec<RegionUpdate>> = Mutex::new(Vec::new());
+
+thread_local! {
+    /// The keyboard hook, installed only while the switcher is switched on.
+    static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
+}
+
+fn sync_hook(enabled: bool, backtick: bool) {
+    HOOK.with_borrow_mut(|slot| {
+        if enabled && slot.is_none() {
+            match hook::install(unsafe { GetCurrentThreadId() }) {
+                Ok(installed) => *slot = Some(installed),
+                Err(error) => log::error(format!("could not install the keyboard hook: {error}")),
+            }
+        } else if !enabled && slot.is_some() {
+            *slot = None; // dropping it removes the hook
+        }
+        hook::configure(enabled && slot.is_some(), backtick);
+    });
+}
 
 static SETTINGS_OPENER: std::sync::OnceLock<Box<dyn Fn(&str) + Send + Sync>> = std::sync::OnceLock::new();
 
@@ -104,6 +130,13 @@ struct App {
     /// Glass under WebView windows (declared before `gfx`: they are dropped first).
     backings: Vec<GlassBacking>,
     backing_timer: usize,
+    /// App Switcher: its logic, the recency order, the HUD while it is up, and the Alt+` cycle.
+    switcher: Switcher,
+    mru: Mru,
+    hud: Option<Hud>,
+    switcher_timer: usize,
+    cycle: Option<(Vec<isize>, usize)>,
+    clock: Instant,
     gfx: Gfx,
     wins: Vec<Win>,
     area: RECT,
@@ -138,6 +171,12 @@ impl App {
             bar: Bar::new(&gfx)?,
             backings: Vec::new(),
             backing_timer: 0,
+            switcher: Switcher::new(settings::get().switcher.hud_delay_ms as u64),
+            mru: Mru::default(),
+            hud: None,
+            switcher_timer: 0,
+            cycle: None,
+            clock: Instant::now(),
             gfx,
             wins: Vec::new(),
             shellhook: unsafe { RegisterWindowMessageW(w!("SHELLHOOK")) },
@@ -166,6 +205,8 @@ impl App {
             && let Some(app) = apps::app_of(front)
         {
             let name = self.dock.name(&app).map_or_else(|| apps::name(&app), String::from);
+            self.mru.touch_app(&apps::key(&app));
+            self.mru.touch_window(front.0 as isize);
             self.bar.focus(&self.gfx, front, app, name)?;
         }
         for win in &self.wins {
@@ -265,6 +306,7 @@ impl App {
         self.dock.show(visible);
         self.bar.show(visible);
         if !visible {
+            self.hud = None;
             for backing in &mut self.backings {
                 backing.show(false);
             }
@@ -283,6 +325,9 @@ impl App {
         }
         for backing in &mut self.backings {
             backing.invalidate();
+        }
+        if let Some(hud) = &mut self.hud {
+            hud.invalidate();
         }
     }
 
@@ -336,6 +381,9 @@ impl App {
         let preferences = settings::dock();
         self.dock.apply_settings(preferences)?;
         self.dock.ensure_recents(&self.gfx)?;
+        let switcher = settings::get().switcher;
+        self.switcher.set_delay(switcher.hud_delay_ms as u64);
+        sync_hook(switcher.enabled, switcher.alt_backtick);
         if let Some(popup) = self.popup.as_mut() {
             popup.set_reduced_motion(preferences.reduced_motion);
         }
@@ -345,7 +393,154 @@ impl App {
         Ok(())
     }
 
+    // ---- App Switcher --------------------------------------------------------------------------
+
+    fn windows_of(&self, id: &str) -> Vec<HWND> {
+        let all: Vec<isize> = self.wins.iter().filter(|win| apps::key(&win.app) == id).map(|win| win.hwnd.0 as isize).collect();
+        self.mru.order_windows(&all).into_iter().map(|window| HWND(window as _)).collect()
+    }
+
+    /// The apps with windows, most recently used first.
+    fn switcher_entries(&mut self) -> Vec<Entry> {
+        // The app in front is the most recent even if its shell event has not arrived yet.
+        let front = unsafe { GetForegroundWindow() };
+        if let Some(app) = apps::app_of(front) {
+            self.mru.touch_app(&apps::key(&app));
+            self.mru.touch_window(front.0 as isize);
+        }
+        let mut list: Vec<Entry> = Vec::new();
+        for win in &self.wins {
+            let id = apps::key(&win.app);
+            match list.iter_mut().find(|entry| entry.id == id) {
+                Some(entry) => entry.windows.push(win.hwnd.0 as isize),
+                None => list.push(Entry {
+                    name: self.dock.name(&win.app).map_or_else(|| apps::name(&win.app), String::from),
+                    id,
+                    windows: vec![win.hwnd.0 as isize],
+                }),
+            }
+        }
+        self.mru.sort(&mut list);
+        list
+    }
+
+    fn switcher_signal(&mut self, signal: Signal) -> Result<()> {
+        let now = self.clock.elapsed().as_millis() as u64;
+        let effects = match signal {
+            Signal::Start { backwards } => {
+                self.cycle = None;
+                let list = self.switcher_entries();
+                self.switcher.start(list, backwards, now)
+            }
+            Signal::Step(delta) => self.switcher.step(delta),
+            Signal::Quit => self.switcher.quit_selected(),
+            Signal::Hide => self.switcher.hide_selected(),
+            Signal::Cancel => self.switcher.cancel(),
+            Signal::Release => {
+                self.cycle = None;
+                self.switcher.release()
+            }
+            Signal::Backtick { backwards } => {
+                self.cycle_windows(backwards)?;
+                Vec::new()
+            }
+        };
+        self.switcher_effects(effects)
+    }
+
+    fn switcher_effects(&mut self, effects: Vec<Effect>) -> Result<()> {
+        for effect in effects {
+            match effect {
+                Effect::Show => self.show_hud(),
+                Effect::Redraw => self.update_hud(),
+                Effect::Hide => self.hud = None,
+                Effect::Activate(id) => self.activate_app(&id)?,
+                Effect::Quit(id) => {
+                    let windows = self.windows_of(&id);
+                    self.run(Action::Close(windows))?;
+                }
+                Effect::HideApp(id) => {
+                    let windows = self.windows_of(&id);
+                    self.run(Action::Minimize(windows))?;
+                }
+            }
+        }
+        Self::sync_timer(!self.switcher.needs_timer(), &mut self.switcher_timer);
+        Ok(())
+    }
+
+    fn hud_entries(&self) -> Vec<HudEntry> {
+        self.switcher.list().iter().map(|entry| HudEntry { icon: self.dock.icon(&entry.id), name: entry.name.clone() }).collect()
+    }
+
+    fn show_hud(&mut self) {
+        let preferences = settings::get();
+        match Hud::new(
+            &self.gfx,
+            self.hud_entries(),
+            self.switcher.selected(),
+            preferences.switcher.icon_size,
+            tile::BLEED,
+            preferences.dock.reduced_motion,
+        ) {
+            Ok(hud) => self.hud = Some(hud),
+            // The switcher still works without its HUD: a failed panel must not take the shell down.
+            Err(error) => log::error(format!("could not show the App Switcher: {error}")),
+        }
+    }
+
+    fn update_hud(&mut self) {
+        match &mut self.hud {
+            Some(hud) if hud.count() == self.switcher.list().len() => hud.set_selected(self.switcher.selected()),
+            Some(_) => self.show_hud(), // an app left the list: a new panel size
+            None => {}
+        }
+    }
+
+    fn activate_app(&mut self, id: &str) -> Result<()> {
+        let windows = self.windows_of(id);
+        let Some(&first) = windows.first() else { return Ok(()) };
+        if settings::get().switcher.all_windows_forward {
+            // Back to front, so the order the app had is kept; the last used window then takes focus.
+            for window in windows[1..].iter().rev() {
+                unsafe {
+                    if !IsIconic(*window).as_bool() {
+                        let _ = SetWindowPos(*window, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    }
+                }
+            }
+        }
+        self.run(Action::Activate(first))
+    }
+
+    /// Alt+`: the next window of the app in front. The list is fixed for one Alt hold, so
+    /// repeated presses go round all of them instead of toggling between two.
+    fn cycle_windows(&mut self, backwards: bool) -> Result<()> {
+        if self.cycle.is_none() {
+            let front = unsafe { GetForegroundWindow() };
+            let Some(app) = apps::app_of(front) else { return Ok(()) };
+            let mut windows: Vec<isize> = self.windows_of(&apps::key(&app)).iter().map(|window| window.0 as isize).collect();
+            if let Some(at) = windows.iter().position(|window| *window == front.0 as isize) {
+                windows.rotate_left(at); // start from the window in front
+            }
+            if windows.len() < 2 {
+                return Ok(());
+            }
+            self.cycle = Some((windows, 0));
+        }
+        let Some((list, index)) = self.cycle.as_mut() else { return Ok(()) };
+        *index = cycle_index(list.len(), *index, backwards);
+        let window = HWND(list[*index] as _);
+        self.run(Action::Activate(window))
+    }
+
     fn tick(&mut self, dt: f32) -> Result<bool> {
+        if self.switcher.needs_timer() {
+            let effects = self.switcher.poll(self.clock.elapsed().as_millis() as u64);
+            if !effects.is_empty() {
+                self.switcher_effects(effects)?;
+            }
+        }
         if capture_mode::take_resume_request() {
             // Restart the frame pool only after the excluded surfaces have
             // committed, so a queued screenshot frame cannot feed back into glass.
@@ -372,8 +567,12 @@ impl App {
             own.extend(self.popup.as_ref().map(|popup| popup.area));
             own.extend(self.control.as_ref().map(|control| control.area));
             own.extend(self.backings.iter().map(|backing| backing.area));
+            own.extend(self.hud.as_ref().map(|hud| hud.area));
             for backing in &mut self.backings {
                 backing.frame(&dirty, &own);
+            }
+            if let Some(hud) = &mut self.hud {
+                hud.frame(&dirty, &own);
             }
             self.dock.frame(&self.gfx, capture, &dirty, &own)?;
             if let Some(popup) = &mut self.popup {
@@ -400,6 +599,9 @@ impl App {
         let mut backing_drew = false;
         for backing in &mut self.backings {
             backing_drew |= backing.tick(gfx, capture)?;
+        }
+        if let Some(hud) = &mut self.hud {
+            backing_drew |= hud.tick(gfx, capture, dt)?;
         }
         let mut popup_moving = false;
         if let Some(popup) = &mut self.popup {
@@ -499,6 +701,20 @@ impl App {
                 Some(reply) => reply?,
                 None => Reply::Pass,
             },
+            _ if self.hud.as_ref().is_some_and(|hud| hud.hwnd == hwnd) => {
+                let reply = self.hud.as_mut().map_or(Reply::Pass, |hud| hud.message(msg, lparam));
+                let (hover, pick) = self.hud.as_mut().map_or((None, None), |hud| (hud.take_hover(), hud.take_pick()));
+                let mut effects = Vec::new();
+                if let Some(index) = hover {
+                    effects.extend(self.switcher.select(index));
+                }
+                if let Some(index) = pick {
+                    effects.extend(self.switcher.select(index));
+                    effects.extend(self.switcher.release());
+                }
+                self.switcher_effects(effects)?;
+                reply
+            }
             _ if panel == Some(hwnd) => match self.control.as_mut().map(|control| control.message(msg, wparam, lparam)) {
                 Some(reply) => reply?,
                 None => Reply::Pass,
@@ -769,6 +985,10 @@ fn run(started: &mpsc::Sender<std::result::Result<u32, String>>) -> Result<bool>
                 let _ = PostThreadMessageW(this_thread, WM_DEV_CAPTURE, WPARAM(0), LPARAM(0));
             });
         }
+        {
+            let switcher = settings::get().switcher;
+            sync_hook(switcher.enabled, switcher.alt_backtick);
+        }
         let _ = started.send(Ok(this_thread));
 
         let mut msg = MSG::default();
@@ -786,6 +1006,17 @@ fn run(started: &mpsc::Sender<std::result::Result<u32, String>>) -> Result<bool>
                         APP.take();
                         look::refresh_system();
                         APP.set(Some(App::new()?));
+                    }
+                    WM_SWITCHER if msg.hwnd.is_invalid() => {
+                        if let Some(signal) = hook::decode(msg.wParam, msg.lParam) {
+                            let result = APP.with_borrow_mut(|app| match app {
+                                Some(app) => app.switcher_signal(signal),
+                                None => Ok(()),
+                            });
+                            if let Err(error) = result {
+                                recover(error);
+                            }
+                        }
                     }
                     WM_GLASS_REGIONS if msg.hwnd.is_invalid() => {
                         APP.with_borrow_mut(|app| {
@@ -835,6 +1066,7 @@ fn run(started: &mpsc::Sender<std::result::Result<u32, String>>) -> Result<bool>
             }
         }
         COMPOSITOR_THREAD.store(0, Ordering::Release);
+        HOOK.with_borrow_mut(|slot| *slot = None);
         settings::global().unsubscribe(subscription);
         APP.take();
     }
