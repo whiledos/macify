@@ -19,6 +19,19 @@
       ]
     },
     {
+      "id": "menubar", "title": "Menu Bar", "icon": "\u2594", "color": "#5ac8fa",
+      "groups": [
+        { "title": "Clock", "rows": [
+          { "label": "Show the date", "path": "menuBar.showDate", "control": "toggle", "keywords": "clock day" },
+          { "label": "Show seconds", "path": "menuBar.showSeconds", "control": "toggle", "keywords": "clock time" },
+          { "label": "Use a 24-hour clock", "path": "menuBar.clock24h", "control": "toggle", "keywords": "clock hours am pm" }
+        ] },
+        { "rows": [
+          { "label": "Reset Menu Bar Settings\u2026", "control": "reset", "section": "menuBar", "confirm": "Reset all Menu Bar settings to their defaults?", "keywords": "defaults" }
+        ] }
+      ]
+    },
+    {
       "id": "dock", "title": "Desktop & Dock", "icon": "▭", "color": "#0a84ff",
       "groups": [
         { "title": "Dock", "rows": [

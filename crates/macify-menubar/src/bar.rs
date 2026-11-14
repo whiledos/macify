@@ -49,6 +49,7 @@ use windows_numerics::Vector2;
 use crate::symbols::{self, Symbol};
 use macify_glass::gfx::{Canvas, Gfx, TEXT_FONT, color, rect};
 use macify_winshell::{
+    appmenu::{self, MenuItem, TopMenu},
     apps::{self, Win},
     shell::{self, Action, Entry, Menu, Reply},
     tray::{self, Gesture},
@@ -112,11 +113,19 @@ pub struct Bar {
     pressed: Option<usize>,
     clicked: Option<(isize, u32, Instant)>,
     sampled: Option<Instant>,
+    /// The real menu bar of the app in front, when it has one (`appmenu`).
+    app_menus: Option<Vec<TopMenu>>,
 }
 
 fn clock() -> String {
+    let prefs = macify_core::settings::try_get().map(|all| all.menu_bar).unwrap_or_default();
     let mut date = [0u16; 64];
     let mut time = [0u16; 64];
+    let mut flags: windows::Win32::Globalization::TIME_FORMAT_FLAGS =
+        if prefs.show_seconds { Default::default() } else { TIME_NOSECONDS };
+    if prefs.clock_24h {
+        flags |= windows::Win32::Globalization::TIME_FORCE24HOURFORMAT;
+    }
     unsafe {
         let days = GetDateFormatEx(
             PCWSTR::null(),
@@ -126,12 +135,13 @@ fn clock() -> String {
             Some(&mut date),
             PCWSTR::null(),
         );
-        let hours = GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, None, PCWSTR::null(), Some(&mut time));
-        format!(
-            "{}  {}",
-            String::from_utf16_lossy(&date[..(days - 1).max(0) as usize]),
-            String::from_utf16_lossy(&time[..(hours - 1).max(0) as usize])
-        )
+        let hours = GetTimeFormatEx(PCWSTR::null(), flags, None, PCWSTR::null(), Some(&mut time));
+        let time_text = String::from_utf16_lossy(&time[..(hours - 1).max(0) as usize]);
+        if prefs.show_date {
+            format!("{}  {}", String::from_utf16_lossy(&date[..(days - 1).max(0) as usize]), time_text)
+        } else {
+            time_text
+        }
     }
 }
 
@@ -219,6 +229,7 @@ impl Bar {
                 pressed: None,
                 clicked: None,
                 sampled: None,
+            app_menus: None,
             })
         }
     }
@@ -234,6 +245,7 @@ impl Bar {
         self.front = front;
         self.app = app;
         self.name = name;
+        self.app_menus = appmenu::read(front);
         self.refresh(gfx)
     }
 
@@ -306,7 +318,10 @@ impl Bar {
     fn content(&self, kind: Kind) -> Option<(String, &'static str, i32, f32)> {
         match kind {
             Kind::App => Some((self.name.clone(), TEXT_FONT, 700, 13.0)),
-            Kind::Menu(index) => Some((MENUS[index].into(), TEXT_FONT, 500, 13.0)),
+            Kind::Menu(index) => {
+                let title = self.app_menus.as_ref().and_then(|menus| menus.get(index)).map_or_else(|| MENUS[index].to_owned(), |menu| menu.title.clone());
+                Some((title, TEXT_FONT, 500, 13.0))
+            }
             Kind::Clock => Some((clock(), TEXT_FONT, 500, 13.0)),
             Kind::Language => Some((language(self.front).chars().take(2).collect(), TEXT_FONT, 700, 10.0)),
             _ => None,
@@ -355,7 +370,8 @@ impl Bar {
         self.pictures = pictures;
 
         let mut kinds = vec![Kind::Logo, Kind::App];
-        kinds.extend((0..MENUS.len()).map(Kind::Menu));
+        let menu_count = self.app_menus.as_ref().map_or(MENUS.len(), Vec::len);
+        kinds.extend((0..menu_count).map(Kind::Menu));
         let leading = kinds.len();
         if macify_glass::capture_mode::manual_active() {
             kinds.push(Kind::Recording);
@@ -529,6 +545,33 @@ impl Bar {
         self.canvas.present(0)
     }
 
+    /// The entries of a real drop-down. Sub-menus are flattened, indented under their parent.
+    fn real_entries(&self, index: usize) -> Vec<Entry> {
+        fn push(hwnd: HWND, items: &[MenuItem], depth: usize, out: &mut Vec<Entry>) {
+            for item in items {
+                if item.separator {
+                    if out.last().is_some_and(|last| last.action.is_some() || !last.label.is_empty()) {
+                        out.push(Entry::line());
+                    }
+                    continue;
+                }
+                let indent = "    ".repeat(depth);
+                let label = match &item.shortcut {
+                    Some(shortcut) => format!("{indent}{}\t{shortcut}", item.label),
+                    None => format!("{indent}{}", item.label),
+                };
+                let runnable = item.enabled && item.children.is_empty() && item.id != 0;
+                out.push(Entry { label, action: runnable.then(|| Action::MenuCommand(hwnd, item.id)), checked: item.checked });
+                push(hwnd, &item.children, depth + 1, out);
+            }
+        }
+        let mut entries = Vec::new();
+        if let Some(menu) = self.app_menus.as_ref().and_then(|menus| menus.get(index)) {
+            push(self.front, &menu.items, 0, &mut entries);
+        }
+        entries
+    }
+
     fn menu(&self, kind: Kind, wins: &[Win]) -> Vec<Entry> {
         let id = apps::key(&self.app);
         let (mine, others): (Vec<&Win>, Vec<&Win>) = wins.iter().partition(|win| apps::key(&win.app) == id);
@@ -565,6 +608,7 @@ impl Bar {
                 Entry::line(),
                 Entry::new(format!("Quit {name}"), Action::Close(handles(&mine))),
             ],
+            Kind::Menu(index) if self.app_menus.is_some() => self.real_entries(index),
             Kind::Menu(0) => vec![
                 keys("New Window\tCtrl+N", &[VK_CONTROL, VK_N]),
                 keys("New Tab\tCtrl+T", &[VK_CONTROL, VK_T]),
@@ -655,6 +699,7 @@ impl Bar {
             Kind::Clock => vec![
                 Entry { label: clock(), action: None, checked: false },
                 Entry::line(),
+                keys("Notification Center\tWin+N", &[VK_LWIN, VK_N]),
                 Entry::new("Date & Time Settings…", Action::Open("ms-settings:dateandtime")),
                 Entry::new("Notification Settings…", Action::Open("ms-settings:notifications")),
             ],

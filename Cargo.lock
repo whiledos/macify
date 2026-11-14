@@ -1897,6 +1897,7 @@ dependencies = [
 name = "macify-menubar"
 version = "0.1.0"
 dependencies = [
+ "macify-core",
  "macify-glass",
  "macify-winshell",
  "windows 0.62.2",

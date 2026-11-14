@@ -381,6 +381,7 @@ impl App {
         let preferences = settings::dock();
         self.dock.apply_settings(preferences)?;
         self.dock.ensure_recents(&self.gfx)?;
+        self.bar.refresh(&self.gfx)?; // the clock format may have changed
         let switcher = settings::get().switcher;
         self.switcher.set_delay(switcher.hud_delay_ms as u64);
         sync_hook(switcher.enabled, switcher.alt_backtick);
@@ -793,6 +794,10 @@ impl App {
                     let _ = ShowWindow(hwnd, if IsZoomed(hwnd).as_bool() { SW_RESTORE } else { SW_MAXIMIZE });
                 }
                 Action::Keys(keys) => shell::press(keys),
+                Action::MenuCommand(window, id) => {
+                    // Another app's own menu command: the same message its menu bar would send.
+                    let _ = PostMessageW(Some(window), WM_COMMAND, WPARAM(id as usize), LPARAM(0));
+                }
                 Action::Open(target) => apps::open(target),
                 Action::EmptyTrash => {
                     let _ = SHEmptyRecycleBinW(Some(self.dock.hwnd), None, 0);

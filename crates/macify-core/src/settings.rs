@@ -29,6 +29,7 @@ pub struct Settings {
     pub appearance: AppearanceSettings,
     pub accessibility: AccessibilitySettings,
     pub switcher: SwitcherSettings,
+    pub menu_bar: MenuBarSettings,
     pub dock: DockSettings,
     pub island: IslandSettings,
 }
@@ -41,6 +42,7 @@ impl Default for Settings {
             appearance: AppearanceSettings::default(),
             accessibility: AccessibilitySettings::default(),
             switcher: SwitcherSettings::default(),
+            menu_bar: MenuBarSettings::default(),
             dock: DockSettings::default(),
             island: IslandSettings::default(),
         }
@@ -118,6 +120,22 @@ pub struct AccessibilitySettings {
     pub reduce_transparency: bool,
     /// Glass gets an outline and a stronger tint.
     pub increase_contrast: bool,
+}
+
+/// The menu bar at the top of the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MenuBarSettings {
+    pub show_date: bool,
+    pub show_seconds: bool,
+    /// Always a 24-hour clock, whatever the Windows region says.
+    pub clock_24h: bool,
+}
+
+impl Default for MenuBarSettings {
+    fn default() -> Self {
+        Self { show_date: true, show_seconds: false, clock_24h: false }
+    }
 }
 
 /// The App Switcher (Alt+Tab as Cmd+Tab).
@@ -363,7 +381,7 @@ impl Store {
     /// Put one section back to its defaults (`general`, `appearance`, `accessibility`, `dock`, `island`).
     pub fn reset_section(&self, section: &str) -> Result<Settings, String> {
         let defaults = Settings::default();
-        let known = ["general", "appearance", "accessibility", "switcher", "dock", "island"];
+        let known = ["general", "appearance", "accessibility", "switcher", "menuBar", "dock", "island"];
         if !known.contains(&section) {
             return Err(format!("unknown section '{section}'"));
         }
@@ -372,6 +390,7 @@ impl Store {
             "appearance" => s.appearance = defaults.appearance,
             "accessibility" => s.accessibility = defaults.accessibility,
             "switcher" => s.switcher = defaults.switcher,
+            "menuBar" => s.menu_bar = defaults.menu_bar,
             "dock" => s.dock = defaults.dock,
             _ => s.island = defaults.island,
         }))
