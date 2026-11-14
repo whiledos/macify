@@ -1,6 +1,6 @@
 :root { --radius-window: 26px; }
 .window { background: var(--window); }
-.sidebar { width: 236px; flex: none; margin: 8px 0 8px 8px; border-radius: 22px; padding: 0 10px 10px; display: flex; flex-direction: column; overflow: hidden; background: var(--sidebar); border: 1px solid var(--line); }
+.sidebar { width: 236px; flex: none; margin: 8px 0 8px 8px; border-radius: 22px; padding: 0 10px 10px; display: flex; flex-direction: column; overflow: hidden; }
 .sidebar #search { width: 100%; margin: 4px 0 10px; padding: 6px 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--fill); outline: none; }
 .sidebar #search:focus { border-color: var(--accent); }
 #nav { overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }

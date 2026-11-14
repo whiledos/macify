@@ -33,6 +33,12 @@
   color-scheme: dark;
 }
 
+/* ---- glass inside a window: a frosted material over the window's own content (not the desktop) ---- */
+:root { --glass-fill: rgba(255, 255, 255, 0.62); --glass-thick: rgba(246, 246, 248, 0.84); --glass-rim: rgba(255, 255, 255, 0.7); --glass-top: rgba(255, 255, 255, 0.95); --glass-shadow: rgba(30, 40, 60, 0.13); --blur: blur(30px) saturate(1.8); }
+:root[data-theme="dark"] { --glass-fill: rgba(74, 76, 84, 0.52); --glass-thick: rgba(46, 47, 52, 0.84); --glass-rim: rgba(255, 255, 255, 0.14); --glass-top: rgba(255, 255, 255, 0.26); --glass-shadow: rgba(0, 0, 0, 0.38); }
+.glass { background: var(--glass-fill); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); box-shadow: inset 0 0 0 0.5px var(--glass-rim), inset 0 1px 0 var(--glass-top), 0 6px 22px var(--glass-shadow); }
+.glass.thick { background: var(--glass-thick); }
+
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; }
 button, input, select { font: inherit; color: inherit; }
