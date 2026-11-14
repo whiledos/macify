@@ -78,7 +78,8 @@ fn run() -> Result<(), String> {
         return Ok(());
     };
     // A previous run that died without its guard leaves a journal; undo it before touching anything.
-    if rollback::recover_stale() {
+    let recovered = rollback::recover_stale();
+    if recovered {
         log::warn("the previous run did not restore the system; rolled it back");
     }
 
@@ -117,6 +118,9 @@ fn run() -> Result<(), String> {
             let on_exit = handle.clone();
             let compositor = macify_compositor::spawn(move || on_exit.exit(0))?;
             *app.state::<Native>().0.lock().unwrap() = Some(compositor);
+            if recovered {
+                macify_compositor::notify("", "Macify", "The taskbar was put back after the last run ended unexpectedly.");
+            }
 
             macify_island::start(&handle);
             tray::build(&handle)?;

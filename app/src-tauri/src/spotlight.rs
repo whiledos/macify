@@ -277,7 +277,13 @@ pub fn toggle(app: &AppHandle, mode: &str) {
                 let handle = app.clone();
                 window.on_window_event(move |event| {
                     if let WindowEvent::Focused(false) = event {
-                        hide(&handle);
+                        // let the page fade out first
+                        let _ = handle.emit_to(LABEL, "spotlight:leave", ());
+                        let later = handle.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(Duration::from_millis(130));
+                            hide(&later);
+                        });
                     }
                 });
             }
@@ -307,6 +313,25 @@ fn place(window: &tauri::WebviewWindow, mode: &str) {
 static HOTKEY_THREAD: AtomicU32 = AtomicU32::new(0);
 const WM_REREAD: u32 = WM_APP + 60;
 
+fn label(key: SpotlightHotkey) -> &'static str {
+    match key {
+        SpotlightHotkey::AltSpace => "Alt+Space",
+        SpotlightHotkey::CtrlSpace => "Ctrl+Space",
+        SpotlightHotkey::CtrlAltSpace => "Ctrl+Alt+Space",
+    }
+}
+
+fn try_register(key: SpotlightHotkey) -> bool {
+    let modifiers = match key {
+        SpotlightHotkey::AltSpace => MOD_ALT,
+        SpotlightHotkey::CtrlSpace => MOD_CONTROL,
+        SpotlightHotkey::CtrlAltSpace => MOD_CONTROL | MOD_ALT,
+    };
+    unsafe { RegisterHotKey(None, HOTKEY_ID, modifiers | MOD_NOREPEAT, VK_SPACE.0 as u32) }.is_ok()
+}
+
+/// The chosen key, or the next free one of the three; the setting itself is left alone and a banner
+/// says which key is in use.
 fn register() {
     unsafe {
         let _ = UnregisterHotKey(None, HOTKEY_ID);
@@ -315,13 +340,14 @@ fn register() {
     if !prefs.enabled {
         return;
     }
-    let modifiers = match prefs.hotkey {
-        SpotlightHotkey::AltSpace => MOD_ALT,
-        SpotlightHotkey::CtrlSpace => MOD_CONTROL,
-        SpotlightHotkey::CtrlAltSpace => MOD_CONTROL | MOD_ALT,
-    };
-    if let Err(error) = unsafe { RegisterHotKey(None, HOTKEY_ID, modifiers | MOD_NOREPEAT, VK_SPACE.0 as u32) } {
-        log::warn(format!("Spotlight hotkey is taken by another app: {error}"));
+    if try_register(prefs.hotkey) {
+        return;
+    }
+    log::warn(format!("Spotlight hotkey {} is taken by another app", label(prefs.hotkey)));
+    let others = [SpotlightHotkey::AltSpace, SpotlightHotkey::CtrlSpace, SpotlightHotkey::CtrlAltSpace];
+    match others.into_iter().filter(|key| *key != prefs.hotkey).find(|key| try_register(*key)) {
+        Some(key) => macify_compositor::notify("", "Spotlight", &format!("{} is used by another app. Spotlight is on {}.", label(prefs.hotkey), label(key))),
+        None => macify_compositor::notify("", "Spotlight", &format!("{} is used by another app and no other key was free.", label(prefs.hotkey))),
     }
 }
 

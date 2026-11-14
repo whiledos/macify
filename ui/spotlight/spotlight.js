@@ -26,7 +26,14 @@ let at = 0;
 let apps = [];
 let token = 0;
 
-const hide = () => invoke("spotlight_hide");
+// the window fades out first, then goes
+let hiding = false;
+const hide = () => {
+  if (hiding) return;
+  hiding = true;
+  document.getElementById("root").classList.add("leaving");
+  setTimeout(() => { invoke("spotlight_hide"); hiding = false; document.getElementById("root").classList.remove("leaving"); }, 125);
+};
 
 async function run(hit) {
   if (!hit) return;
@@ -43,7 +50,7 @@ function row(hit, index) {
   const lead = hit.icon
     ? (() => { const img = h("img", { alt: "", draggable: false }); attach(img, { path: hit.icon, isDir: hit.kind === "folder", ext: hit.kind === "file" ? (hit.icon.split(".").pop() || "").toLowerCase() : "", modified: 0 }, 64, false); return img; })()
     : h("span", { className: "mark", textContent: MARK[hit.kind] || "" });
-  const el = h("div", { className: `hit ${hit.kind} ${index === at ? "on" : ""}`, role: "option", onclick: () => run(hit), onmousemove: () => { if (at !== index) { at = index; mark(); } } },
+  const el = h("div", { style: `--i:${index}`, className: `hit ${hit.kind} ${index === at ? "on" : ""}`, role: "option", onclick: () => run(hit), onmousemove: () => { if (at !== index) { at = index; mark(); } } },
     lead, h("div", { className: "t" }, h("div", { className: "title", textContent: hit.title }), h("div", { className: "sub", textContent: hit.subtitle })),
     h("span", { className: "go", textContent: "↵" }));
   el.dataset.index = String(index);
@@ -73,7 +80,7 @@ function renderResults() {
       box.append(row(hit, index));
     });
   }
-  kit.glass.sync();
+  kit.glass.follow(350);
 }
 
 async function search() {
@@ -107,7 +114,7 @@ async function renderApps() {
   const grid = h("div", { className: "apps-grid" }, shown.map((a, i) => {
     const img = h("img", { alt: "", draggable: false });
     attach(img, { path: a.target, isDir: false, ext: "", modified: 0 }, 128, false);
-    return h("div", { className: `apptile ${i === at ? "on" : ""}`, onclick: () => run({ kind: "app", target: a.target }) }, img, h("span", { textContent: a.name }));
+    return h("div", { style: `--i:${i}`, className: `apptile ${i === at ? "on" : ""}`, onclick: () => run({ kind: "app", target: a.target }) }, img, h("span", { textContent: a.name }));
   }));
   $("panel").hidden = false;
   $("results").replaceChildren(shown.length ? grid : h("div", { className: "empty", textContent: `No apps match “${q}”` }));
@@ -127,6 +134,12 @@ async function setMode(next) {
   at = 0;
   hits = [];
   if (mode === "apps") await renderApps(); else { renderChips(); renderResults(); }
+  // every time it is shown the card grows in again
+  const root = document.getElementById("root");
+  root.classList.remove("enter", "leaving");
+  void root.offsetWidth;
+  root.classList.add("enter");
+  kit.glass.follow(500);
   $("q").focus();
 }
 
@@ -167,6 +180,7 @@ function applyTheme() {
   const m = settings.appearance.mode;
   document.documentElement.dataset.theme = m === "dark" || (m === "auto" && dark.matches) ? "dark" : "light";
   document.documentElement.style.setProperty("--accent", settings.appearance.accentColor);
+  document.documentElement.toggleAttribute("data-reduce-motion", !!settings.dock.reducedMotion);
 }
 
 async function start() {
@@ -180,6 +194,8 @@ async function start() {
   await setMode(location.hash.slice(1) === "apps" ? "apps" : "search");
   kit.glass.attach(invoke);
   listen("spotlight:show", (event) => setMode(event.payload === "apps" ? "apps" : "search"));
+  // the window lost focus: fade out (the app hides the window a moment later)
+  listen("spotlight:leave", () => document.getElementById("root").classList.add("leaving"));
   listen("settings:all", (event) => { settings = event.payload; applyTheme(); });
   addEventListener("focus", () => $("q").focus());
 }

@@ -65,6 +65,7 @@ export function renderList(app, tab, host) {
   const emit = (entry, depth) => {
     const row = item(app, entry, "lrow");
     if (count++ % 2) row.classList.add("alt");
+    if (depth > 0) row.classList.add("nested");
     // a triangle for folders that can be opened in place (not in search results, not drives)
     const expandable = entry.isDir && !isDrive(entry) && tab.mode === "folder";
     const open = expandable && app.isOpen(tab, entry.path);

@@ -166,5 +166,11 @@ export const glass = (() => {
       this.sync();
     },
     sync() { if (!queued) { queued = true; requestAnimationFrame(send); } },
+    // while something animates under the glass, keep the glass on it frame by frame
+    follow(ms = 450) {
+      const end = performance.now() + ms;
+      const step = () => { this.sync(); if (performance.now() < end) requestAnimationFrame(step); };
+      step();
+    },
   };
 })();

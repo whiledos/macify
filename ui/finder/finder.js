@@ -136,6 +136,7 @@ async function go(path, { record = true } = {}) {
   const t = tab();
   closeQuickLook();
   if (record) t.history.visit(path);
+  t.fresh = true;
   Object.assign(t, { path, root: path, mode: "folder", tag: null, query: "", trail: [], colPreview: null, scroll: 0, focus: null, anchor: null, open: new Set(), kids: new Map() });
   t.selection = new Set();
   $("search").value = "";
@@ -157,6 +158,7 @@ function open(entry) {
 
 async function openTag(id) {
   const t = tab();
+  t.fresh = true;
   Object.assign(t, { mode: "tag", tag: id, query: "", trail: [], colPreview: null, scroll: 0 });
   t.selection = new Set();
   $("search").value = "";
@@ -773,7 +775,8 @@ function renderSide() {
 function renderStage(t) {
   const host = $("stage");
   host.replaceChildren();
-  host.className = `stage view-${t.view}`;
+  host.className = `stage view-${t.view}${t.fresh ? " enter" : ""}`;
+  t.fresh = false;
   if (!t.listing) { host.append(h("div", { className: "empty", textContent: "Loading\u2026" })); return; }
   if (t.error) { host.append(h("div", { className: "empty error" }, h("b", { textContent: "Cannot open this folder" }), h("div", { textContent: t.error }))); return; }
   if (!t.listing.entries.length && t.view !== "columns") {
@@ -858,6 +861,7 @@ async function setView(view) {
   if (t.view === view) return;
   closeQuickLook();
   t.view = view;
+  t.fresh = true;
   if (view === "columns") {
     const entry = focused();
     t.trail = entry && t.listing?.entries.some((e) => e.path === entry.path) ? [entry.path] : [];
@@ -970,6 +974,7 @@ function applyTheme() {
   const mode = S.settings.appearance.mode;
   document.documentElement.dataset.theme = mode === "dark" || (mode === "auto" && dark.matches) ? "dark" : "light";
   document.documentElement.style.setProperty("--accent", S.settings.appearance.accentColor);
+  document.documentElement.toggleAttribute("data-reduce-motion", !!S.settings.dock.reducedMotion);
 }
 
 let listingPrefs = "";

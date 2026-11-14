@@ -79,6 +79,18 @@ const WM_SETTINGS_CHANGED: u32 = WM_APP + 20;
 const WM_DEV_CAPTURE: u32 = WM_APP + 30;
 /// Posted when `set_glass_regions` has queued an update.
 const WM_GLASS_REGIONS: u32 = WM_APP + 31;
+/// Posted when a banner has been queued with `macify_notify::push`.
+const WM_NOTE: u32 = WM_APP + 50;
+
+/// Show a notification banner (from any thread). `app` is what the icon is taken from (a path or
+/// `shell:AppsFolder\...`); empty means Macify itself.
+pub fn notify(app: &str, title: &str, body: &str) {
+    macify_notify::push(macify_notify::Note { app: app.to_owned(), title: macify_notify::tidy(title, 80), body: macify_notify::tidy(body, 160) });
+    let thread = COMPOSITOR_THREAD.load(Ordering::Acquire);
+    if thread != 0 {
+        let _ = unsafe { PostThreadMessageW(thread, WM_NOTE, WPARAM(0), LPARAM(0)) };
+    }
+}
 
 struct RegionUpdate {
     target: isize,
@@ -157,6 +169,8 @@ struct App {
     switcher: Switcher,
     mru: Mru,
     hud: Option<Hud>,
+    /// Notification banners, newest last.
+    banners: Vec<macify_notify::banner::Banner>,
     switcher_timer: usize,
     cycle: Option<(Vec<isize>, usize)>,
     clock: Instant,
@@ -205,6 +219,7 @@ impl App {
             switcher: Switcher::new(settings::get().switcher.hud_delay_ms as u64),
             mru: Mru::default(),
             hud: None,
+            banners: Vec::new(),
             switcher_timer: 0,
             cycle: None,
             clock: Instant::now(),
@@ -370,6 +385,9 @@ impl App {
         if let Some(hud) = &mut self.hud {
             hud.invalidate();
         }
+        for banner in &mut self.banners {
+            banner.invalidate();
+        }
         if let Some(preview) = &mut self.tile_preview {
             preview.invalidate();
         }
@@ -405,9 +423,32 @@ impl App {
         self.sync_backing_timer();
     }
 
-    /// Backings follow their window by polling; the timer exists only while there are any.
+    /// Backings and banners follow their windows and animate on a timer that exists only while there are any.
     fn sync_backing_timer(&mut self) {
-        Self::sync_timer(self.backings.is_empty(), &mut self.backing_timer);
+        Self::sync_timer(self.backings.is_empty() && self.banners.is_empty(), &mut self.backing_timer);
+    }
+
+    /// Show what `notify` queued: new banners stack under the menu bar, at most four at a time.
+    fn take_notes(&mut self) {
+        use macify_notify::banner::Banner;
+        for note in macify_notify::drain() {
+            if self.banners.iter().filter(|banner| !banner.leaving()).count() >= 4
+                && let Some(oldest) = self.banners.iter_mut().find(|banner| !banner.leaving())
+            {
+                oldest.dismiss();
+            }
+            let icon = if note.app.is_empty() {
+                std::env::current_exe().ok().and_then(|exe| apps::icon(&exe.to_string_lossy()))
+            } else {
+                apps::icon(&note.app)
+            };
+            let top = 44.0 * shell::scale() + self.banners.iter().filter(|banner| !banner.leaving()).map(Banner::slot).sum::<f32>();
+            match Banner::new(&self.gfx, &note, icon.as_ref(), top) {
+                Ok(banner) => self.banners.push(banner),
+                Err(error) => log::error(format!("could not show a notification: {error}")),
+            }
+        }
+        self.sync_backing_timer();
     }
 
     /// (A function of the two fields, so it can run while `self.capture` is borrowed.)
@@ -787,12 +828,16 @@ impl App {
             own.extend(self.control.as_ref().map(|control| control.area));
             own.extend(self.backings.iter().map(|backing| backing.area));
             own.extend(self.hud.as_ref().map(|hud| hud.area));
+            own.extend(self.banners.iter().map(|banner| banner.area));
             own.extend(self.tile_preview.as_ref().map(|preview| preview.area));
             for backing in &mut self.backings {
                 backing.frame(&dirty, &own);
             }
             if let Some(hud) = &mut self.hud {
                 hud.frame(&dirty, &own);
+            }
+            for banner in &mut self.banners {
+                banner.frame(&dirty, &own);
             }
             if let Some(preview) = &mut self.tile_preview {
                 preview.frame(&dirty, &own);
@@ -817,7 +862,7 @@ impl App {
             }
         });
         if self.backings.len() != before {
-            Self::sync_timer(self.backings.is_empty(), &mut self.backing_timer);
+            Self::sync_timer(self.backings.is_empty() && self.banners.is_empty(), &mut self.backing_timer);
         }
         let mut backing_drew = false;
         for backing in &mut self.backings {
@@ -825,6 +870,20 @@ impl App {
         }
         if let Some(hud) = &mut self.hud {
             backing_drew |= hud.tick(gfx, capture, dt)?;
+        }
+        if !self.banners.is_empty() {
+            let mut top = 44.0 * shell::scale();
+            for banner in &mut self.banners {
+                backing_drew |= banner.tick(gfx, capture, dt, top)?;
+                if !banner.leaving() {
+                    top += banner.slot();
+                }
+            }
+            let before = self.banners.len();
+            self.banners.retain(|banner| !banner.finished());
+            if self.banners.len() != before {
+                Self::sync_timer(self.backings.is_empty() && self.banners.is_empty(), &mut self.backing_timer);
+            }
         }
         if let Some(preview) = &mut self.tile_preview {
             backing_drew |= preview.tick(gfx, capture, dt)?;
@@ -937,6 +996,9 @@ impl App {
                     }
                 }
                 reply
+            }
+            _ if self.banners.iter().any(|banner| banner.hwnd == hwnd) => {
+                self.banners.iter_mut().find(|banner| banner.hwnd == hwnd).map_or(Reply::Pass, |banner| banner.message(msg, lparam))
             }
             _ if self.hud.as_ref().is_some_and(|hud| hud.hwnd == hwnd) => {
                 let reply = self.hud.as_mut().map_or(Reply::Pass, |hud| hud.message(msg, lparam));
@@ -1239,6 +1301,17 @@ fn run(started: &mpsc::Sender<std::result::Result<u32, String>>) -> Result<bool>
         // Developer aid: with MACIFY_CAPTURE_MODE set, start with the glass visible to screen
         // capture (the mode of the Capture button in Control Center), so the live shell can be
         // photographed with an ordinary screenshot tool. Delayed until the first frames exist.
+        // Banners queued before the compositor was running (a hotkey that was taken, a recovery) show now.
+        let _ = PostThreadMessageW(this_thread, WM_NOTE, WPARAM(0), LPARAM(0));
+        // Developer aid: MACIFY_TEST_NOTIFY shows two sample banners a few seconds after start.
+        if std::env::var_os("MACIFY_TEST_NOTIFY").is_some() {
+            thread::spawn(|| {
+                thread::sleep(Duration::from_millis(4500));
+                notify("", "Notification Title", "Notification description lorem ipsum dolor sit amet.");
+                thread::sleep(Duration::from_millis(900));
+                notify("", "Macify", "A second banner stacks under the first one.");
+            });
+        }
         if std::env::var_os("MACIFY_CAPTURE_MODE").is_some() {
             thread::spawn(move || {
                 thread::sleep(Duration::from_millis(2500));
@@ -1289,6 +1362,13 @@ fn run(started: &mpsc::Sender<std::result::Result<u32, String>>) -> Result<bool>
                         APP.with_borrow_mut(|app| {
                             if let Some(app) = app {
                                 app.apply_regions();
+                            }
+                        });
+                    }
+                    WM_NOTE if msg.hwnd.is_invalid() => {
+                        APP.with_borrow_mut(|app| {
+                            if let Some(app) = app {
+                                app.take_notes();
                             }
                         });
                     }

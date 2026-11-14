@@ -106,13 +106,17 @@ async function render() {
     if (panel.about) root.append(await aboutPanel());
     else for (const group of panel.groups) root.append(...groupElement(group, group.rows.map((row) => rowElement(row))).filter(Boolean));
   }
+  // the new panel slides in (not on every live update of a value)
+  if (swapping) { root.classList.remove("swap"); void root.offsetWidth; root.classList.add("swap"); swapping = false; }
   kit.glass.sync();
 }
+
+let swapping = true;
 
 function renderNav() {
   const nav = $("nav");
   nav.replaceChildren(...panels.map((panel) => {
-    const button = h("button", { onclick: () => { $("search").value = ""; query = ""; current = panel.id; render(); } },
+    const button = h("button", { onclick: () => { $("search").value = ""; query = ""; current = panel.id; swapping = true; render(); } },
       h("span", { className: "icon", textContent: panel.icon }), t(panel.title));
     button.dataset.id = panel.id;
     button.querySelector(".icon").style.background = panel.color;
@@ -126,6 +130,7 @@ function applyTheme() {
   const mode = settings.appearance.mode;
   document.documentElement.dataset.theme = mode === "dark" || (mode === "auto" && dark.matches) ? "dark" : "light";
   document.documentElement.style.setProperty("--accent", settings.appearance.accentColor);
+  document.documentElement.toggleAttribute("data-reduce-motion", !!settings.dock.reducedMotion);
 }
 
 function sync(next) {

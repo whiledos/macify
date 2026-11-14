@@ -1836,6 +1836,7 @@ dependencies = [
  "macify-dock",
  "macify-glass",
  "macify-menubar",
+ "macify-notify",
  "macify-spaces",
  "macify-switcher",
  "macify-winshell",
@@ -1920,6 +1921,17 @@ dependencies = [
  "macify-winshell",
  "windows 0.62.2",
  "windows-core 0.62.2",
+ "windows-numerics",
+]
+
+[[package]]
+name = "macify-notify"
+version = "0.1.0"
+dependencies = [
+ "macify-core",
+ "macify-glass",
+ "macify-winshell",
+ "windows 0.62.2",
  "windows-numerics",
 ]
 
