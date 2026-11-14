@@ -30,6 +30,8 @@ use macify_winshell::shell::{self, Action, Reply};
 
 const WIDTH: f32 = 328.0;
 const HEIGHT: f32 = 396.0;
+const SOUND_HEIGHT: f32 = 135.0;
+const SOUND_SHIFT: f32 = -158.0;
 const MARGIN: f32 = 32.0;
 const STATUS_TIMER: usize = 5;
 const BACKDROP_TIMER: usize = 6;
@@ -169,6 +171,13 @@ pub struct ControlCenter {
     pointer_down: bool,
     dragging: bool,
     tracking: bool,
+    /// Panel height in points and how far the sound card moves up in the compact Sound panel.
+    tall: f32,
+    dy: f32,
+    /// How strongly each control is lit (0 idle, 0.5 under the pointer, 1 pressed), eased frame by frame.
+    glow: [f32; 12],
+    /// The volume as drawn: it follows the real volume smoothly, so keyboard volume keys move the thumb too.
+    shown: f32,
 }
 
 fn network_state() -> (String, bool, bool) {
@@ -205,10 +214,12 @@ impl ControlCenter {
         let dpi = shell::scale();
         let (width, height) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
         // Fit the entire panel even on a compact display with high text scaling.
+        // The Sound icon opens a compact panel with just the volume; the Control Center icon opens everything.
+        let (tall_pts, dy) = if sound { (SOUND_HEIGHT, SOUND_SHIFT) } else { (HEIGHT, 0.0) };
         let s = dpi.min((width as f32 - 16.0) / WIDTH)
-            .min(((height - at.y - 8).max(1) as f32) / HEIGHT).max(0.5);
+            .min(((height - at.y - 8).max(1) as f32) / tall_pts).max(0.5);
         let wide = (WIDTH * s).ceil() as i32;
-        let tall = (HEIGHT * s).ceil() as i32;
+        let tall = (tall_pts * s).ceil() as i32;
         let left = (at.x - wide).clamp(4, (width - wide - 4).max(4));
         let top = at.y.clamp(4, (height - tall - 4).max(4));
         let margin = (MARGIN * s).ceil() as i32;
@@ -223,7 +234,9 @@ impl ControlCenter {
             ((at.x - area.left) as f32).clamp(panel.X, panel.X + wide as f32), panel.Y,
         );
         let mut labels = Vec::new();
-        for (text, x, y, size, weight, alpha) in [
+        let sources: Vec<(&str, f32, f32, f32, i32, f32)> = if sound {
+            vec![("Sound", 19.0, 14.0, 14.0, 600, 0.98), ("Output volume", 27.0, 215.0 + dy, 12.0, 600, 0.96)]
+        } else { vec![
             ("Control Center", 19.0, 14.0, 14.0, 600, 0.98),
             ("Network", 62.0, 63.0, 12.0, 600, 0.98),
             ("Bluetooth", 217.0, 63.0, 12.0, 600, 0.98),
@@ -237,13 +250,14 @@ impl ControlCenter {
             ("Playback", 27.0, 320.0, 10.0, 400, 0.80),
             ("Capture mode", 43.0, 362.0, 10.5, 500, 0.92),
             ("System Settings", 199.0, 362.0, 10.5, 500, 0.92),
-        ] {
+        ] };
+        for (text, x, y, size, weight, alpha) in sources {
             labels.push(Label { text: gfx.layout(text, TEXT_FONT, weight, size * s)?, x, y, alpha });
         }
         // Network, Ethernet, Bluetooth, display, dock, speaker, mute, previous,
         // play/pause, next, capture, settings, close. These are real system glyphs.
         let mut glyphs = Vec::new();
-        for code in [0xE701, 0xE839, 0xE702, 0xE7F4, 0xECA5, 0xE767, 0xE74F, 0xE892, 0xE768, 0xE893, 0xE722, 0xE713, 0xE711] {
+        for code in [0xE701, 0xE839, 0xE702, 0xE7F4, 0xECA5, 0xE767, 0xE74F, 0xE892, 0xE768, 0xE893, 0xE722, 0xE713, 0xE711, 0xE992, 0xE993, 0xE994, 0xE995] {
             let text = char::from_u32(code).unwrap().to_string();
             glyphs.push(gfx.layout(&text, ICON_FONT, 400, 14.0 * s)?);
         }
@@ -273,12 +287,15 @@ impl ControlCenter {
             motion: Spring::new(), reduced_motion: false, presentation_dirty: true,
             closing: false, hot: None, keyboard_focus: false, pressed: None, pointer_down: false,
             dragging: false, tracking: false,
+            tall: tall_pts, dy, glow: [0.0; 12], shown: 0.0,
         };
         center.refresh_state(gfx, false)?;
+        center.shown = if center.muted { 0.0 } else { center.volume.max(0.0) };
         unsafe {
             // A static desktop otherwise lets the main loop sleep indefinitely.
-            // Poll audio/capture state twice per second only while this is open.
-            SetTimer(Some(hwnd), STATUS_TIMER, 500, None);
+            // Poll audio/capture state several times a second only while this is open, so a volume
+            // changed with the keyboard (or in another app) moves the slider here at once.
+            SetTimer(Some(hwnd), STATUS_TIMER, 120, None);
             let _ = ShowWindow(hwnd, SW_SHOW);
             let _ = SetForegroundWindow(hwnd);
         }
@@ -396,16 +413,60 @@ impl ControlCenter {
     }
 
     fn inside(&self, x: f32, y: f32) -> bool {
-        (0.0..WIDTH).contains(&x) && (0.0..HEIGHT).contains(&y)
+        (0.0..WIDTH).contains(&x) && (0.0..self.tall).contains(&y)
+    }
+
+    /// The compact Sound panel only has the mute button and the volume slider.
+    fn available(&self, hit: Hit) -> bool {
+        !self.sound || matches!(hit, Hit::Mute | Hit::Volume)
     }
 
     fn enabled(&self, hit: Hit) -> bool {
-        !matches!(hit, Hit::Mute | Hit::Volume) || self.endpoint.is_some()
+        self.available(hit) && (!matches!(hit, Hit::Mute | Hit::Volume) || self.endpoint.is_some())
+    }
+
+    fn bounds(&self, hit: Hit) -> [f32; 4] {
+        let mut bounds = hit.bounds();
+        if self.sound && matches!(hit, Hit::Mute | Hit::Volume) {
+            bounds[1] += self.dy;
+            bounds[3] += self.dy;
+        }
+        bounds
+    }
+
+    /// Hover glows and the volume thumb ease toward where they belong, so nothing jumps.
+    /// True while anything is still on its way.
+    fn ease(&mut self, dt: f32) -> bool {
+        let k = if self.reduced_motion { 1.0 } else { 1.0 - (-dt.clamp(0.0, 0.1) * 22.0).exp() };
+        let mut moving = false;
+        for (index, hit) in Hit::ORDER.into_iter().enumerate() {
+            let target = if self.hot == Some(hit) { if self.pressed == Some(hit) { 1.0 } else { 0.5 } } else { 0.0 };
+            let diff = target - self.glow[index];
+            if diff.abs() > 0.004 {
+                self.glow[index] += diff * k;
+                moving = true;
+            } else if diff != 0.0 {
+                self.glow[index] = target;
+                moving = true;
+            }
+        }
+        let want = if self.muted { 0.0 } else { self.volume.max(0.0) };
+        let diff = want - self.shown;
+        if self.dragging || self.reduced_motion || diff.abs() <= 0.002 {
+            if diff != 0.0 {
+                self.shown = want;
+                moving = true;
+            }
+        } else {
+            self.shown += diff * k;
+            moving = true;
+        }
+        moving
     }
 
     fn hit(&self, x: f32, y: f32) -> Option<Hit> {
         Hit::ORDER.into_iter().find(|&hit| {
-            let [left, top, right, bottom] = hit.bounds();
+            let [left, top, right, bottom] = self.bounds(hit);
             self.enabled(hit) && x >= left && x < right && y >= top && y < bottom
         })
     }
@@ -417,7 +478,7 @@ impl ControlCenter {
                 left: self.panel.X as i32,
                 top: self.panel.Y as i32,
                 right: (self.panel.X + WIDTH * self.dpi).ceil() as i32,
-                bottom: (self.panel.Y + HEIGHT * self.dpi).ceil() as i32,
+                bottom: (self.panel.Y + self.tall * self.dpi).ceil() as i32,
             };
             match self.lens.changed(gfx, capture, self.area, focus)? {
                 Some(changed) => {
@@ -444,6 +505,10 @@ impl ControlCenter {
             }
             self.poll_dirty = false;
         }
+        let animating = self.ease(dt);
+        if animating {
+            self.stale = true;
+        }
         if !self.stale {
             return Ok(moving);
         }
@@ -456,8 +521,8 @@ impl ControlCenter {
         // does not adapt to the backdrop either.
         let scene = Scene::new([self.canvas.width as f32, self.canvas.height as f32], s, look).with(
             Shape::rounded(
-                [left + WIDTH * s / 2.0, top + HEIGHT * s / 2.0],
-                [WIDTH * s / 2.0, HEIGHT * s / 2.0],
+                [left + WIDTH * s / 2.0, top + self.tall * s / 2.0],
+                [WIDTH * s / 2.0, self.tall * s / 2.0],
                 24.0 * s,
             )
             .frost(0.88)
@@ -470,70 +535,93 @@ impl ControlCenter {
             rect: rect(left + bounds[0] * s, top + bounds[1] * s, left + bounds[2] * s, top + bounds[3] * s),
             radiusX: radius * s, radiusY: radius * s,
         };
+        let (sound, dy) = (self.sound, self.dy);
         self.canvas.paint(gfx, |dc| unsafe {
             // Keep the rim's refraction while limiting scene contrast beneath
             // text. The old 10%-frost pane showed underlying labels through
             // the controls, making both layers difficult to read.
             let tint = if self.dark { color(0.085, 0.090, 0.105, 0.66) }
                 else { color(0.97, 0.975, 0.985, 0.62) };
-            dc.FillRoundedRectangle(&rounded([1.0, 1.0, WIDTH - 1.0, HEIGHT - 1.0], 23.0), gfx.ink(tint));
-            for bounds in [
-                Hit::Network.bounds(), Hit::Bluetooth.bounds(), Hit::Display.bounds(), Hit::Dock.bounds(),
-                [14.0, 202.0, 314.0, 279.0], [14.0, 289.0, 314.0, 344.0],
-            ] {
+            dc.FillRoundedRectangle(&rounded([1.0, 1.0, WIDTH - 1.0, self.tall - 1.0], 23.0), gfx.ink(tint));
+            let cards: Vec<[f32; 4]> = if sound {
+                vec![[14.0, 202.0 + dy, 314.0, 279.0 + dy]]
+            } else {
+                vec![
+                    Hit::Network.bounds(), Hit::Bluetooth.bounds(), Hit::Display.bounds(), Hit::Dock.bounds(),
+                    [14.0, 202.0, 314.0, 279.0], [14.0, 289.0, 314.0, 344.0],
+                ]
+            };
+            for bounds in cards {
                 let shape = rounded(bounds, 16.0);
                 dc.FillRoundedRectangle(&shape, gfx.ink(color(1.0, 1.0, 1.0, if self.dark { 0.095 } else { 0.42 })));
                 dc.DrawRoundedRectangle(&shape, gfx.ink(color(1.0, 1.0, 1.0, if self.dark { 0.075 } else { 0.38 })), 0.7 * s, None);
             }
-            for hit in [Hit::Capture, Hit::Settings] {
-                dc.FillRoundedRectangle(&rounded(hit.bounds(), 14.0), gfx.ink(color(tone, tone, tone, 0.055)));
-            }
-            if self.capture_active {
-                dc.FillRoundedRectangle(&rounded(Hit::Capture.bounds(), 14.0), gfx.ink(color(ACCENT[0], ACCENT[1], ACCENT[2], 0.22)));
-            }
-            if let Some(hit) = self.hot {
-                let radius = if matches!(hit, Hit::Network | Hit::Bluetooth | Hit::Display | Hit::Dock) { 16.0 } else { 13.0 };
-                let shape = rounded(hit.bounds(), radius);
-                dc.FillRoundedRectangle(&shape, gfx.ink(color(tone, tone, tone, if self.pressed == Some(hit) { 0.10 } else { 0.05 })));
-                if self.keyboard_focus {
-                    dc.DrawRoundedRectangle(&shape, gfx.ink(color(ACCENT[0], ACCENT[1], ACCENT[2], 0.80)), 1.5 * s, None);
+            if !sound {
+                for hit in [Hit::Capture, Hit::Settings] {
+                    dc.FillRoundedRectangle(&rounded(hit.bounds(), 14.0), gfx.ink(color(tone, tone, tone, 0.055)));
                 }
+                if self.capture_active {
+                    dc.FillRoundedRectangle(&rounded(Hit::Capture.bounds(), 14.0), gfx.ink(color(ACCENT[0], ACCENT[1], ACCENT[2], 0.22)));
+                }
+            }
+            // Each control lights up and fades out smoothly (see `ease`).
+            for (index, hit) in Hit::ORDER.into_iter().enumerate() {
+                if self.glow[index] < 0.003 || !self.available(hit) {
+                    continue;
+                }
+                let radius = if matches!(hit, Hit::Network | Hit::Bluetooth | Hit::Display | Hit::Dock) { 16.0 } else { 13.0 };
+                dc.FillRoundedRectangle(&rounded(self.bounds(hit), radius), gfx.ink(color(tone, tone, tone, 0.10 * self.glow[index])));
+            }
+            if let (Some(hit), true) = (self.hot, self.keyboard_focus) {
+                let radius = if matches!(hit, Hit::Network | Hit::Bluetooth | Hit::Display | Hit::Dock) { 16.0 } else { 13.0 };
+                dc.DrawRoundedRectangle(&rounded(self.bounds(hit), radius), gfx.ink(color(ACCENT[0], ACCENT[1], ACCENT[2], 0.80)), 1.5 * s, None);
             }
             for label in &self.labels {
                 dc.DrawTextLayout(point(label.x, label.y), &label.text.0,
                     gfx.ink(color(tone, tone, tone, label.alpha)), D2D1_DRAW_TEXT_OPTIONS_NONE);
             }
-            dc.DrawTextLayout(point(28.0, 101.0), &self.network_text.0,
-                gfx.ink(color(tone, tone, tone, 0.80)), D2D1_DRAW_TEXT_OPTIONS_NONE);
-            dc.DrawTextLayout(point(300.0 - self.volume_text.1.X / s, 216.0), &self.volume_text.0,
+            if !sound {
+                dc.DrawTextLayout(point(28.0, 101.0), &self.network_text.0,
+                    gfx.ink(color(tone, tone, tone, 0.80)), D2D1_DRAW_TEXT_OPTIONS_NONE);
+            }
+            dc.DrawTextLayout(point(300.0 - self.volume_text.1.X / s, 216.0 + dy), &self.volume_text.0,
                 gfx.ink(color(tone, tone, tone, 0.80)), D2D1_DRAW_TEXT_OPTIONS_NONE);
 
             // Small circular status badges sit on the clear tiles. Bluetooth
             // remains neutral because this tile opens settings, not a fake toggle.
-            for (x, y, colored) in [(40.0, 73.0, self.connected), (195.0, 73.0, false), (40.0, 164.0, false), (195.0, 164.0, false)] {
-                let badge = D2D1_ELLIPSE { point: point(x, y), radiusX: 13.0 * s, radiusY: 13.0 * s };
-                let fill = if colored { color(ACCENT[0], ACCENT[1], ACCENT[2], 0.95) } else { color(tone, tone, tone, 0.10) };
-                dc.FillEllipse(&badge, gfx.ink(fill));
+            if !sound {
+                for (x, y, colored) in [(40.0, 73.0, self.connected), (195.0, 73.0, false), (40.0, 164.0, false), (195.0, 164.0, false)] {
+                    let badge = D2D1_ELLIPSE { point: point(x, y), radiusX: 13.0 * s, radiusY: 13.0 * s };
+                    let fill = if colored { color(ACCENT[0], ACCENT[1], ACCENT[2], 0.95) } else { color(tone, tone, tone, 0.10) };
+                    dc.FillEllipse(&badge, gfx.ink(fill));
+                }
             }
             let volume_opacity = if self.endpoint.is_some() { 1.0 } else { 0.35 };
-            dc.FillRoundedRectangle(&rounded([55.0, 242.0, 301.0, 262.0], 10.0), gfx.ink(color(tone, tone, tone, 0.13 * volume_opacity)));
-            let filled = if self.muted { 0.0 } else { self.volume };
+            dc.FillRoundedRectangle(&rounded([55.0, 242.0 + dy, 301.0, 262.0 + dy], 10.0), gfx.ink(color(tone, tone, tone, 0.13 * volume_opacity)));
+            let filled = self.shown.clamp(0.0, 1.0);
             let thumb = VOLUME_START + VOLUME_SPAN * filled;
             if filled > 0.0 {
-                dc.FillRoundedRectangle(&rounded([55.0, 242.0, thumb + 10.0, 262.0], 10.0),
+                dc.FillRoundedRectangle(&rounded([55.0, 242.0 + dy, thumb + 10.0, 262.0 + dy], 10.0),
                     gfx.ink(color(1.0, 1.0, 1.0, 0.88 * volume_opacity)));
             }
-            let thumb_shape = D2D1_ELLIPSE { point: point(thumb, 252.0), radiusX: 9.0 * s, radiusY: 9.0 * s };
+            // the thumb swells a little while it is held
+            let grip = if self.dragging { 10.5 } else { 9.0 };
+            let thumb_shape = D2D1_ELLIPSE { point: point(thumb, 252.0 + dy), radiusX: grip * s, radiusY: grip * s };
             dc.FillEllipse(&thumb_shape,
                 gfx.ink(color(1.0, 1.0, 1.0, 0.96 * volume_opacity)));
             dc.DrawEllipse(&thumb_shape, gfx.ink(color(0.0, 0.0, 0.0, 0.10 * volume_opacity)), 0.65 * s, None);
-            for (index, x, y, shade, alpha) in [
-                (if self.wireless { 0 } else { 1 }, 40.0, 73.0, if self.connected { 1.0 } else { tone }, 0.98),
-                (2, 195.0, 73.0, tone, 0.92), (3, 40.0, 164.0, tone, 0.92), (4, 195.0, 164.0, tone, 0.92),
-                (if self.muted { 6 } else { 5 }, 37.0, 252.0, tone, volume_opacity),
-                (7, 195.0, 315.0, tone, 0.94), (8, 236.0, 315.0, tone, 0.98), (9, 277.0, 315.0, tone, 0.94),
-                (10, 29.0, 369.0, tone, 0.86), (11, 184.0, 369.0, tone, 0.86), (12, 301.0, 24.0, tone, 0.64),
-            ] {
+            // the speaker shows how loud it is: off, low, medium, high
+            let speaker = if self.muted { 6 } else if filled < 0.01 { 13 } else if filled < 0.34 { 14 } else if filled < 0.67 { 15 } else { 16 };
+            let mut icons: Vec<(usize, f32, f32, f32, f32)> = vec![(speaker, 37.0, 252.0 + dy, tone, volume_opacity)];
+            if !sound {
+                icons.extend([
+                    (if self.wireless { 0 } else { 1 }, 40.0, 73.0, if self.connected { 1.0 } else { tone }, 0.98),
+                    (2, 195.0, 73.0, tone, 0.92), (3, 40.0, 164.0, tone, 0.92), (4, 195.0, 164.0, tone, 0.92),
+                    (7, 195.0, 315.0, tone, 0.94), (8, 236.0, 315.0, tone, 0.98), (9, 277.0, 315.0, tone, 0.94),
+                    (10, 29.0, 369.0, tone, 0.86), (11, 184.0, 369.0, tone, 0.86), (12, 301.0, 24.0, tone, 0.64),
+                ]);
+            }
+            for (index, x, y, shade, alpha) in icons {
                 let glyph = &self.glyphs[index];
                 let middle = point(x, y);
                 dc.DrawTextLayout(Vector2::new(middle.X - glyph.1.X / 2.0, middle.Y - glyph.1.Y / 2.0),
@@ -542,7 +630,7 @@ impl ControlCenter {
             Ok(())
         })?;
         self.canvas.present(0)?;
-        Ok(moving)
+        Ok(moving || animating)
     }
 
     fn set_volume(&mut self, value: f32) {
@@ -717,7 +805,7 @@ impl ControlCenter {
                 Reply::Done(0)
             }
             WM_MOUSEWHEEL => {
-                if self.endpoint.is_some() && (14.0..314.0).contains(&x) && (202.0..279.0).contains(&y) {
+                if self.endpoint.is_some() && (14.0..314.0).contains(&x) && (202.0 + self.dy..279.0 + self.dy).contains(&y) {
                     let delta = (wparam.0 >> 16) as i16 as f32 / 120.0;
                     self.set_volume(self.volume + delta * 0.03);
                 }
