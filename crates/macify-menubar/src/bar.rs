@@ -646,7 +646,7 @@ impl Bar {
                     keys("Tile Left\tWin+Left", &[VK_LWIN, VK_LEFT]),
                     keys("Tile Right\tWin+Right", &[VK_LWIN, VK_RIGHT]),
                     Entry::line(),
-                    keys("Show All Windows\tWin+Tab", &[VK_LWIN, VK_TAB]),
+                    Entry::new("Mission Control", Action::MissionControl),
                 ];
                 if !mine.is_empty() {
                     entries.push(Entry::line());

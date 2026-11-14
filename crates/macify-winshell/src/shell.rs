@@ -41,6 +41,8 @@ pub enum Action {
     Power(&'static str, &'static [&'static str]),
     Sleep,
     Lock,
+    /// Mission Control: every window as a live thumbnail.
+    MissionControl,
     /// Run a command of another app's own menu (`WM_COMMAND` with its id).
     MenuCommand(HWND, u32),
     /// Open the Settings window at this panel (`general`, `dock`, ...).

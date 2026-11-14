@@ -7,6 +7,7 @@ members = [
     "crates/macify-dock",
     "crates/macify-menubar",
     "crates/macify-switcher",
+    "crates/macify-spaces",
     "crates/macify-compositor",
     "crates/macify-island",
     "app/src-tauri",
@@ -26,6 +27,7 @@ macify-glass = { path = "crates/macify-glass" }
 macify-dock = { path = "crates/macify-dock" }
 macify-menubar = { path = "crates/macify-menubar" }
 macify-switcher = { path = "crates/macify-switcher" }
+macify-spaces = { path = "crates/macify-spaces" }
 macify-compositor = { path = "crates/macify-compositor" }
 macify-island = { path = "crates/macify-island" }
 

@@ -32,6 +32,35 @@
       ]
     },
     {
+      "id": "windows", "title": "Windows", "icon": "\u25eb", "color": "#bf5af2",
+      "groups": [
+        { "title": "Tiling", "rows": [
+          { "label": "Tile windows by dragging them to screen edges", "help": "Left and right edges tile a half, corners a quarter, the top edge fills the screen.", "path": "tiling.enabled", "control": "toggle", "keywords": "snap tile edges" },
+          { "label": "Hold Alt to tile", "path": "tiling.requireAlt", "control": "toggle", "keywords": "snap modifier" },
+          { "label": "Margin around tiled windows", "path": "tiling.padding", "control": "slider", "min": 0, "max": 40, "step": 1, "format": "px", "keywords": "gap padding" }
+        ] },
+        { "rows": [
+          { "label": "Reset Tiling Settings\u2026", "control": "reset", "section": "tiling", "confirm": "Reset all Tiling settings to their defaults?", "keywords": "defaults" }
+        ] }
+      ]
+    },
+    {
+      "id": "missioncontrol", "title": "Mission Control & Hot Corners", "icon": "\u25a6", "color": "#ff375f",
+      "groups": [
+        { "title": "Hot Corners", "rows": [
+          { "label": "Top left", "path": "hotCorners.topLeft", "control": "popup", "options": [["none", "\u2014"], ["missionControl", "Mission Control"], ["showDesktop", "Show Desktop"], ["notificationCenter", "Notification Center"], ["startMenu", "Start / Apps"]], "keywords": "corner" },
+          { "label": "Top right", "path": "hotCorners.topRight", "control": "popup", "options": [["none", "\u2014"], ["missionControl", "Mission Control"], ["showDesktop", "Show Desktop"], ["notificationCenter", "Notification Center"], ["startMenu", "Start / Apps"]], "keywords": "corner" },
+          { "label": "Bottom left", "path": "hotCorners.bottomLeft", "control": "popup", "options": [["none", "\u2014"], ["missionControl", "Mission Control"], ["showDesktop", "Show Desktop"], ["notificationCenter", "Notification Center"], ["startMenu", "Start / Apps"]], "keywords": "corner" },
+          { "label": "Bottom right", "path": "hotCorners.bottomRight", "control": "popup", "options": [["none", "\u2014"], ["missionControl", "Mission Control"], ["showDesktop", "Show Desktop"], ["notificationCenter", "Notification Center"], ["startMenu", "Start / Apps"]], "keywords": "corner" },
+          { "label": "Delay", "help": "How long the pointer rests in a corner.", "path": "hotCorners.dwellMs", "control": "stepper", "min": 0, "max": 2000, "step": 50, "format": "ms", "keywords": "dwell" },
+          { "label": "Require holding", "path": "hotCorners.modifier", "control": "popup", "options": [["none", "Nothing"], ["alt", "Alt"], ["ctrl", "Ctrl"], ["shift", "Shift"], ["win", "Windows key"]], "keywords": "modifier" }
+        ] },
+        { "rows": [
+          { "label": "Reset Hot Corners\u2026", "control": "reset", "section": "hotCorners", "confirm": "Reset all Hot Corner settings to their defaults?", "keywords": "defaults" }
+        ] }
+      ]
+    },
+    {
       "id": "dock", "title": "Desktop & Dock", "icon": "▭", "color": "#0a84ff",
       "groups": [
         { "title": "Dock", "rows": [

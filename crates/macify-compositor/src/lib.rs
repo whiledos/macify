@@ -55,6 +55,14 @@ use macify_switcher::{
     keys::Signal,
     model::{Effect, Entry, Mru, Switcher, cycle_index},
 };
+use macify_core::settings::{CornerAction, ModifierKey};
+use macify_spaces::{
+    corners::{Corner, HotCorners},
+    geometry::{self as geo, Rect as SRect, Zone},
+    mission::{Mission, MissionWindow, Outcome},
+    preview::Preview,
+    watch::{self, WM_MOVESIZE},
+};
 pub use macify_glass::{backing::Region, engine::Variant};
 use macify_menubar::{bar::Bar, control::ControlCenter, popup::Popup};
 use macify_winshell::{
@@ -137,6 +145,14 @@ struct App {
     switcher_timer: usize,
     cycle: Option<(Vec<isize>, usize)>,
     clock: Instant,
+    /// Mission Control while it is open; tiling while a window is being dragged; hot corners.
+    mission: Option<Mission>,
+    tile_window: Option<HWND>,
+    tile_zone: Option<Zone>,
+    tile_preview: Option<Preview>,
+    tile_timer: usize,
+    corners: HotCorners,
+    corner_timer: usize,
     gfx: Gfx,
     wins: Vec<Win>,
     area: RECT,
@@ -177,6 +193,13 @@ impl App {
             switcher_timer: 0,
             cycle: None,
             clock: Instant::now(),
+            mission: None,
+            tile_window: None,
+            tile_zone: None,
+            tile_preview: None,
+            tile_timer: 0,
+            corners: HotCorners::new(6, 200),
+            corner_timer: 0,
             gfx,
             wins: Vec::new(),
             shellhook: unsafe { RegisterWindowMessageW(w!("SHELLHOOK")) },
@@ -187,6 +210,7 @@ impl App {
             app.fullscreen = true;
             app.set_visible(false)?;
         }
+        app.sync_corner_timer();
         app.refresh()?;
         if app.fullscreen && !busy() {
             app.fullscreen = false;
@@ -307,6 +331,8 @@ impl App {
         self.bar.show(visible);
         if !visible {
             self.hud = None;
+            self.mission = None;
+            self.tile_preview = None;
             for backing in &mut self.backings {
                 backing.show(false);
             }
@@ -328,6 +354,9 @@ impl App {
         }
         if let Some(hud) = &mut self.hud {
             hud.invalidate();
+        }
+        if let Some(preview) = &mut self.tile_preview {
+            preview.invalidate();
         }
     }
 
@@ -368,12 +397,21 @@ impl App {
 
     /// (A function of the two fields, so it can run while `self.capture` is borrowed.)
     fn sync_timer(no_backings: bool, timer: &mut usize) {
-        if no_backings && *timer != 0 {
+        Self::sync_timer_ms(no_backings, timer, 16);
+    }
+
+    fn sync_timer_ms(none: bool, timer: &mut usize, ms: u32) {
+        if none && *timer != 0 {
             let _ = unsafe { KillTimer(None, *timer) };
             *timer = 0;
-        } else if !no_backings && *timer == 0 {
-            *timer = unsafe { SetTimer(None, 0, 16, None) };
+        } else if !none && *timer == 0 {
+            *timer = unsafe { SetTimer(None, 0, ms, None) };
         }
+    }
+
+    /// The pointer is polled for hot corners only while one is set.
+    fn sync_corner_timer(&mut self) {
+        Self::sync_timer_ms(!settings::get().hot_corners.any(), &mut self.corner_timer, 60);
     }
 
     fn apply_settings(&mut self) -> Result<()> {
@@ -382,6 +420,7 @@ impl App {
         self.dock.apply_settings(preferences)?;
         self.dock.ensure_recents(&self.gfx)?;
         self.bar.refresh(&self.gfx)?; // the clock format may have changed
+        self.sync_corner_timer();
         let switcher = settings::get().switcher;
         self.switcher.set_delay(switcher.hud_delay_ms as u64);
         sync_hook(switcher.enabled, switcher.alt_backtick);
@@ -392,6 +431,164 @@ impl App {
             control.set_reduced_motion(preferences.reduced_motion);
         }
         Ok(())
+    }
+
+    // ---- Mission Control, Hot Corners, tiling ---------------------------------------------------
+
+    /// Open Mission Control (every window), or App Exposé (one app); the same call closes it.
+    fn open_mission(&mut self, app: Option<&str>) {
+        if self.mission.take().is_some() {
+            return;
+        }
+        let ids: Vec<isize> = self
+            .wins
+            .iter()
+            .filter(|win| app.is_none_or(|id| apps::key(&win.app) == id))
+            .filter(|win| !unsafe { IsIconic(win.hwnd) }.as_bool())
+            .map(|win| win.hwnd.0 as isize)
+            .collect();
+        let windows: Vec<MissionWindow> = self
+            .mru
+            .order_windows(&ids)
+            .into_iter()
+            .map(|window| MissionWindow { window, title: apps::title(HWND(window as _)) })
+            .collect();
+        if windows.is_empty() {
+            return;
+        }
+        match Mission::new(windows) {
+            Ok(mission) => self.mission = Some(mission),
+            Err(error) => log::error(format!("could not open Mission Control: {error}")),
+        }
+    }
+
+    fn modifier_held(modifier: ModifierKey) -> bool {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_SHIFT};
+        let down = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(key.0 as i32) } < 0;
+        match modifier {
+            ModifierKey::None => true,
+            ModifierKey::Alt => down(VK_MENU),
+            ModifierKey::Ctrl => down(VK_CONTROL),
+            ModifierKey::Shift => down(VK_SHIFT),
+            ModifierKey::Win => down(VK_LWIN),
+        }
+    }
+
+    fn corners_tick(&mut self) {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_D, VK_LWIN, VK_N};
+        let prefs = settings::get().hot_corners;
+        if !prefs.any() || self.fullscreen {
+            return;
+        }
+        self.corners.dwell_ms = prefs.dwell_ms as u64;
+        let mut at = windows::Win32::Foundation::POINT::default();
+        if unsafe { GetCursorPos(&mut at) }.is_err() {
+            return;
+        }
+        let screen = SRect::new(0, 0, unsafe { GetSystemMetrics(SM_CXSCREEN) }, unsafe { GetSystemMetrics(SM_CYSCREEN) });
+        let now = self.clock.elapsed().as_millis() as u64;
+        let Some(corner) = self.corners.update((at.x, at.y), screen, now, Self::modifier_held(prefs.modifier)) else { return };
+        let action = match corner {
+            Corner::TopLeft => prefs.top_left,
+            Corner::TopRight => prefs.top_right,
+            Corner::BottomLeft => prefs.bottom_left,
+            Corner::BottomRight => prefs.bottom_right,
+        };
+        match action {
+            CornerAction::None => {}
+            CornerAction::MissionControl => self.open_mission(None),
+            CornerAction::ShowDesktop => shell::press(&[VK_LWIN, VK_D]),
+            CornerAction::NotificationCenter => shell::press(&[VK_LWIN, VK_N]),
+            CornerAction::StartMenu => shell::press(&[VK_LWIN]),
+        }
+    }
+
+    /// (whole monitor, work area) of the monitor under a point.
+    fn monitor_at(at: windows::Win32::Foundation::POINT) -> (SRect, SRect) {
+        use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
+        unsafe {
+            let monitor = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
+            let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            let _ = GetMonitorInfoW(monitor, &mut info);
+            let rect = |r: RECT| SRect::new(r.left, r.top, r.right, r.bottom);
+            (rect(info.rcMonitor), rect(info.rcWork))
+        }
+    }
+
+    fn tileable(window: HWND) -> bool {
+        unsafe {
+            if !IsWindowVisible(window).as_bool() || IsIconic(window).as_bool() {
+                return false;
+            }
+            let mut owner = 0;
+            GetWindowThreadProcessId(window, Some(&mut owner));
+            if owner == std::process::id() {
+                return false;
+            }
+            let style = WINDOW_STYLE(GetWindowLongW(window, GWL_STYLE) as u32);
+            let extended = WINDOW_EX_STYLE(GetWindowLongW(window, GWL_EXSTYLE) as u32);
+            style.contains(WS_THICKFRAME) && !extended.contains(WS_EX_TOOLWINDOW)
+        }
+    }
+
+    /// A window drag started or ended (the WinEvent hook).
+    fn tile_event(&mut self, start: bool, window: HWND) {
+        if start {
+            if settings::get().tiling.enabled && Self::tileable(window) {
+                self.tile_window = Some(window);
+                self.tile_zone = None;
+                Self::sync_timer(false, &mut self.tile_timer);
+            }
+        } else if self.tile_window == Some(window) {
+            if let Some(zone) = self.tile_zone {
+                self.apply_tile(window, zone);
+            }
+            self.tile_window = None;
+            self.tile_zone = None;
+            self.tile_preview = None;
+            Self::sync_timer(true, &mut self.tile_timer);
+        }
+    }
+
+    /// While a window is dragged: which zone the pointer selects, and the glass preview of it.
+    fn tile_tick(&mut self) {
+        let prefs = settings::get().tiling;
+        let mut at = windows::Win32::Foundation::POINT::default();
+        if unsafe { GetCursorPos(&mut at) }.is_err() {
+            return;
+        }
+        let (screen, work) = Self::monitor_at(at);
+        let dpi = shell::scale();
+        let allowed = !prefs.require_alt || Self::modifier_held(ModifierKey::Alt);
+        let zone = if allowed { geo::zone_at((at.x, at.y), screen, 6, (100.0 * dpi) as i32) } else { None };
+        if zone != self.tile_zone {
+            self.tile_zone = zone;
+            self.tile_preview = zone.and_then(|zone| {
+                let rect = geo::zone_rect(zone, work, prefs.padding as i32);
+                Preview::new(&self.gfx, rect, dpi).map_err(|error| log::error(format!("tile preview: {error}"))).ok()
+            });
+        }
+    }
+
+    fn apply_tile(&mut self, window: HWND, zone: Zone) {
+        use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+        let mut at = windows::Win32::Foundation::POINT::default();
+        if unsafe { GetCursorPos(&mut at) }.is_err() {
+            return;
+        }
+        let (_, work) = Self::monitor_at(at);
+        let target = geo::zone_rect(zone, work, settings::get().tiling.padding as i32);
+        unsafe {
+            if IsZoomed(window).as_bool() {
+                let _ = ShowWindow(window, SW_RESTORE);
+            }
+            let (mut outer, mut visible) = (RECT::default(), RECT::default());
+            let _ = GetWindowRect(window, &mut outer);
+            let seen = DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &mut visible as *mut _ as _, size_of::<RECT>() as u32).is_ok();
+            let rect = |r: RECT| SRect::new(r.left, r.top, r.right, r.bottom);
+            let fitted = if seen { geo::compensate_frame(target, rect(outer), rect(visible)) } else { target };
+            let _ = SetWindowPos(window, None, fitted.left, fitted.top, fitted.width(), fitted.height(), SWP_NOZORDER | SWP_NOACTIVATE);
+        }
     }
 
     // ---- App Switcher --------------------------------------------------------------------------
@@ -437,6 +634,7 @@ impl App {
             Signal::Quit => self.switcher.quit_selected(),
             Signal::Hide => self.switcher.hide_selected(),
             Signal::Cancel => self.switcher.cancel(),
+            Signal::Expose => self.switcher.expose_selected(),
             Signal::Release => {
                 self.cycle = None;
                 self.switcher.release()
@@ -455,6 +653,7 @@ impl App {
                 Effect::Show => self.show_hud(),
                 Effect::Redraw => self.update_hud(),
                 Effect::Hide => self.hud = None,
+                Effect::Expose(id) => self.open_mission(Some(&id)),
                 Effect::Activate(id) => self.activate_app(&id)?,
                 Effect::Quit(id) => {
                     let windows = self.windows_of(&id);
@@ -536,6 +735,10 @@ impl App {
     }
 
     fn tick(&mut self, dt: f32) -> Result<bool> {
+        self.corners_tick();
+        if self.tile_window.is_some() {
+            self.tile_tick();
+        }
         if self.switcher.needs_timer() {
             let effects = self.switcher.poll(self.clock.elapsed().as_millis() as u64);
             if !effects.is_empty() {
@@ -569,11 +772,15 @@ impl App {
             own.extend(self.control.as_ref().map(|control| control.area));
             own.extend(self.backings.iter().map(|backing| backing.area));
             own.extend(self.hud.as_ref().map(|hud| hud.area));
+            own.extend(self.tile_preview.as_ref().map(|preview| preview.area));
             for backing in &mut self.backings {
                 backing.frame(&dirty, &own);
             }
             if let Some(hud) = &mut self.hud {
                 hud.frame(&dirty, &own);
+            }
+            if let Some(preview) = &mut self.tile_preview {
+                preview.frame(&dirty, &own);
             }
             self.dock.frame(&self.gfx, capture, &dirty, &own)?;
             if let Some(popup) = &mut self.popup {
@@ -603,6 +810,9 @@ impl App {
         }
         if let Some(hud) = &mut self.hud {
             backing_drew |= hud.tick(gfx, capture, dt)?;
+        }
+        if let Some(preview) = &mut self.tile_preview {
+            backing_drew |= preview.tick(gfx, capture, dt)?;
         }
         let mut popup_moving = false;
         if let Some(popup) = &mut self.popup {
@@ -702,6 +912,17 @@ impl App {
                 Some(reply) => reply?,
                 None => Reply::Pass,
             },
+            _ if self.mission.as_ref().is_some_and(|mission| mission.hwnd == hwnd) => {
+                let reply = self.mission.as_mut().map_or(Reply::Pass, |mission| mission.message(msg, wparam, lparam));
+                let outcome = self.mission.as_mut().and_then(|mission| mission.take_outcome());
+                if let Some(outcome) = outcome {
+                    self.mission = None;
+                    if let Outcome::Pick(window) = outcome {
+                        self.run(Action::Activate(HWND(window as _)))?;
+                    }
+                }
+                reply
+            }
             _ if self.hud.as_ref().is_some_and(|hud| hud.hwnd == hwnd) => {
                 let reply = self.hud.as_mut().map_or(Reply::Pass, |hud| hud.message(msg, lparam));
                 let (hover, pick) = self.hud.as_mut().map_or((None, None), |hud| (hud.take_hover(), hud.take_pick()));
@@ -794,6 +1015,7 @@ impl App {
                     let _ = ShowWindow(hwnd, if IsZoomed(hwnd).as_bool() { SW_RESTORE } else { SW_MAXIMIZE });
                 }
                 Action::Keys(keys) => shell::press(keys),
+                Action::MissionControl => self.open_mission(None),
                 Action::MenuCommand(window, id) => {
                     // Another app's own menu command: the same message its menu bar would send.
                     let _ = PostMessageW(Some(window), WM_COMMAND, WPARAM(id as usize), LPARAM(0));
@@ -978,6 +1200,8 @@ fn run(started: &mpsc::Sender<std::result::Result<u32, String>>) -> Result<bool>
 
         let this_thread = GetCurrentThreadId();
         COMPOSITOR_THREAD.store(this_thread, Ordering::Release);
+        // Reports window drags for tiling; lives as long as the loop.
+        let _watch = watch::install(this_thread);
         let subscription = settings::global().subscribe(move |_| {
             let _ = PostThreadMessageW(this_thread, WM_SETTINGS_CHANGED, WPARAM(0), LPARAM(0));
         });
@@ -1022,6 +1246,13 @@ fn run(started: &mpsc::Sender<std::result::Result<u32, String>>) -> Result<bool>
                                 recover(error);
                             }
                         }
+                    }
+                    WM_MOVESIZE if msg.hwnd.is_invalid() => {
+                        APP.with_borrow_mut(|app| {
+                            if let Some(app) = app {
+                                app.tile_event(msg.wParam.0 == 1, HWND(msg.lParam.0 as _));
+                            }
+                        });
                     }
                     WM_GLASS_REGIONS if msg.hwnd.is_invalid() => {
                         APP.with_borrow_mut(|app| {

@@ -51,6 +51,8 @@ pub enum Signal {
     Quit,
     Hide,
     Cancel,
+    /// Up / Down: show the selected app's windows (App Exposé).
+    Expose,
     /// Alt was let go after the switcher (or Alt+`) was used.
     Release,
     Backtick { backwards: bool },
@@ -65,6 +67,7 @@ impl Signal {
             Signal::Quit => (3, 0),
             Signal::Hide => (4, 0),
             Signal::Cancel => (5, 0),
+            Signal::Expose => (8, 0),
             Signal::Release => (6, 0),
             Signal::Backtick { backwards } => (7, backwards as isize),
         }
@@ -77,6 +80,7 @@ impl Signal {
             3 => Signal::Quit,
             4 => Signal::Hide,
             5 => Signal::Cancel,
+            8 => Signal::Expose,
             6 => Signal::Release,
             7 => Signal::Backtick { backwards: extra != 0 },
             _ => return None,
@@ -173,6 +177,7 @@ impl HookState {
             }
             Key::Left if self.session => Signal::Step(-1),
             Key::Right if self.session => Signal::Step(1),
+            Key::Up | Key::Down if self.session => Signal::Expose,
             Key::Q if self.session => Signal::Quit,
             Key::H if self.session => Signal::Hide,
             _ => return PASS,
@@ -265,7 +270,8 @@ mod tests {
             assert_eq!((r.swallow, r.signal), (true, Some(signal)), "{key:?}");
             s.handle(key, false, false, ON);
         }
-        assert_eq!(s.handle(Key::Up, true, false, ON), PASS, "Up/Down are not used yet and stay live");
+        let r = s.handle(Key::Down, true, false, ON);
+        assert_eq!((r.swallow, r.signal), (true, Some(Signal::Expose)), "Up/Down open App Exposé");
     }
 
     #[test]
@@ -300,7 +306,7 @@ mod tests {
 
     #[test]
     fn signals_survive_the_thread_message() {
-        for signal in [Signal::Start { backwards: true }, Signal::Step(-1), Signal::Step(1), Signal::Quit, Signal::Hide, Signal::Cancel, Signal::Release, Signal::Backtick { backwards: false }] {
+        for signal in [Signal::Start { backwards: true }, Signal::Step(-1), Signal::Step(1), Signal::Quit, Signal::Hide, Signal::Cancel, Signal::Expose, Signal::Release, Signal::Backtick { backwards: false }] {
             let (code, extra) = signal.encode();
             assert_eq!(Signal::decode(code, extra), Some(signal));
         }

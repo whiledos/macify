@@ -22,6 +22,8 @@ pub enum Effect {
     Activate(String),
     Quit(String),
     HideApp(String),
+    /// Show only this app's windows in Mission Control (App Exposé).
+    Expose(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,6 +167,21 @@ impl Switcher {
             self.selected = self.selected.min(self.list.len() - 1);
             effects.push(Effect::Redraw);
         }
+        effects
+    }
+
+    /// Up / Down: close the switcher and show the selected app's windows.
+    pub fn expose_selected(&mut self) -> Vec<Effect> {
+        if self.phase == Phase::Idle {
+            return Vec::new();
+        }
+        let was = self.phase;
+        self.phase = Phase::Idle;
+        let mut effects = Vec::new();
+        if was == Phase::Showing {
+            effects.push(Effect::Hide);
+        }
+        effects.push(Effect::Expose(self.list[self.selected].id.clone()));
         effects
     }
 
@@ -315,6 +332,18 @@ mod tests {
         s.start(apps(&["a", "b"]), false, 0);
         assert_eq!(s.hide_selected(), vec![Effect::Show, Effect::HideApp("b".into())]);
         assert_eq!(s.list().len(), 2);
+    }
+
+    #[test]
+    fn up_or_down_shows_the_selected_apps_windows_and_closes_the_switcher() {
+        let mut s = Switcher::new(0);
+        s.start(apps(&["a", "b"]), false, 0);
+        assert_eq!(s.expose_selected(), vec![Effect::Hide, Effect::Expose("b".into())]);
+        assert_eq!(s.phase(), Phase::Idle);
+        assert_eq!(s.release(), vec![], "letting go of Alt afterwards does not switch");
+        let mut pending = Switcher::new(500);
+        pending.start(apps(&["a", "b"]), false, 0);
+        assert_eq!(pending.expose_selected(), vec![Effect::Expose("b".into())], "no HUD was up, none to hide");
     }
 
     #[test]

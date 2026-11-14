@@ -30,6 +30,8 @@ pub struct Settings {
     pub accessibility: AccessibilitySettings,
     pub switcher: SwitcherSettings,
     pub menu_bar: MenuBarSettings,
+    pub tiling: TilingSettings,
+    pub hot_corners: HotCornersSettings,
     pub dock: DockSettings,
     pub island: IslandSettings,
 }
@@ -43,6 +45,8 @@ impl Default for Settings {
             accessibility: AccessibilitySettings::default(),
             switcher: SwitcherSettings::default(),
             menu_bar: MenuBarSettings::default(),
+            tiling: TilingSettings::default(),
+            hot_corners: HotCornersSettings::default(),
             dock: DockSettings::default(),
             island: IslandSettings::default(),
         }
@@ -55,6 +59,8 @@ impl Settings {
         self.version = SCHEMA_VERSION;
         self.appearance = self.appearance.sanitized();
         self.switcher = self.switcher.sanitized();
+        self.tiling = self.tiling.sanitized();
+        self.hot_corners = self.hot_corners.sanitized();
         self.dock = self.dock.sanitized();
         self.island = self.island.sanitized();
         self
@@ -120,6 +126,90 @@ pub struct AccessibilitySettings {
     pub reduce_transparency: bool,
     /// Glass gets an outline and a stronger tint.
     pub increase_contrast: bool,
+}
+
+/// What a hot corner does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CornerAction {
+    #[default]
+    None,
+    MissionControl,
+    ShowDesktop,
+    NotificationCenter,
+    StartMenu,
+}
+
+/// A key that must be held for a hot corner to fire.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ModifierKey {
+    #[default]
+    None,
+    Alt,
+    Ctrl,
+    Shift,
+    Win,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HotCornersSettings {
+    pub top_left: CornerAction,
+    pub top_right: CornerAction,
+    pub bottom_left: CornerAction,
+    pub bottom_right: CornerAction,
+    /// How long the pointer rests in the corner before it fires.
+    pub dwell_ms: f32,
+    pub modifier: ModifierKey,
+}
+
+impl Default for HotCornersSettings {
+    fn default() -> Self {
+        Self {
+            top_left: CornerAction::None,
+            top_right: CornerAction::None,
+            bottom_left: CornerAction::None,
+            bottom_right: CornerAction::None,
+            dwell_ms: 200.0,
+            modifier: ModifierKey::None,
+        }
+    }
+}
+
+impl HotCornersSettings {
+    pub fn sanitized(mut self) -> Self {
+        self.dwell_ms = if self.dwell_ms.is_finite() { self.dwell_ms.clamp(0.0, 2000.0) } else { Self::default().dwell_ms };
+        self
+    }
+
+    pub fn any(&self) -> bool {
+        [self.top_left, self.top_right, self.bottom_left, self.bottom_right].iter().any(|action| *action != CornerAction::None)
+    }
+}
+
+/// Tiling: drag a window to a screen edge or corner to snap it to half or quarter of the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TilingSettings {
+    pub enabled: bool,
+    /// Margin around tiled windows and between them, in pixels.
+    pub padding: f32,
+    /// Only tile when Alt is held at the drop.
+    pub require_alt: bool,
+}
+
+impl Default for TilingSettings {
+    fn default() -> Self {
+        Self { enabled: false, padding: 8.0, require_alt: false }
+    }
+}
+
+impl TilingSettings {
+    pub fn sanitized(mut self) -> Self {
+        self.padding = if self.padding.is_finite() { self.padding.clamp(0.0, 40.0) } else { Self::default().padding };
+        self
+    }
 }
 
 /// The menu bar at the top of the screen.
@@ -381,7 +471,7 @@ impl Store {
     /// Put one section back to its defaults (`general`, `appearance`, `accessibility`, `dock`, `island`).
     pub fn reset_section(&self, section: &str) -> Result<Settings, String> {
         let defaults = Settings::default();
-        let known = ["general", "appearance", "accessibility", "switcher", "menuBar", "dock", "island"];
+        let known = ["general", "appearance", "accessibility", "switcher", "menuBar", "tiling", "hotCorners", "dock", "island"];
         if !known.contains(&section) {
             return Err(format!("unknown section '{section}'"));
         }
@@ -391,6 +481,8 @@ impl Store {
             "accessibility" => s.accessibility = defaults.accessibility,
             "switcher" => s.switcher = defaults.switcher,
             "menuBar" => s.menu_bar = defaults.menu_bar,
+            "tiling" => s.tiling = defaults.tiling,
+            "hotCorners" => s.hot_corners = defaults.hot_corners,
             "dock" => s.dock = defaults.dock,
             _ => s.island = defaults.island,
         }))
