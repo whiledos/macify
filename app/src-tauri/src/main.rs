@@ -109,6 +109,10 @@ fn run() -> Result<(), String> {
 
             macify_island::start(&handle);
             tray::build(&handle)?;
+            // Developer aid: open the Glass Lab straight away.
+            if std::env::var_os("MACIFY_OPEN_GLASS_LAB").is_some() {
+                tray::open_glass_lab(&handle);
+            }
             log::info("macify is up");
             Ok(())
         })
@@ -130,6 +134,7 @@ fn run() -> Result<(), String> {
             macify_island::commands::shelf_import,
             commands::settings_get,
             commands::settings_set,
+            commands::glass_set_regions,
         ])
         .build(tauri::generate_context!())
         .map_err(|error| format!("could not start the interface: {error}"))?

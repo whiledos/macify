@@ -32,7 +32,11 @@ use crate::{
     tile::{self, Art},
 };
 use macify_core::settings::{self, DockSettings};
-use macify_glass::gfx::{Canvas, Capture, Gfx, Lens, TEXT_FONT, Uniforms, color, rect, sift};
+use macify_glass::{
+    engine::{Scene, Shape},
+    gfx::{Canvas, Capture, Gfx, Lens, TEXT_FONT, color, rect, sift},
+    look,
+};
 use macify_winshell::{
     apps::{self, TRASH, Win},
     shell::{self, Action, Entry, Menu, Reply},
@@ -226,7 +230,7 @@ impl Dock {
                 size,
                 settings: preferences,
                 zoom_velocity: 0.0,
-                dark: shell::dark_theme(),
+                dark: look::current().dark,
                 visible: false,
                 cursor: 0.0,
                 hover: false,
@@ -588,15 +592,21 @@ impl Dock {
         } else if self.hover {
             self.tagged = self.hit(self.cursor).filter(|&index| !matches!(self.items[index].kind, Kind::Divider));
         }
-        let mut uniforms = Uniforms {
-            size: [width, height],
-            scale: dpi,
-            dark: self.dark as u8 as f32,
-            pill: [left + span / 2.0, height - (FLOAT + PILL / 2.0) * s, span / 2.0, PILL * s / 2.0],
-            pill_radius: RADIUS * s,
-            frost: self.settings.frost,
-            ..Default::default()
-        };
+        // The dock is regular glass, as in the liquid-glass prototype: light over light content,
+        // dark over dark, with the Settings slider pushing it toward Tinted.
+        let look = look::current();
+        self.dark = look.dark;
+        let mut scene = Scene::new([width, height], dpi, look);
+        scene.shapes.push(
+            Shape::rounded(
+                [left + span / 2.0, height - (FLOAT + PILL / 2.0) * s],
+                [span / 2.0, PILL * s / 2.0],
+                RADIUS * s,
+            )
+            // The liquid-glass prototype's look. The "Glass frost" setting moves the scattering
+            // up or down from its default of 0.10 (4 mip levels over the whole range).
+            .scatter_bias((self.settings.frost - 0.10) * 4.0),
+        );
         let mut caption = None;
         if let Some(item) = self.tagged.map(|index| &mut self.items[index]) {
             if item.label.is_none() {
@@ -606,13 +616,17 @@ impl Dock {
             let reach = (extent.X / 2.0 + 12.0 * dpi, extent.Y / 2.0 + 5.0 * dpi);
             let x = (item.left + item.width / 2.0).clamp(reach.0, width - reach.0);
             let y = floor - ICON * s * item.scale - 16.0 * dpi - reach.1;
-            uniforms.tag = [x, y, reach.0, reach.1];
-            uniforms.tag_radius = reach.1.min(10.0 * dpi);
-            uniforms.tag_alpha = self.zoom;
+            // The caption carries text, so it follows the appearance instead of the backdrop.
+            scene.shapes.push(
+                Shape::rounded([x, y], [reach.0, reach.1], reach.1.min(10.0 * dpi))
+                    .frost(0.35)
+                    .adapt(0.0)
+                    .opacity(self.zoom),
+            );
             caption = Some((layout, Vector2::new(x - extent.X / 2.0, y - extent.Y / 2.0)));
         }
 
-        self.lens.draw(gfx, capture, &self.canvas, self.area, &uniforms)?;
+        self.lens.draw(gfx, capture, &self.canvas, self.area, &scene)?;
         let tone = if self.dark { 1.0 } else { 0.0 };
         self.canvas.paint(gfx, |dc| unsafe {
             for (index, item) in self.items.iter_mut().enumerate() {

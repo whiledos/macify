@@ -10,7 +10,11 @@ use std::{
     os::windows::process::CommandExt,
     panic::AssertUnwindSafe,
     process::Command,
-    sync::mpsc,
+    sync::{
+        Mutex,
+        atomic::{AtomicU32, Ordering},
+        mpsc,
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -33,16 +37,19 @@ use windows::{
     core::{Error, HSTRING, Result, w},
 };
 
-use macify_core::settings;
+use macify_core::{log, settings};
 use macify_dock::{
     dock::{self, Dock},
     genie::{self, Genie},
     settings_ui,
 };
 use macify_glass::{
+    backing::{Following, GlassBacking},
     capture_mode,
     gfx::{self, Capture, Gfx},
+    look, monitors,
 };
+pub use macify_glass::{backing::Region, engine::Variant};
 use macify_menubar::{bar::Bar, control::ControlCenter, popup::Popup};
 use macify_winshell::{
     apps::{self, Win},
@@ -54,6 +61,31 @@ use macify_winshell::{
 const WM_REBUILD: u32 = WM_APP + 4;
 /// Posted to this thread by the settings store after every change.
 const WM_SETTINGS_CHANGED: u32 = WM_APP + 20;
+/// Developer aid, see `MACIFY_CAPTURE_MODE` in `run`.
+const WM_DEV_CAPTURE: u32 = WM_APP + 30;
+/// Posted when `set_glass_regions` has queued an update.
+const WM_GLASS_REGIONS: u32 = WM_APP + 31;
+
+struct RegionUpdate {
+    target: isize,
+    scale: f32,
+    regions: Vec<Region>,
+}
+
+static REGION_UPDATES: Mutex<Vec<RegionUpdate>> = Mutex::new(Vec::new());
+/// The compositor thread, for messages from other threads. 0 while it is not running.
+static COMPOSITOR_THREAD: AtomicU32 = AtomicU32::new(0);
+
+/// Glass Regions: draw native glass under the WebView window `target` (a raw `HWND`) in the given
+/// shapes. An empty list takes the glass away. Callable from any thread; the work happens on the
+/// compositor thread, which keeps the glass glued to the window.
+pub fn set_glass_regions(target: isize, scale: f32, regions: Vec<Region>) {
+    REGION_UPDATES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(RegionUpdate { target, scale, regions });
+    let thread = COMPOSITOR_THREAD.load(Ordering::Acquire);
+    if thread != 0 {
+        let _ = unsafe { PostThreadMessageW(thread, WM_GLASS_REGIONS, WPARAM(0), LPARAM(0)) };
+    }
+}
 const HSHELL_FLASH: u32 = HSHELL_REDRAW | HSHELL_HIGHBIT;
 struct App {
     popup: Option<Popup>,
@@ -62,6 +94,9 @@ struct App {
     genie: Genie,
     dock: Dock,
     bar: Bar,
+    /// Glass under WebView windows (declared before `gfx`: they are dropped first).
+    backings: Vec<GlassBacking>,
+    backing_timer: usize,
     gfx: Gfx,
     wins: Vec<Win>,
     area: RECT,
@@ -94,6 +129,8 @@ impl App {
             area,
             dock,
             bar: Bar::new(&gfx)?,
+            backings: Vec::new(),
+            backing_timer: 0,
             gfx,
             wins: Vec::new(),
             shellhook: unsafe { RegisterWindowMessageW(w!("SHELLHOOK")) },
@@ -220,10 +257,75 @@ impl App {
         }
         self.dock.show(visible);
         self.bar.show(visible);
+        if !visible {
+            for backing in &mut self.backings {
+                backing.show(false);
+            }
+        }
         Ok(())
     }
 
+    /// Redraw every glass surface (the look changed: appearance, slider, accessibility).
+    fn restyle(&mut self) {
+        self.dock.invalidate();
+        if let Some(popup) = &mut self.popup {
+            popup.invalidate();
+        }
+        if let Some(control) = &mut self.control {
+            control.invalidate();
+        }
+        for backing in &mut self.backings {
+            backing.invalidate();
+        }
+    }
+
+    /// Take the queued `set_glass_regions` updates.
+    fn apply_regions(&mut self) {
+        let updates = std::mem::take(&mut *REGION_UPDATES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+        for update in updates {
+            let target = HWND(update.target as _);
+            let existing = self.backings.iter().position(|backing| backing.target() == target);
+            if update.regions.is_empty() {
+                if let Some(index) = existing {
+                    self.backings.remove(index);
+                }
+                continue;
+            }
+            let index = match existing {
+                Some(index) => index,
+                None => match GlassBacking::new(&self.gfx, target) {
+                    Ok(backing) => {
+                        self.backings.push(backing);
+                        self.backings.len() - 1
+                    }
+                    Err(error) => {
+                        log::error(format!("could not put glass under window {:#x}: {error}", update.target));
+                        continue;
+                    }
+                },
+            };
+            self.backings[index].set_regions(update.regions, update.scale);
+        }
+        self.sync_backing_timer();
+    }
+
+    /// Backings follow their window by polling; the timer exists only while there are any.
+    fn sync_backing_timer(&mut self) {
+        Self::sync_timer(self.backings.is_empty(), &mut self.backing_timer);
+    }
+
+    /// (A function of the two fields, so it can run while `self.capture` is borrowed.)
+    fn sync_timer(no_backings: bool, timer: &mut usize) {
+        if no_backings && *timer != 0 {
+            let _ = unsafe { KillTimer(None, *timer) };
+            *timer = 0;
+        } else if !no_backings && *timer == 0 {
+            *timer = unsafe { SetTimer(None, 0, 16, None) };
+        }
+    }
+
     fn apply_settings(&mut self) -> Result<()> {
+        self.restyle();
         let preferences = settings::dock();
         self.dock.apply_settings(preferences)?;
         if let Some(popup) = self.popup.as_mut() {
@@ -261,6 +363,10 @@ impl App {
             let mut own = vec![self.dock.rect()];
             own.extend(self.popup.as_ref().map(|popup| popup.area));
             own.extend(self.control.as_ref().map(|control| control.area));
+            own.extend(self.backings.iter().map(|backing| backing.area));
+            for backing in &mut self.backings {
+                backing.frame(&dirty, &own);
+            }
             self.dock.frame(&self.gfx, capture, &dirty, &own)?;
             if let Some(popup) = &mut self.popup {
                 popup.frame(&dirty, &own);
@@ -269,6 +375,23 @@ impl App {
                 control.frame(&dirty, &own);
             }
             self.genie.frame(&self.gfx, capture)?;
+        }
+        let gfx = &self.gfx;
+        let before = self.backings.len();
+        self.backings.retain_mut(|backing| match backing.follow(gfx) {
+            Ok(Following::Gone) => false,
+            Ok(_) => true,
+            Err(error) => {
+                log::warn(format!("glass backing could not follow its window: {error}"));
+                true
+            }
+        });
+        if self.backings.len() != before {
+            Self::sync_timer(self.backings.is_empty(), &mut self.backing_timer);
+        }
+        let mut backing_drew = false;
+        for backing in &mut self.backings {
+            backing_drew |= backing.tick(gfx, capture)?;
         }
         let mut popup_moving = false;
         if let Some(popup) = &mut self.popup {
@@ -285,7 +408,7 @@ impl App {
             self.control.take();
         }
         let dock_moving = self.dock.tick(&self.gfx, capture, dt)? || flying;
-        let moving = popup_moving || control_moving || dock_moving;
+        let moving = popup_moving || control_moving || dock_moving || backing_drew;
         if gfx::presented() {
             if unsafe { DwmFlush() }.is_err() {
                 std::thread::sleep(Duration::from_millis(8));
@@ -301,8 +424,16 @@ impl App {
         let panel = self.control.as_ref().map(|control| control.hwnd);
         let menu_open = self.popup.as_ref().is_some_and(|popup| !popup.is_closing())
             || self.control.as_ref().is_some_and(|control| !control.is_closing());
+        // Windows changed the theme, transparency effects or high contrast: re-read them first.
+        // (The bar still receives the message below.)
+        if matches!(msg, WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED)
+            && hwnd == self.bar.hwnd
+            && !(msg == WM_SETTINGCHANGE && wparam.0 as u32 == SPI_SETWORKAREA.0)
+        {
+            look::refresh_system();
+            self.restyle();
+        }
         let reply = match msg {
-
             _ if msg == self.shellhook => {
                 match wparam.0 as u32 {
                     HSHELL_GETMINRECT => {}
@@ -592,13 +723,36 @@ fn run(started: &mpsc::Sender<std::result::Result<u32, String>>) -> Result<bool>
         let _taskbar = Taskbar::hide()?;
         let _capture_mode = capture_mode::CaptureMode::install()?;
         let _tray_host = tray::TrayHost::install()?;
+        look::refresh_system();
+        for monitor in monitors::list() {
+            log::info(format!(
+                "monitor {}x{} at ({}, {}), {}% scale{}{}",
+                monitor.width(),
+                monitor.height(),
+                monitor.rect.left,
+                monitor.rect.top,
+                monitor.dpi * 100 / 96,
+                if monitor.primary { ", primary" } else { "" },
+                if monitor.hdr { ", HDR (the glass samples the SDR desktop Windows composes)" } else { "" },
+            ));
+        }
         APP.set(Some(App::new()?));
         tray::announce();
 
         let this_thread = GetCurrentThreadId();
+        COMPOSITOR_THREAD.store(this_thread, Ordering::Release);
         let subscription = settings::global().subscribe(move |_| {
             let _ = PostThreadMessageW(this_thread, WM_SETTINGS_CHANGED, WPARAM(0), LPARAM(0));
         });
+        // Developer aid: with MACIFY_CAPTURE_MODE set, start with the glass visible to screen
+        // capture (the mode of the Capture button in Control Center), so the live shell can be
+        // photographed with an ordinary screenshot tool. Delayed until the first frames exist.
+        if std::env::var_os("MACIFY_CAPTURE_MODE").is_some() {
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(2500));
+                let _ = PostThreadMessageW(this_thread, WM_DEV_CAPTURE, WPARAM(0), LPARAM(0));
+            });
+        }
         let _ = started.send(Ok(this_thread));
 
         let mut msg = MSG::default();
@@ -616,7 +770,20 @@ fn run(started: &mpsc::Sender<std::result::Result<u32, String>>) -> Result<bool>
                     WM_REBUILD if msg.hwnd.is_invalid() => {
                         capture_mode::cancel_for_rebuild();
                         APP.take();
+                        look::refresh_system();
                         APP.set(Some(App::new()?));
+                    }
+                    WM_GLASS_REGIONS if msg.hwnd.is_invalid() => {
+                        APP.with_borrow_mut(|app| {
+                            if let Some(app) = app {
+                                app.apply_regions();
+                            }
+                        });
+                    }
+                    WM_DEV_CAPTURE if msg.hwnd.is_invalid() => {
+                        if !capture_mode::manual_active() {
+                            capture_mode::toggle_manual();
+                        }
                     }
                     WM_SETTINGS_CHANGED if msg.hwnd.is_invalid() => {
                         let applied = APP.with_borrow_mut(|app| match app {
@@ -653,6 +820,7 @@ fn run(started: &mpsc::Sender<std::result::Result<u32, String>>) -> Result<bool>
                 Err(error) => recover(error),
             }
         }
+        COMPOSITOR_THREAD.store(0, Ordering::Release);
         settings::global().unsubscribe(subscription);
         APP.take();
     }

@@ -136,6 +136,7 @@ fn run(app: AppHandle, st: State) {
     let Some(hwnd) = hwnd_of(&app) else { return };
     let win = app.get_webview_window(crate::WINDOW).expect("main window");
 
+    let mut scale = win.scale_factor().unwrap_or(1.0);
     let mut tick: u64 = 0;
     let mut hover = false;
     let mut interactive = false;
@@ -156,7 +157,11 @@ fn run(app: AppHandle, st: State) {
         }
 
         // --- hover / click-through -------------------------------------------------------
-        let scale = win.scale_factor().unwrap_or(1.0);
+        // A blocking round trip to the UI thread. The scale only changes with the monitor, so
+        // ask about once a second instead of on every 16 ms tick.
+        if tick % 60 == 1 {
+            scale = win.scale_factor().unwrap_or(scale);
+        }
         let hit = *st.hit.lock().unwrap();
         let mut pt = POINT::default();
         let mut wr = RECT::default();

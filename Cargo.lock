@@ -1862,6 +1862,8 @@ dependencies = [
 name = "macify-glass"
 version = "0.1.0"
 dependencies = [
+ "image",
+ "macify-core",
  "macify-winshell",
  "windows 0.62.2",
  "windows-numerics",

@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "identifier": "xyz.whiledo.macify",
   "build": {
-    "frontendDist": "../../ui/island"
+    "frontendDist": "../../ui"
   },
   "app": {
     "withGlobalTauri": true,
@@ -12,6 +12,7 @@
     "windows": [
       {
         "label": "island",
+        "url": "island/index.html",
         "title": "Macify Island",
         "width": 1920,
         "height": 340,

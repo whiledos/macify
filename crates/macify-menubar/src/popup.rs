@@ -20,7 +20,11 @@ use windows::{
 };
 use windows_numerics::Vector2;
 
-use macify_glass::gfx::{Canvas, Capture, Gfx, ICON_FONT, Lens, TEXT_FONT, Uniforms, color, rect, sift};
+use macify_glass::{
+    engine::{Scene, Shape},
+    gfx::{Canvas, Capture, Gfx, ICON_FONT, Lens, TEXT_FONT, color, rect, sift},
+    look,
+};
 use macify_winshell::shell::{self, Entry, Menu, Reply};
 
 const ROW: f32 = 25.0;
@@ -220,7 +224,7 @@ impl Popup {
                 hot: None,
                 tracking: false,
                 dpi: s,
-                dark: shell::dark_theme(),
+                dark: look::current().dark,
                 stale: true,
                 motion: Spring::new(),
                 origin,
@@ -331,17 +335,16 @@ impl Popup {
         self.stale = false;
         let s = self.dpi;
         let (left, top, wide, tall) = self.panel;
-        let uniforms = Uniforms {
-            size: [self.canvas.width as f32, self.canvas.height as f32],
-            scale: s,
-            dark: self.dark as u8 as f32,
-            pill: [left + wide / 2.0, top + tall / 2.0, wide / 2.0, tall / 2.0],
-            pill_radius: RADIUS * s,
-            // Text menus need a diffuse backdrop; the dock keeps its clear glass.
-            frost: 0.75,
-            ..Default::default()
-        };
-        self.lens.draw(gfx, capture, &self.canvas, self.area, &uniforms)?;
+        let look = look::current();
+        self.dark = look.dark;
+        // Text menus need a diffuse backdrop, and their text colour follows the appearance, so
+        // the glass does not adapt to the content behind it.
+        let scene = Scene::new([self.canvas.width as f32, self.canvas.height as f32], s, look).with(
+            Shape::rounded([left + wide / 2.0, top + tall / 2.0], [wide / 2.0, tall / 2.0], RADIUS * s)
+                .frost(0.75)
+                .adapt(0.0),
+        );
+        self.lens.draw(gfx, capture, &self.canvas, self.area, &scene)?;
         let tone = if self.dark { 1.0 } else { 0.0 };
         self.canvas.paint(gfx, |dc| unsafe {
             dc.FillRoundedRectangle(

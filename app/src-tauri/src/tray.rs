@@ -48,6 +48,8 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &PredefinedMenuItem::separator(app)?,
             &check("open_at_login", "Open at login", s.general.open_at_login)?,
             &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "glass_lab", "Glass Lab", true, None::<&str>)?,
+            &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "quit", "Quit Macify", true, None::<&str>)?,
         ],
     )
@@ -85,6 +87,7 @@ fn on_menu(app: &AppHandle, id: &str) {
     }
     match id {
         "quit" => app.exit(0),
+        "glass_lab" => open_glass_lab(app),
         "hide_idle" => drop(settings::update(|s| s.island.hide_idle = !s.island.hide_idle)),
         "hide_popup" => drop(settings::update(|s| s.island.hide_popup = !s.island.hide_popup)),
         "show_calls" => drop(settings::update(|s| s.island.show_calls = !s.island.show_calls)),
@@ -93,4 +96,35 @@ fn on_menu(app: &AppHandle, id: &str) {
         "open_at_login" => drop(settings::update(|s| s.general.open_at_login = !s.general.open_at_login)),
         _ => {}
     }
+}
+
+/// The test page for the glass: every variant, the Appearance and Liquid Glass controls, and the
+/// same capsule, menu and panel materials the dock, menus and Control Center use.
+pub fn open_glass_lab(app: &AppHandle) {
+    use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+    if let Some(window) = app.get_webview_window("glass-lab") {
+        let _ = window.show();
+        let _ = window.set_focus();
+        return;
+    }
+    let app = app.clone();
+    // Building a window blocks on the UI thread; do it from another one so this event handler
+    // can return first.
+    std::thread::spawn(move || {
+        let built = WebviewWindowBuilder::new(&app, "glass-lab", WebviewUrl::App("glass-lab/index.html".into()))
+            .title("Macify Glass Lab")
+            .inner_size(1040.0, 700.0)
+            .min_inner_size(720.0, 480.0)
+            .transparent(true)
+            .decorations(false)
+            .shadow(false)
+            // A test bench: it stays above the windows it is held over, which is where the glass
+            // is interesting (and keeps its backing in the topmost band with it).
+            .always_on_top(true)
+            .center()
+            .build();
+        if let Err(error) = built {
+            macify_core::log::error(format!("could not open the Glass Lab: {error}"));
+        }
+    });
 }

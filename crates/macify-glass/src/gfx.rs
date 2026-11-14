@@ -24,18 +24,15 @@ use windows::{
                 D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateDevice, ID2D1Bitmap1,
                 ID2D1DeviceContext, ID2D1SolidColorBrush,
             },
-            Direct3D::{
-                D3D_DRIVER_TYPE_HARDWARE, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
-                Fxc::D3DCompile, ID3DBlob,
-            },
+            Direct3D::D3D_DRIVER_TYPE_HARDWARE,
             Direct3D11::{
-                D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE,
-                D3D11_BOX, D3D11_BUFFER_DESC, D3D11_CPU_ACCESS_READ,
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_MAP_READ,
+                D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE,
+                D3D11_BOX, D3D11_CPU_ACCESS_READ,
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAP_READ,
                 D3D11_MAP_FLAG_DO_NOT_WAIT,
-                D3D11_MAPPED_SUBRESOURCE, D3D11_RESOURCE_MISC_GENERATE_MIPS, D3D11_SAMPLER_DESC,
-                D3D11_SDK_VERSION, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE2D_DESC,
-                D3D11_USAGE_STAGING, D3D11_VIEWPORT, D3D11CreateDevice, ID3D11Buffer,
+                D3D11_MAPPED_SUBRESOURCE, D3D11_RESOURCE_MISC_GENERATE_MIPS, 
+                D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
+                D3D11_USAGE_STAGING, D3D11CreateDevice,
                 ID3D11Device, ID3D11DeviceContext, ID3D11PixelShader, ID3D11RenderTargetView,
                 ID3D11SamplerState, ID3D11ShaderResourceView, ID3D11Texture2D,
                 ID3D11VertexShader,
@@ -65,9 +62,14 @@ use windows::{
         },
         UI::WindowsAndMessaging::PostMessageW,
     },
-    core::{Error, HSTRING, Interface, PCSTR, Result, factory, s, w},
+    core::{HSTRING, Interface, Result, factory, s, w},
 };
 use windows_numerics::{Matrix3x2, Vector2};
+
+use crate::{
+    engine::Scene,
+    pipeline::{Pipeline, bytes, compile},
+};
 
 pub const TEXT_FONT: &str = "Segoe UI Variable Text";
 pub const ICON_FONT: &str = "Segoe Fluent Icons";
@@ -81,9 +83,7 @@ pub struct Gfx {
     dwrite: IDWriteFactory,
     factory: IDXGIFactory2,
     composition: IDCompositionDevice,
-    vertex: ID3D11VertexShader,
-    pixel: ID3D11PixelShader,
-    sampler: ID3D11SamplerState,
+    pipeline: Pipeline,
 }
 
 pub struct Canvas {
@@ -99,28 +99,18 @@ pub struct Canvas {
     capture_guard: crate::capture_mode::SurfaceGuard,
 }
 
-#[repr(C)]
-#[derive(Default)]
-pub struct Uniforms {
-    pub size: [f32; 2],
-    pub scale: f32,
-    pub dark: f32,
-    pub pill: [f32; 4],
-    pub tag: [f32; 4],
-    pub pill_radius: f32,
-    pub tag_radius: f32,
-    pub tag_alpha: f32,
-    pub frost: f32,
-}
 
 pub struct Capture {
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
     held: RefCell<Option<Direct3D11CaptureFrame>>,
+    /// Top-left corner of the captured monitor in virtual-screen coordinates.
+    origin: POINT,
+    /// The monitor is in HDR mode. The frames are still the SDR (B8G8R8A8) desktop Windows composes.
+    pub hdr: bool,
 }
 
 pub struct Lens {
-    constants: ID3D11Buffer,
     backdrop: ID3D11Texture2D,
     backdrop_view: ID3D11ShaderResourceView,
     probe: ID3D11Texture2D,
@@ -172,38 +162,6 @@ pub fn sift(dirty: &[RECT], own: &[RECT], focus: RECT) -> (bool, bool) {
     (foreign, echo)
 }
 
-unsafe fn compile(source: &str, entry: PCSTR, profile: PCSTR) -> Result<ID3DBlob> {
-    let mut code = None;
-    let mut errors = None;
-    let compiled = unsafe {
-        D3DCompile(
-            source.as_ptr() as _,
-            source.len(),
-            None,
-            None,
-            None,
-            entry,
-            profile,
-            0,
-            0,
-            &mut code,
-            Some(&mut errors),
-        )
-    };
-    if let (Err(error), Some(log)) = (&compiled, errors) {
-        let text = unsafe {
-            std::slice::from_raw_parts(log.GetBufferPointer() as *const u8, log.GetBufferSize())
-        };
-        return Err(Error::new(error.code(), String::from_utf8_lossy(text).as_ref()));
-    }
-    compiled?;
-    Ok(code.unwrap())
-}
-
-unsafe fn bytes(blob: &ID3DBlob) -> &[u8] {
-    unsafe { std::slice::from_raw_parts(blob.GetBufferPointer() as *const u8, blob.GetBufferSize()) }
-}
-
 impl Gfx {
     pub fn new() -> Result<Self> {
         unsafe {
@@ -227,23 +185,7 @@ impl Gfx {
                 .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
 
-            let mut vertex = None;
-            let mut pixel = None;
-            let glass = include_str!("glass.hlsl");
-            device.CreateVertexShader(bytes(&compile(glass, s!("vs"), s!("vs_5_0"))?), None, Some(&mut vertex))?;
-            device.CreatePixelShader(bytes(&compile(glass, s!("ps"), s!("ps_5_0"))?), None, Some(&mut pixel))?;
-            let mut sampler = None;
-            device.CreateSamplerState(
-                &D3D11_SAMPLER_DESC {
-                    Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
-                    AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
-                    AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
-                    AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
-                    MaxLOD: f32::MAX,
-                    ..Default::default()
-                },
-                Some(&mut sampler),
-            )?;
+            let pipeline = Pipeline::new(&device)?;
 
             Ok(Self {
                 factory: dxgi.GetAdapter()?.GetParent()?,
@@ -251,9 +193,7 @@ impl Gfx {
                 dwrite: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?,
                 context: context.unwrap(),
                 ink: dc.CreateSolidColorBrush(&color(1.0, 1.0, 1.0, 1.0), None)?,
-                vertex: vertex.unwrap(),
-                pixel: pixel.unwrap(),
-                sampler: sampler.unwrap(),
+                pipeline,
                 device,
                 dc,
             })
@@ -318,7 +258,7 @@ impl Gfx {
     }
 
     pub fn sampler(&self) -> &ID3D11SamplerState {
-        &self.sampler
+        self.pipeline.sampler()
     }
 
     pub fn ink(&self, fill: D2D1_COLOR_F) -> &ID2D1SolidColorBrush {
@@ -439,9 +379,23 @@ impl Canvas {
 }
 
 impl Capture {
+    /// Capture the primary monitor.
     pub fn new(gfx: &Gfx, notify: HWND, message: u32) -> Result<Self> {
+        let monitor = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
+        let info = crate::monitors::list().into_iter().find(|candidate| candidate.handle == monitor);
+        Self::for_monitor(gfx, monitor, info.map(|m| (POINT { x: m.rect.left, y: m.rect.top }, m.hdr)), notify, message)
+    }
+
+    /// Capture one monitor. Every glass surface on it shares this single capture.
+    pub fn for_monitor(
+        gfx: &Gfx,
+        monitor: windows::Win32::Graphics::Gdi::HMONITOR,
+        placement: Option<(POINT, bool)>,
+        notify: HWND,
+        message: u32,
+    ) -> Result<Self> {
+        let (origin, hdr) = placement.unwrap_or((POINT::default(), false));
         unsafe {
-            let monitor = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
             let item: GraphicsCaptureItem =
                 factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?.CreateForMonitor(monitor)?;
             let device: IDirect3DDevice =
@@ -468,7 +422,7 @@ impl Capture {
             session.SetIsCursorCaptureEnabled(false)?;
             session.SetIsBorderRequired(false)?;
             session.StartCapture()?;
-            Ok(Self { pool, session, held: RefCell::new(None) })
+            Ok(Self { pool, session, held: RefCell::new(None), origin, hdr })
         }
     }
 
@@ -510,11 +464,22 @@ impl Capture {
 }
 
 impl Capture {
+    /// A virtual-screen rectangle in the coordinates of this capture's frames.
+    fn local(&self, area: RECT) -> RECT {
+        RECT {
+            left: area.left - self.origin.x,
+            top: area.top - self.origin.y,
+            right: area.right - self.origin.x,
+            bottom: area.bottom - self.origin.y,
+        }
+    }
+
     pub fn stamp(&self) -> Option<i64> {
         self.held.borrow().as_ref().and_then(|frame| frame.SystemRelativeTime().ok()).map(|time| time.Duration)
     }
 
     pub fn crop(&self, gfx: &Gfx, area: RECT) -> Result<Option<ID3D11ShaderResourceView>> {
+        let area = self.local(area);
         let held = self.held.borrow();
         let Some(frame) = held.as_ref() else { return Ok(None) };
         if area.right <= area.left || area.bottom <= area.top {
@@ -577,17 +542,6 @@ impl Lens {
     pub fn new(gfx: &Gfx, canvas: &Canvas) -> Result<Self> {
         canvas.capture_guard.exclude_from_backdrop()?;
         unsafe {
-            let mut constants = None;
-            gfx.device.CreateBuffer(
-                &D3D11_BUFFER_DESC {
-                    ByteWidth: size_of::<Uniforms>() as u32,
-                    BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
-                    ..Default::default()
-                },
-                None,
-                Some(&mut constants),
-            )?;
-
             let mut backdrop = None;
             gfx.device.CreateTexture2D(
                 &D3D11_TEXTURE2D_DESC {
@@ -626,7 +580,6 @@ impl Lens {
             )?;
 
             Ok(Self {
-                constants: constants.unwrap(),
                 backdrop,
                 backdrop_view: backdrop_view.unwrap(),
                 probe: probe.unwrap(),
@@ -639,6 +592,7 @@ impl Lens {
     }
 
     fn load(&self, gfx: &Gfx, capture: &Capture, area: RECT) -> Result<()> {
+        let area = capture.local(area);
         let held = capture.held.borrow();
         let Some(frame) = held.as_ref() else { return Ok(()) };
         if self.loaded.borrow().as_ref() == Some(frame) {
@@ -719,30 +673,16 @@ impl Lens {
         Ok(Some(differs))
     }
 
-    pub fn draw(&self, gfx: &Gfx, capture: &Capture, canvas: &Canvas, area: RECT, uniforms: &Uniforms) -> Result<()> {
+    /// Forget which capture frame is loaded, so the next draw copies the backdrop again. Needed when
+    /// the surface moved: the frame is the same, but the part of it under the surface is not.
+    pub fn reload(&self) {
+        self.loaded.replace(None);
+    }
+
+    /// Draw `scene` into the canvas over the part of the desktop under `area`.
+    pub fn draw(&self, gfx: &Gfx, capture: &Capture, canvas: &Canvas, area: RECT, scene: &Scene) -> Result<()> {
         self.load(gfx, capture, area)?;
-        unsafe {
-            let c = &gfx.context;
-            c.UpdateSubresource(&self.constants, 0, None, uniforms as *const _ as _, 0, 0);
-            c.OMSetRenderTargets(Some(&[Some(canvas.view.clone())]), None);
-            c.OMSetBlendState(None, None, u32::MAX);
-            c.RSSetState(None);
-            c.RSSetViewports(Some(&[D3D11_VIEWPORT {
-                Width: canvas.width as f32,
-                Height: canvas.height as f32,
-                MaxDepth: 1.0,
-                ..Default::default()
-            }]));
-            c.IASetInputLayout(None);
-            c.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            c.VSSetShader(&gfx.vertex, None);
-            c.PSSetShader(&gfx.pixel, None);
-            c.PSSetConstantBuffers(0, Some(&[Some(self.constants.clone())]));
-            c.PSSetShaderResources(0, Some(&[Some(self.backdrop_view.clone())]));
-            c.PSSetSamplers(0, Some(&[Some(gfx.sampler.clone())]));
-            c.Draw(3, 0);
-            c.OMSetRenderTargets(None, None);
-        }
+        gfx.pipeline.draw(&gfx.context, &self.backdrop_view, canvas.view(), (canvas.width, canvas.height), &scene.uniforms());
         Ok(())
     }
 }

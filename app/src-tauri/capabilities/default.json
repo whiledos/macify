@@ -1,6 +1,11 @@
 {
   "identifier": "default",
-  "description": "Event access for the island window",
-  "windows": ["island"],
-  "permissions": ["core:default"]
+  "description": "Event access for the island and the Glass Lab",
+  "windows": ["island", "glass-lab"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-close",
+    "core:window:allow-minimize"
+  ]
 }

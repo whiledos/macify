@@ -21,7 +21,11 @@ use windows::{
 };
 use windows_numerics::Vector2;
 
-use macify_glass::gfx::{Canvas, Capture, Gfx, ICON_FONT, Lens, TEXT_FONT, Uniforms, color, rect, sift};
+use macify_glass::{
+    engine::{Scene, Shape},
+    gfx::{Canvas, Capture, Gfx, ICON_FONT, Lens, TEXT_FONT, color, rect, sift},
+    look,
+};
 use macify_winshell::shell::{self, Action, Reply};
 
 const WIDTH: f32 = 328.0;
@@ -259,7 +263,7 @@ impl ControlCenter {
         canvas.set_presentation(gfx, 0.92, Vector2::new(0.0, 0.0), origin, 0.0)?;
         let mut center = Self {
             sound, hwnd, area, front, canvas, lens, panel, origin, dpi: s,
-            dark: shell::dark_theme(), labels, glyphs, endpoint,
+            dark: look::current().dark, labels, glyphs, endpoint,
             volume: -1.0, muted: false,
             volume_text: gfx.layout("", TEXT_FONT, 400, 11.0 * s)?,
             network_name, network_text, connected, wireless,
@@ -446,18 +450,20 @@ impl ControlCenter {
         self.stale = false;
         let s = self.dpi;
         let (left, top) = (self.panel.X, self.panel.Y);
-        let uniforms = Uniforms {
-            size: [self.canvas.width as f32, self.canvas.height as f32],
-            scale: s,
-            dark: self.dark as u8 as f32,
-            pill: [left + WIDTH * s / 2.0, top + HEIGHT * s / 2.0, WIDTH * s / 2.0, HEIGHT * s / 2.0],
-            pill_radius: 24.0 * s,
-            // A control panel needs diffuse separation from busy app content.
-            // This material is local to this panel; the dock remains clear.
-            frost: 0.88,
-            ..Default::default()
-        };
-        self.lens.draw(gfx, capture, &self.canvas, self.area, &uniforms)?;
+        let look = look::current();
+        self.dark = look.dark;
+        // A control panel needs diffuse separation from busy app content; it carries text, so it
+        // does not adapt to the backdrop either.
+        let scene = Scene::new([self.canvas.width as f32, self.canvas.height as f32], s, look).with(
+            Shape::rounded(
+                [left + WIDTH * s / 2.0, top + HEIGHT * s / 2.0],
+                [WIDTH * s / 2.0, HEIGHT * s / 2.0],
+                24.0 * s,
+            )
+            .frost(0.88)
+            .adapt(0.0),
+        );
+        self.lens.draw(gfx, capture, &self.canvas, self.area, &scene)?;
         let tone = if self.dark { 1.0 } else { 0.06 };
         let point = |x: f32, y: f32| Vector2::new(left + x * s, top + y * s);
         let rounded = |bounds: [f32; 4], radius: f32| D2D1_ROUNDED_RECT {

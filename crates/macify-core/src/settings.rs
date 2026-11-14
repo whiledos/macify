@@ -26,6 +26,8 @@ pub const SAVE_DELAY: Duration = Duration::from_millis(250);
 pub struct Settings {
     pub version: u32,
     pub general: GeneralSettings,
+    pub appearance: AppearanceSettings,
+    pub accessibility: AccessibilitySettings,
     pub dock: DockSettings,
     pub island: IslandSettings,
 }
@@ -35,6 +37,8 @@ impl Default for Settings {
         Self {
             version: SCHEMA_VERSION,
             general: GeneralSettings::default(),
+            appearance: AppearanceSettings::default(),
+            accessibility: AccessibilitySettings::default(),
             dock: DockSettings::default(),
             island: IslandSettings::default(),
         }
@@ -45,6 +49,7 @@ impl Settings {
     /// Clamp every value into its valid range. Applied to everything that enters the store.
     pub fn sanitized(mut self) -> Self {
         self.version = SCHEMA_VERSION;
+        self.appearance = self.appearance.sanitized();
         self.dock = self.dock.sanitized();
         self.island = self.island.sanitized();
         self
@@ -56,6 +61,49 @@ impl Settings {
 pub struct GeneralSettings {
     /// Start Macify when the user signs in (`HKCU\...\Run`).
     pub open_at_login: bool,
+}
+
+/// Light / Dark / Auto, as in System Settings -> Appearance. `Auto` follows the Windows theme.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AppearanceMode {
+    #[default]
+    Auto,
+    Light,
+    Dark,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppearanceSettings {
+    pub mode: AppearanceMode,
+    /// The Liquid Glass slider: 0 = Clear, 1 = Tinted.
+    pub liquid_glass: f32,
+}
+
+impl Default for AppearanceSettings {
+    fn default() -> Self {
+        Self { mode: AppearanceMode::Auto, liquid_glass: 0.0 }
+    }
+}
+
+impl AppearanceSettings {
+    pub fn sanitized(mut self) -> Self {
+        self.liquid_glass =
+            if self.liquid_glass.is_finite() { self.liquid_glass.clamp(0.0, 1.0) } else { Self::default().liquid_glass };
+        self
+    }
+}
+
+/// Accessibility switches that change how glass is drawn. Each one is also forced on by the
+/// matching Windows setting (transparency effects off, high contrast on).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AccessibilitySettings {
+    /// Glass becomes a matte, almost opaque fill.
+    pub reduce_transparency: bool,
+    /// Glass gets an outline and a stronger tint.
+    pub increase_contrast: bool,
 }
 
 /// Tahoe Dock preferences (vexar). Ranges are the ones the dock was built around.
@@ -335,6 +383,11 @@ pub fn get() -> Settings {
     global().get()
 }
 
+/// Like [`get`], but `None` before [`init`] (offscreen rendering and tests have no store).
+pub fn try_get() -> Option<Settings> {
+    STORE.get().map(Store::get)
+}
+
 pub fn dock() -> DockSettings {
     global().get().dock
 }
@@ -448,6 +501,22 @@ mod tests {
         let store = Store::open(path.clone(), || unreachable!("file exists"));
         assert_eq!(store.get(), Settings::default());
         assert!(path.with_extension("json.bad").exists());
+    }
+
+    #[test]
+    fn appearance_and_accessibility_round_trip_through_set_path() {
+        let store = Store::open(scratch("appearance"), Settings::default);
+        assert_eq!(store.get().appearance.mode, AppearanceMode::Auto);
+        store.set_path("appearance.mode", serde_json::json!("dark")).unwrap();
+        store.set_path("appearance.liquidGlass", serde_json::json!(0.8)).unwrap();
+        store.set_path("accessibility.reduceTransparency", serde_json::json!(true)).unwrap();
+        let now = store.get();
+        assert_eq!(now.appearance.mode, AppearanceMode::Dark);
+        assert_eq!(now.appearance.liquid_glass, 0.8);
+        assert!(now.accessibility.reduce_transparency && !now.accessibility.increase_contrast);
+        assert!(store.set_path("appearance.mode", serde_json::json!("sepia")).is_err(), "unknown mode");
+        let clamped = store.set_path("appearance.liquidGlass", serde_json::json!(7.0)).unwrap();
+        assert_eq!(clamped.appearance.liquid_glass, 1.0);
     }
 
     #[test]

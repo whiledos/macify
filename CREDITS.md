@@ -26,8 +26,9 @@ as stated in Tahoe Dock's `companion/NOTICE.txt`. No code from it is included.
 
 ## Liquid Glass shader — own prototype
 
-`liquid-glass` (Desktop Duplication, SDF shapes, merge radius, regular/clear). Becomes
-`macify-glass` in phase 2.
+`liquid-glass` (Desktop Duplication, SDF shapes, merge radius, regular/clear). Its shader is the look
+of `macify-glass` (phase 2). An unchanged copy, `crates/macify-glass/tests/reference/liquid-glass.hlsl`,
+is the test oracle: the engine must render like it at default settings.
 
 ---
 
