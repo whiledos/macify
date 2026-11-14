@@ -171,6 +171,9 @@ struct App {
     hud: Option<Hud>,
     /// Notification banners, newest last.
     banners: Vec<macify_notify::banner::Banner>,
+    /// The volume overlay and the last volume seen (to tell a real change from other status news).
+    volume_hud: Option<macify_notify::volume::VolumeHud>,
+    last_volume: Option<(f32, bool)>,
     switcher_timer: usize,
     cycle: Option<(Vec<isize>, usize)>,
     clock: Instant,
@@ -220,6 +223,8 @@ impl App {
             mru: Mru::default(),
             hud: None,
             banners: Vec::new(),
+            volume_hud: None,
+            last_volume: None,
             switcher_timer: 0,
             cycle: None,
             clock: Instant::now(),
@@ -388,6 +393,9 @@ impl App {
         for banner in &mut self.banners {
             banner.invalidate();
         }
+        if let Some(volume) = &mut self.volume_hud {
+            volume.invalidate();
+        }
         if let Some(preview) = &mut self.tile_preview {
             preview.invalidate();
         }
@@ -425,7 +433,30 @@ impl App {
 
     /// Backings and banners follow their windows and animate on a timer that exists only while there are any.
     fn sync_backing_timer(&mut self) {
-        Self::sync_timer(self.backings.is_empty() && self.banners.is_empty(), &mut self.backing_timer);
+        Self::sync_timer(self.backings.is_empty() && self.banners.is_empty() && self.volume_hud.is_none(), &mut self.backing_timer);
+    }
+
+    /// The volume changed somewhere (keys, another app): show the overlay, unless the control panel is
+    /// open (its own slider shows it).
+    fn volume_changed(&mut self) {
+        let Some(endpoint) = self.bar.volume_endpoint() else { return };
+        let read = unsafe { endpoint.GetMasterVolumeLevelScalar().and_then(|level| endpoint.GetMute().map(|muted| (level, muted.as_bool()))) };
+        let Ok((level, muted)) = read else { return };
+        let before = self.last_volume.replace((level, muted));
+        if before.is_none_or(|(old, was)| (old - level).abs() < 0.001 && was == muted) || self.control.is_some() {
+            return;
+        }
+        match &mut self.volume_hud {
+            Some(hud) => hud.update(level, muted),
+            None => match macify_notify::volume::VolumeHud::new(&self.gfx, before.map_or(level, |(old, _)| old), muted) {
+                Ok(mut hud) => {
+                    hud.update(level, muted);
+                    self.volume_hud = Some(hud);
+                }
+                Err(error) => log::error(format!("could not show the volume overlay: {error}")),
+            },
+        }
+        self.sync_backing_timer();
     }
 
     /// Show what `notify` queued: new banners stack under the menu bar, at most four at a time.
@@ -829,6 +860,7 @@ impl App {
             own.extend(self.backings.iter().map(|backing| backing.area));
             own.extend(self.hud.as_ref().map(|hud| hud.area));
             own.extend(self.banners.iter().map(|banner| banner.area));
+            own.extend(self.volume_hud.as_ref().map(|volume| volume.area));
             own.extend(self.tile_preview.as_ref().map(|preview| preview.area));
             for backing in &mut self.backings {
                 backing.frame(&dirty, &own);
@@ -838,6 +870,9 @@ impl App {
             }
             for banner in &mut self.banners {
                 banner.frame(&dirty, &own);
+            }
+            if let Some(volume) = &mut self.volume_hud {
+                volume.frame(&dirty, &own);
             }
             if let Some(preview) = &mut self.tile_preview {
                 preview.frame(&dirty, &own);
@@ -870,6 +905,19 @@ impl App {
         }
         if let Some(hud) = &mut self.hud {
             backing_drew |= hud.tick(gfx, capture, dt)?;
+        }
+        if self.last_volume.is_none()
+            && let Some(endpoint) = self.bar.volume_endpoint()
+        {
+            // remember the volume the session starts with
+            self.last_volume = unsafe { endpoint.GetMasterVolumeLevelScalar().and_then(|level| endpoint.GetMute().map(|muted| (level, muted.as_bool()))).ok() };
+        }
+        if let Some(volume) = &mut self.volume_hud {
+            backing_drew |= volume.tick(gfx, capture, dt)?;
+            if volume.finished() {
+                self.volume_hud = None;
+                Self::sync_timer(self.backings.is_empty() && self.banners.is_empty(), &mut self.backing_timer);
+            }
         }
         if !self.banners.is_empty() {
             let mut top = 44.0 * shell::scale();
@@ -997,6 +1045,9 @@ impl App {
                 }
                 reply
             }
+            _ if self.volume_hud.as_ref().is_some_and(|volume| volume.hwnd == hwnd) => {
+                self.volume_hud.as_mut().map_or(Reply::Pass, |volume| volume.message(msg, lparam))
+            }
             _ if self.banners.iter().any(|banner| banner.hwnd == hwnd) => {
                 self.banners.iter_mut().find(|banner| banner.hwnd == hwnd).map_or(Reply::Pass, |banner| banner.message(msg, lparam))
             }
@@ -1026,6 +1077,7 @@ impl App {
             // menus switch and clicking the active menu toggles it closed.
             _ if hwnd == self.bar.hwnd => {
                 if msg == WM_STATUS || msg == WM_POWERBROADCAST {
+                    self.volume_changed();
                     if let Some(control) = &mut self.control {
                         control.status_changed();
                     }
