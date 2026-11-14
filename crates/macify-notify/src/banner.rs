@@ -33,11 +33,19 @@ use crate::{
 };
 
 /// Size of the card in points; the window is larger by `MARGIN` on every side for the glass's shadow.
-const WIDTH: f32 = 360.0;
-const PAD: f32 = 16.0;
-const ICON: f32 = 40.0;
+/// Measurements are those of the "Notification" component of Apple's macOS 26 UI Kit: a 344 pt card with a
+/// 20 pt corner radius, 12 pt above and below, 10 pt left and 14 pt right, a 32 pt icon in a 40 pt box and 8 pt
+/// between the icon and the text; banners are 16 pt apart and 16 pt from the screen's edge.
+const WIDTH: f32 = 344.0;
+const PAD_LEFT: f32 = 10.0;
+const PAD_RIGHT: f32 = 14.0;
+const PAD_Y: f32 = 12.0;
+const ICON: f32 = 32.0;
+const ICON_BOX: f32 = 40.0;
+const SPACING: f32 = 8.0;
+const RADIUS: f32 = 20.0;
 const MARGIN: f32 = 28.0;
-pub const GAP: f32 = 10.0;
+pub const GAP: f32 = 16.0;
 
 pub struct Banner {
     pub hwnd: HWND,
@@ -83,17 +91,17 @@ impl Banner {
         unsafe {
             let dpi = macify_winshell::shell::scale();
             let (screen_w, _) = (GetSystemMetrics(SM_CXSCREEN) as f32, GetSystemMetrics(SM_CYSCREEN) as f32);
-            let (pad, icon_side, margin) = (PAD * dpi, ICON * dpi, MARGIN * dpi);
+            let margin = MARGIN * dpi;
             let width = WIDTH * dpi;
-            let text_w = width - 2.0 * pad - icon_side - 12.0 * dpi;
-            let (title, title_h) = wrapped(gfx, &note.title, 650, 15.0 * dpi, text_w - 44.0 * dpi, 1)?;
-            let (body, body_h) = wrapped(gfx, &note.body, 400, 14.0 * dpi, text_w, 2)?;
-            let stamp = gfx.layout("now", TEXT_FONT, 400, 13.0 * dpi)?;
-            let text_h = title_h + if note.body.is_empty() { 0.0 } else { 2.0 * dpi + body_h };
-            let height = (2.0 * pad + text_h.max(icon_side)).max(64.0 * dpi);
+            let text_w = width - (PAD_LEFT + ICON_BOX + SPACING + PAD_RIGHT) * dpi;
+            let (title, title_h) = wrapped(gfx, &note.title, 700, 13.0 * dpi, text_w - 36.0 * dpi, 1)?;
+            let (body, body_h) = wrapped(gfx, &note.body, 400, 13.0 * dpi, text_w, 2)?;
+            let stamp = gfx.layout("now", TEXT_FONT, 400, 11.0 * dpi)?;
+            let text_h = title_h + if note.body.is_empty() { 0.0 } else { body_h };
+            let height = (2.0 * PAD_Y * dpi + text_h).max(56.0 * dpi);
 
             let (win_w, win_h) = ((width + 2.0 * margin).ceil() as i32, (height + 2.0 * margin).ceil() as i32);
-            let x = (screen_w - width - 14.0 * dpi - margin).round() as i32;
+            let x = (screen_w - width - 16.0 * dpi - margin).round() as i32;
             let hwnd = CreateWindowExW(
                 WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
                 macify_winshell::msg::CLASS,
@@ -228,35 +236,30 @@ impl Banner {
         let size = [self.canvas.width as f32, self.canvas.height as f32];
         let (card_w, card_h) = self.card;
         let scene = Scene::new(size, dpi, look).with(
-            Shape::rounded([size[0] / 2.0, size[1] / 2.0], [card_w / 2.0, card_h / 2.0], 28.0 * dpi).frost(0.55).adapt(0.0),
+            Shape::rounded([size[0] / 2.0, size[1] / 2.0], [card_w / 2.0, card_h / 2.0], RADIUS * dpi).frost(0.55).adapt(0.0),
         );
         self.lens.draw(gfx, capture, &self.canvas, self.area, &scene)?;
-        let tone = if look.dark { 1.0 } else { 0.08 };
-        let (pad, icon_side) = (PAD * dpi, ICON * dpi);
-        let text_x = margin + pad + icon_side + 12.0 * dpi;
+        let tone = if look.dark { 1.0 } else { 0.1 };
+        let icon_side = ICON * dpi;
+        // the icon sits in a 40 pt box, centred vertically; the text starts 8 pt after the box
+        let text_x = margin + (PAD_LEFT + ICON_BOX + SPACING) * dpi;
         self.canvas.paint(gfx, |dc| unsafe {
-            let top = margin + pad;
+            let top = margin + PAD_Y * dpi;
             if let Some(icon) = &self.icon {
-                dc.DrawBitmap(
-                    icon,
-                    Some(&rect(margin + pad, top, margin + pad + icon_side, top + icon_side)),
-                    1.0,
-                    D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
-                    None,
-                    None,
-                );
+                let (left, up) = (margin + (PAD_LEFT + (ICON_BOX - ICON) / 2.0) * dpi, margin + (card_h - icon_side) / 2.0);
+                dc.DrawBitmap(icon, Some(&rect(left, up, left + icon_side, up + icon_side)), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
             }
             let mut metrics = DWRITE_TEXT_METRICS::default();
             self.title.GetMetrics(&mut metrics)?;
-            dc.DrawTextLayout(Vector2::new(text_x, top - 1.0 * dpi), &self.title, gfx.ink(color(tone, tone, tone, 0.96)), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            dc.DrawTextLayout(Vector2::new(text_x, top), &self.title, gfx.ink(color(tone, tone, tone, 0.95)), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            dc.DrawTextLayout(Vector2::new(text_x, top + metrics.height), &self.body, gfx.ink(color(tone, tone, tone, 0.88)), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            let (stamp, extent) = &self.stamp;
             dc.DrawTextLayout(
-                Vector2::new(text_x, top + metrics.height + 1.0 * dpi),
-                &self.body,
-                gfx.ink(color(tone, tone, tone, 0.82)),
+                Vector2::new(margin + card_w - PAD_RIGHT * dpi - extent.X, top + 1.0 * dpi),
+                stamp,
+                gfx.ink(color(tone, tone, tone, 0.42)),
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
             );
-            let (stamp, extent) = &self.stamp;
-            dc.DrawTextLayout(Vector2::new(margin + card_w - pad - extent.X, top - 1.0 * dpi), stamp, gfx.ink(color(tone, tone, tone, 0.45)), D2D1_DRAW_TEXT_OPTIONS_CLIP);
             Ok(())
         })?;
         self.canvas.present(0)

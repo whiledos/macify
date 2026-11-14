@@ -144,7 +144,7 @@ async function setMode(next) {
 }
 
 async function onKey(e) {
-  if (e.target.closest?.(".sheet")) return;
+  if (e.target.closest?.(".sheet, .alert")) return;
   if (e.key === "Escape") { e.preventDefault(); if ($("q").value) { $("q").value = ""; mode === "apps" ? renderApps() : search(); } else hide(); return; }
   if (mode === "apps") {
     if (e.key === "Enter") {
@@ -190,7 +190,7 @@ async function start() {
   $("q").addEventListener("input", () => (mode === "apps" ? renderApps() : search()));
   addEventListener("keydown", onKey);
   // a click on the transparent part of the window dismisses it
-  document.body.addEventListener("pointerdown", (e) => { if (!e.target.closest(".bar, .panel, .sheet, .scrim")) hide(); });
+  document.body.addEventListener("pointerdown", (e) => { if (!e.target.closest(".bar, .panel, .sheet, .alert, .scrim")) hide(); });
   await setMode(location.hash.slice(1) === "apps" ? "apps" : "search");
   kit.glass.attach(invoke);
   listen("spotlight:show", (event) => setMode(event.payload === "apps" ? "apps" : "search"));

@@ -110,10 +110,13 @@ export function button({ text, kind = "", onClick }) {
 export function alert({ title, message, buttons = [["OK", "default"]] }) {
   return new Promise((resolve) => {
     const done = (label) => { scrim.remove(); resolve(label); };
+    // two buttons sit side by side (Cancel left, the default one right); more are stacked, default on top
+    const row = buttons.length <= 2;
+    const ordered = row ? buttons : [...buttons].reverse();
     const scrim = h("div", { className: "scrim" },
-      h("div", { className: "sheet", role: "alertdialog" },
-        h("h3", { textContent: title }), h("p", { textContent: message }),
-        h("div", { className: "buttons" }, buttons.map(([label, kind]) => h("button", { className: `push ${kind || ""}`, textContent: label, onclick: () => done(label) })))));
+      h("div", { className: "alert", role: "alertdialog" },
+        h("div", { className: "text" }, h("h3", { textContent: title }), message ? h("p", { textContent: message }) : null),
+        h("div", { className: row ? "buttons row" : "buttons" }, ordered.map(([label, kind]) => h("button", { className: `push ${kind || ""}`, textContent: label, onclick: () => done(label) })))));
     document.body.append(scrim);
   });
 }

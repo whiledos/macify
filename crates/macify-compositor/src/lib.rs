@@ -442,7 +442,7 @@ impl App {
             } else {
                 apps::icon(&note.app)
             };
-            let top = 44.0 * shell::scale() + self.banners.iter().filter(|banner| !banner.leaving()).map(Banner::slot).sum::<f32>();
+            let top = 49.0 * shell::scale() + self.banners.iter().filter(|banner| !banner.leaving()).map(Banner::slot).sum::<f32>();
             match Banner::new(&self.gfx, &note, icon.as_ref(), top) {
                 Ok(banner) => self.banners.push(banner),
                 Err(error) => log::error(format!("could not show a notification: {error}")),

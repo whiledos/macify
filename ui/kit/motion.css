@@ -28,7 +28,7 @@ body { transform-origin: 50% 45%; animation: win-in 280ms var(--spring) both; }
 .menu { transform-origin: top left; animation: menu-in 150ms var(--smooth) both; }
 .menu.sub { transform-origin: left top; animation-duration: 120ms; }
 .scrim { animation: fade-in 180ms ease both; }
-.sheet { animation: pop-in 320ms var(--spring) both; }
+.alert, .sheet { animation: pop-in 320ms var(--spring) both; }
 .toast { animation: rise-in 260ms var(--spring) both; }
 
 /* controls respond to the pointer */
