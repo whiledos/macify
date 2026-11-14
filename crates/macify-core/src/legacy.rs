@@ -54,7 +54,7 @@ pub fn import(dirs: &Dirs) -> Settings {
         }
     }
 
-    Settings { general: GeneralSettings { open_at_login }, dock, island, ..Settings::default() }.sanitized()
+    Settings { general: GeneralSettings { open_at_login, ..Default::default() }, dock, island, ..Settings::default() }.sanitized()
 }
 
 impl DockSettings {

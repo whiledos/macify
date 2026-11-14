@@ -1,0 +1,20 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico"],
+    "publisher": "whileAI",
+    "shortDescription": "Macify: macOS Tahoe look for Windows 11",
+    "externalBin": ["binaries/macify-guard"],
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "windows/hooks.nsh",
+        "displayLanguageSelector": true,
+        "languages": ["English", "Russian", "Ukrainian"]
+      }
+    }
+  }
+}

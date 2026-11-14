@@ -16,3 +16,5 @@ ui/**/dist/
 *.log
 *.bad
 .claude/
+
+app/src-tauri/binaries/

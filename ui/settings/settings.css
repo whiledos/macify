@@ -16,4 +16,8 @@
 .about .mark { width: 72px; height: 72px; margin: 0 auto 12px; border-radius: 18px; background: linear-gradient(160deg, #a9c2d8, #5c7b98); }
 .about h2 { margin: 0; }
 .about p { color: var(--ink-dim); margin: 6px auto; max-width: 440px; }
+.this-pc { max-width: 440px; margin: 14px auto; text-align: left; }
+.this-pc dl { display: grid; grid-template-columns: 110px 1fr; gap: 6px 14px; margin: 0; padding: 10px 14px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-card); font-size: 12px; }
+.this-pc dt { color: var(--ink-faint); text-align: right; }
+.this-pc dd { margin: 0; user-select: text; }
 .empty { color: var(--ink-dim); text-align: center; padding: 40px 0; }

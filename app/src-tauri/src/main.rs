@@ -9,6 +9,7 @@
 mod commands;
 mod finder;
 mod spotlight;
+mod system;
 mod tray;
 
 use std::sync::{
@@ -65,6 +66,14 @@ fn run() -> Result<(), String> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
+    // `macify.exe --restore` (run by the uninstaller): put the taskbar back and undo anything a dead
+    // run left behind, then leave. It touches nothing else.
+    if std::env::args().any(|arg| arg == "--restore") {
+        macify_winshell::shell::restore_taskbar();
+        rollback::recover_stale();
+        log::info("restore requested: system put back");
+        return Ok(());
+    }
     let Some(_instance) = SingleInstance::acquire("Macify.SingleInstance") else {
         return Ok(());
     };
@@ -116,6 +125,7 @@ fn run() -> Result<(), String> {
             let spot = handle.clone();
             macify_compositor::set_spotlight_opener(move |mode| spotlight::toggle(&spot, mode));
             spotlight::start(&handle);
+            system::start_theme_sync();
             let finder = handle.clone();
             macify_compositor::set_finder_opener(move || finder::show(&finder));
             if std::env::var_os("MACIFY_OPEN_SETTINGS").is_some() {
@@ -182,6 +192,7 @@ fn run() -> Result<(), String> {
             spotlight::spotlight_apps,
             spotlight::spotlight_run,
             spotlight::spotlight_hide,
+            system::system_info,
         ])
         .build(tauri::generate_context!())
         .map_err(|error| format!("could not start the interface: {error}"))?

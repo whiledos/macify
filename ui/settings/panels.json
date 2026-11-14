@@ -4,7 +4,8 @@
       "id": "general", "title": "General", "icon": "⚙", "color": "#8e8e93",
       "groups": [
         { "title": "Startup", "rows": [
-          { "label": "Open at login", "help": "Start Macify when you sign in to Windows.", "path": "general.openAtLogin", "control": "toggle", "keywords": "startup autostart boot" }
+          { "label": "Open at login", "help": "Start Macify when you sign in to Windows.", "path": "general.openAtLogin", "control": "toggle", "keywords": "startup autostart boot" },
+          { "label": "Language", "help": "Language of the Macify windows.", "path": "general.language", "control": "popup", "options": [["auto", "Automatic"], ["en", "English"], ["ru", "\u0420\u0443\u0441\u0441\u043a\u0438\u0439"], ["uk", "\u0423\u043a\u0440\u0430\u0457\u043d\u0441\u044c\u043a\u0430"]], "keywords": "russian ukrainian english locale" }
         ] }
       ]
     },
@@ -14,7 +15,8 @@
         { "rows": [
           { "label": "Appearance", "path": "appearance.mode", "control": "segmented", "options": [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]], "keywords": "theme dark light mode" },
           { "label": "Liquid Glass", "help": "Clear is see-through; Tinted is more opaque.", "path": "appearance.liquidGlass", "control": "slider", "min": 0, "max": 1, "step": 0.01, "ends": ["Clear", "Tinted"], "keywords": "glass transparency tint clear" },
-          { "label": "Theme color", "path": "appearance.accentColor", "control": "color", "keywords": "accent colour highlight" }
+          { "label": "Theme color", "path": "appearance.accentColor", "control": "color", "keywords": "accent colour highlight" },
+          { "label": "Switch the Windows theme too", "help": "Light and Dark also change the Windows apps and system theme. Auto leaves it alone.", "path": "appearance.syncWindowsTheme", "control": "toggle", "keywords": "windows dark mode sync" }
         ] }
       ]
     },

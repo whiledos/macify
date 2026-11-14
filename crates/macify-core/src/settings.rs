@@ -72,11 +72,23 @@ impl Settings {
     }
 }
 
+/// The language of Macify's own windows. `Auto` follows Windows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Language {
+    #[default]
+    Auto,
+    En,
+    Ru,
+    Uk,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GeneralSettings {
     /// Start Macify when the user signs in (`HKCU\...\Run`).
     pub open_at_login: bool,
+    pub language: Language,
 }
 
 /// Light / Dark / Auto, as in System Settings -> Appearance. `Auto` follows the Windows theme.
@@ -97,11 +109,13 @@ pub struct AppearanceSettings {
     pub liquid_glass: f32,
     /// Theme color, `#rrggbb`.
     pub accent_color: String,
+    /// Light and Dark also switch the Windows theme (not Auto). Off by default.
+    pub sync_windows_theme: bool,
 }
 
 impl Default for AppearanceSettings {
     fn default() -> Self {
-        Self { mode: AppearanceMode::Auto, liquid_glass: 0.0, accent_color: "#7f9db9".into() }
+        Self { mode: AppearanceMode::Auto, liquid_glass: 0.0, accent_color: "#7f9db9".into(), sync_windows_theme: false }
     }
 }
 

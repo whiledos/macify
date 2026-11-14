@@ -2,8 +2,8 @@
 (() => {
   const defaults = {
     version: 1,
-    general: { openAtLogin: false },
-    appearance: { mode: "dark", liquidGlass: 0, accentColor: "#7f9db9" },
+    general: { openAtLogin: false, language: "auto" },
+    appearance: { mode: "dark", liquidGlass: 0, accentColor: "#7f9db9", syncWindowsTheme: false },
     accessibility: { reduceTransparency: false, increaseContrast: false },
     dock: { size: 1, magnification: 1.7, hoverRange: 170, spacing: 14, frost: 0.1, labels: true, indicators: true, bounce: true, reducedMotion: false, windowEffects: true, windowEffectMs: 380 },
     island: { hideIdle: false, hidePopup: true, showCalls: true, showInFullscreen: false, glow: true, explicitBadge: true, compactStyle: "inline" },
@@ -24,6 +24,7 @@
       return settings;
     },
     settings_reset: ({ section }) => { settings[section] = structuredClone(defaults[section]); emit("settings:all", settings); return settings; },
+    system_info: () => ({ device: "DESKTOP-MACIFY", os: "Windows 11 Pro 25H2 (build 26200)", cpu: "AMD Ryzen 7 7800X3D", gpu: "NVIDIA GeForce RTX 4070", memory: "32 GB", uptime: "3 h 5 min" }),
     app_info: () => ({ name: "Macify", version: "0.1.0" }),
     glass_set_regions: ({ regions }) => { window.__glassRegions = regions; },
   };
