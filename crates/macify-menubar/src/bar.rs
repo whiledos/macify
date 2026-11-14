@@ -320,9 +320,10 @@ impl Bar {
             Kind::App => Some((self.name.clone(), TEXT_FONT, 700, 13.0)),
             Kind::Menu(index) => {
                 let title = self.app_menus.as_ref().and_then(|menus| menus.get(index)).map_or_else(|| MENUS[index].to_owned(), |menu| menu.title.clone());
-                Some((title, TEXT_FONT, 500, 13.0))
+                // the kit sets menu titles and the clock in Semibold (590)
+                Some((title, TEXT_FONT, 600, 13.0))
             }
-            Kind::Clock => Some((clock(), TEXT_FONT, 500, 13.0)),
+            Kind::Clock => Some((clock(), TEXT_FONT, 600, 13.0)),
             Kind::Language => Some((language(self.front).chars().take(2).collect(), TEXT_FONT, 700, 10.0)),
             _ => None,
         }
@@ -401,11 +402,12 @@ impl Bar {
                 None => (None, Vector2::new(symbol.map_or(15.0, Symbol::width) * s, 16.0 * s)),
             };
             let pad = match kind {
-                Kind::Logo => 12.0,
-                Kind::App | Kind::Menu(_) | Kind::Clock => 9.5,
+                // paddings of the Menu Bar component: 9 pt around titles and glyph cells, a 33 pt Apple menu
+                Kind::Logo => 8.5,
+                Kind::App | Kind::Menu(_) | Kind::Clock => 9.0,
                 Kind::Language => 9.0,
                 Kind::Item(_) => 5.0,
-                _ => 7.0,
+                _ => 9.0,
             };
             self.slots.push(Slot { kind, symbol, layout, extent, left: 0.0, width: extent.X + pad * s * 2.0 });
         }
@@ -515,8 +517,8 @@ impl Bar {
                 dc.FillRoundedRectangle(
                     &D2D1_ROUNDED_RECT {
                         rect: rect(slot.left, 3.0 * s, slot.left + slot.width, height - 3.0 * s),
-                        radiusX: 6.0 * s,
-                        radiusY: 6.0 * s,
+                        radiusX: 4.5 * s,
+                        radiusY: 4.5 * s,
                     },
                     gfx.ink(color(tone, tone, tone, if self.open.is_some() { 0.22 } else { 0.10 })),
                 );

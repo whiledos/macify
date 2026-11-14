@@ -27,12 +27,13 @@ use macify_glass::{
 };
 use macify_winshell::shell::{self, Entry, Menu, Reply};
 
-const ROW: f32 = 25.0;
+// Row 24, radius 12 and the 11 pt separator cell: the Menu of Apple's macOS 26 UI Kit.
+const ROW: f32 = 24.0;
 const RULE: f32 = 11.0;
 const PAD: f32 = 6.0;
 const INDENT: f32 = 12.0;
 const GUTTER: f32 = 19.0;
-const RADIUS: f32 = 13.0;
+const RADIUS: f32 = 12.0;
 const MARGIN: f32 = 32.0;
 const ACCENT: [f32; 3] = [0.04, 0.48, 1.0];
 const BACKDROP_TIMER: usize = 6;

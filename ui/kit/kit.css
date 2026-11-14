@@ -151,7 +151,13 @@ select option { background: var(--card); color: var(--ink); }
 .mi .tick { width: 12px; display: inline-flex; justify-content: center; }
 .mi .text { flex: 1; white-space: nowrap; }
 .mi .key, .mi .arrow { color: var(--ink-faint); margin-left: 18px; display: inline-flex; }
-.mi:hover:not(:disabled)::before, .mi.hot::before { background: var(--fill-strong); }
+/* the row under the pointer is the accent colour with white text (Sort By > Kind in the kit); the row whose submenu is open stays grey */
+.mi:hover:not(:disabled)::before { background: var(--accent); }
+.mi:hover:not(:disabled) { color: #fff; }
+.mi:hover:not(:disabled) .key, .mi:hover:not(:disabled) .arrow { color: rgba(255, 255, 255, 0.75); }
+.mi.hot::before, .mi.hot:hover:not(:disabled)::before { background: var(--fill-strong); }
+.mi.hot:hover:not(:disabled) { color: var(--ink); }
+.mi.hot:hover:not(:disabled) .key, .mi.hot:hover:not(:disabled) .arrow { color: var(--ink-faint); }
 .mi:disabled { opacity: 0.38; }
 .mi-sep { height: 1px; background: var(--fill-strong); margin: 5px -1px; }
 

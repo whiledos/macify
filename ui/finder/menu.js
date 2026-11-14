@@ -66,8 +66,9 @@ function build(items, level, close) {
         flyout.style.left = `${Math.max(4, left)}px`;
         flyout.style.top = `${Math.min(r.top - 5, innerHeight - f.height - 6)}px`;
         row._flyout = flyout;
+        row.classList.add("hot");
       };
-      const closeSub = () => { leave(flyout); flyout = null; };
+      const closeSub = () => { leave(flyout); flyout = null; row.classList.remove("hot"); };
       closers.push(closeSub);
       row.addEventListener("mouseenter", openSub);
       row.addEventListener("click", openSub);
