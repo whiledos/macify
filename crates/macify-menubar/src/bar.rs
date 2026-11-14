@@ -55,7 +55,9 @@ use macify_winshell::{
     tray::{self, Gesture},
 };
 
-const HEIGHT: f32 = 28.0;
+// The Menu Bar of Apple's macOS 26 UI Kit (exported as Menu Bar.svg): 45 high, 24 high title cells starting 10
+// from the top, 10 from the left edge and 20 from the right edge.
+const HEIGHT: f32 = 45.0;
 const ITEM: f32 = 18.0;
 const MENUS: [&str; 5] = ["File", "Edit", "View", "Window", "Help"];
 
@@ -415,12 +417,12 @@ impl Bar {
         // retain selection by identity instead of letting an index drift.
         self.open = open_kind.and_then(|kind| self.slots.iter().position(|slot| slot.kind == kind));
         self.hot = hot_kind.and_then(|kind| self.slots.iter().position(|slot| slot.kind == kind));
-        let mut near = 6.0 * s;
+        let mut near = 10.0 * s;
         for slot in &mut self.slots[..leading] {
             slot.left = near;
             near += slot.width;
         }
-        let mut far = width as f32 - 6.0 * s;
+        let mut far = width as f32 - 11.0 * s;
         for slot in self.slots[leading..].iter_mut().rev() {
             far -= slot.width;
             slot.left = far;
@@ -516,7 +518,7 @@ impl Bar {
             if let Some(slot) = self.open.or(self.hot).and_then(|index| self.slots.get(index)) {
                 dc.FillRoundedRectangle(
                     &D2D1_ROUNDED_RECT {
-                        rect: rect(slot.left, 3.0 * s, slot.left + slot.width, height - 3.0 * s),
+                        rect: rect(slot.left, ((height - 24.0 * s) / 2.0).floor(), slot.left + slot.width, ((height - 24.0 * s) / 2.0).floor() + 24.0 * s),
                         radiusX: 4.5 * s,
                         radiusY: 4.5 * s,
                     },
@@ -721,7 +723,7 @@ impl Bar {
             return Ok(Reply::Act(action));
         }
         let menu = Menu {
-            at: POINT { x: slot.left as i32, y: self.canvas.height as i32 + (3.0 * self.dpi) as i32 },
+            at: POINT { x: slot.left as i32, y: self.canvas.height as i32 - (9.0 * self.dpi) as i32 }, // the kit's menu starts 36 from the top, under the title cell
             above: false,
             entries: self.menu(slot.kind, wins),
         };
