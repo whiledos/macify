@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Macify UI kit</title>
+  <link rel="stylesheet" href="kit.css">
+  <link rel="stylesheet" href="motion.css">
+  <style>
+    html, body { overflow: auto; background: var(--window); }
+    body { padding: 28px 36px 60px; max-width: 760px; margin: 0 auto; animation: none; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    .lead { color: var(--ink-dim); margin: 0 0 22px; }
+    .demo { margin-bottom: 18px; }
+    .demo .row { min-height: 52px; }
+    .bar { display: flex; gap: 10px; margin-bottom: 22px; }
+  </style>
+</head>
+<body>
+  <h1>Macify UI kit</h1>
+  <p class="lead">Every control of the kit in one place. Hover the buttons for tooltips; click the pop-up, the combo box and the alert buttons.</p>
+  <div class="bar" id="bar"></div>
+  <div id="demo"></div>
+  <script type="module">
+    import * as kit from "./kit.js";
+    const h = (tag, props = {}, ...kids) => { const el = Object.assign(document.createElement(tag), props); for (const k of kids.flat()) if (k != null) el.append(k); return el; };
+    const row = (label, help, control) => h("div", { className: "row" }, h("div", { className: "text" }, h("div", { className: "label", textContent: label }), help ? h("div", { className: "help", textContent: help }) : null), h("div", { className: "ctl" }, control));
+    const group = (title, ...rows) => h("div", { className: "demo" }, h("div", { className: "group-title", textContent: title }), h("div", { className: "group" }, rows));
+    const note = (text) => { const t = h("div", { className: "toast", textContent: text }); document.body.append(t); setTimeout(() => t.classList.add("out"), 1400); setTimeout(() => t.remove(), 1900); };
+
+    const options = [["a", "Automatic"], ["b", "English"], ["c", "Русский"], ["d", "Українська"]];
+    const push = (text, kind, title) => { const b = kit.button({ text, kind, onClick: () => note(text) }).el; if (title) b.title = title; return b; };
+    const alertTwo = () => kit.alert({ title: "Empty the Trash?", message: "Items in the Trash will be deleted permanently.", buttons: [["Cancel", ""], ["Empty Trash", "danger"]] }).then((a) => note(a));
+    const alertThree = () => kit.alert({ title: "Save this message as a draft?", message: "This message has not been sent and contains unsaved changes. You can save it as a draft to work on later.", buttons: [["Cancel", ""], ["Delete", "danger"], ["Save", "default"]] }).then((a) => note(a));
+
+    const slider = kit.slider({ min: 0, max: 1, step: 0.01, onChange() {} }); slider.set(0.4);
+    const tog = kit.toggle({ onChange() {} }); tog.set(true);
+    const seg = kit.segmented({ options: [["x", "Icons"], ["y", "List"], ["z", "Columns"]], onChange() {} }); seg.set("y");
+    const step = kit.stepper({ min: 0, max: 10, step: 1, onChange() {} }); step.set(4);
+
+    document.getElementById("demo").append(
+      group("Buttons (hover for a tooltip)",
+        row("Push buttons", "Default, normal and destructive", h("div", { className: "ctl" }, push("Cancel", "", "A plain button"), push("Save", "default", "The default button"), push("Delete", "danger", "Destructive action")))),
+      group("Pop-up button and combo box",
+        row("Pop-up button", "A frosted list, not the system's drop-down", kit.popup({ options, onChange: (v) => note(`popup: ${v}`) }).el),
+        row("Combo box", "Type a value or pick one from the chevron", (() => { const c = kit.combo({ options, placeholder: "Language", onChange: (v) => note(`combo: ${v}`) }); c.el.style.width = "200px"; return c.el; })())),
+      group("Text fields",
+        row("Text field", "Focus it for the accent ring", h("input", { className: "field", placeholder: "Name", style: "width:200px" })),
+        row("Search field", null, h("label", { className: "search glass", style: "display:flex;align-items:center;gap:6px;width:200px;padding:0 12px;height:36px;border-radius:18px" }, h("input", { type: "search", placeholder: "Search", style: "flex:1;border:0;background:none;outline:none;font-weight:510" })))),
+      group("Switch, slider, segmented control, stepper",
+        row("Switch", "Press and hold: the knob widens", tog.el),
+        row("Slider", null, slider.el),
+        row("Segmented control", null, seg.el),
+        row("Stepper", null, step.el)),
+      group("Alerts",
+        row("Two buttons side by side", null, push("Show", "", "Opens an alert")),
+        row("Three buttons stacked", null, push("Show", "", "Opens an alert"))));
+    const shows = document.querySelectorAll(".demo:last-child .push");
+    shows[0].onclick = alertTwo; shows[1].onclick = alertThree;
+
+    document.getElementById("bar").append(
+      kit.button({ text: "Light / dark", onClick: () => { const r = document.documentElement; r.dataset.theme = r.dataset.theme === "dark" ? "light" : "dark"; } }).el,
+      kit.button({ text: "Context menu", onClick: (e) => kit.openList(e.currentTarget, [["1", "Open"], ["2", "Get Info"], ["3", "Move to Trash"]], "1", (v) => note(`menu: ${v}`)) }).el);
+  </script>
+</body>
+</html>
