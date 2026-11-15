@@ -2,6 +2,9 @@
 export const ru = {
   "General": "Основные", "Startup": "Запуск", "Open at login": "Открывать при входе",
   "Start Macify when you sign in to Windows.": "Запускать Macify при входе в Windows.",
+  "Notifications and sounds": "Уведомления и звуки", "Macify notifications": "Уведомления Macify",
+  "Show the notifications of other programs as Macify banners instead of Windows' own.": "Показывать уведомления других программ баннерами Macify вместо системных.",
+  "Interface sounds": "Звуки интерфейса", "Short sounds for the Trash, screenshots and notifications.": "Короткие звуки для корзины, скриншотов и уведомлений.",
   "Language": "Язык", "Language of the Macify windows.": "Язык окон Macify.", "Automatic": "Автоматически",
   "Appearance": "Внешний вид", "Auto": "Авто", "Light": "Светлый", "Dark": "Тёмный",
   "Liquid Glass": "Liquid Glass", "Clear is see-through; Tinted is more opaque.": "«Прозрачный» пропускает свет, «Тонированный» плотнее.",

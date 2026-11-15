@@ -83,12 +83,22 @@ pub enum Language {
     Uk,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GeneralSettings {
-    /// Start Macify when the user signs in (`HKCU\...\Run`).
+    /// Start Macify when the user signs in (a Task Scheduler task, or `HKCU\...\Run`).
     pub open_at_login: bool,
     pub language: Language,
+    /// Short sounds for the trash, a screenshot, a notification and the like.
+    pub interface_sounds: bool,
+    /// Show the notifications of other programs as Macify banners (and turn off Windows' own banners for them).
+    pub replace_system_notifications: bool,
+}
+
+impl Default for GeneralSettings {
+    fn default() -> Self {
+        Self { open_at_login: false, language: Language::Auto, interface_sounds: true, replace_system_notifications: true }
+    }
 }
 
 /// Light / Dark / Auto, as in System Settings -> Appearance. `Auto` follows the Windows theme.

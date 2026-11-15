@@ -6,6 +6,10 @@
         { "title": "Startup", "rows": [
           { "label": "Open at login", "help": "Start Macify when you sign in to Windows.", "path": "general.openAtLogin", "control": "toggle", "keywords": "startup autostart boot" },
           { "label": "Language", "help": "Language of the Macify windows.", "path": "general.language", "control": "popup", "options": [["auto", "Automatic"], ["en", "English"], ["ru", "\u0420\u0443\u0441\u0441\u043a\u0438\u0439"], ["uk", "\u0423\u043a\u0440\u0430\u0457\u043d\u0441\u044c\u043a\u0430"]], "keywords": "russian ukrainian english locale" }
+        ] },
+        { "title": "Notifications and sounds", "rows": [
+          { "label": "Macify notifications", "help": "Show the notifications of other programs as Macify banners instead of Windows' own.", "path": "general.replaceSystemNotifications", "control": "toggle", "keywords": "toast banner notification center replace" },
+          { "label": "Interface sounds", "help": "Short sounds for the Trash, screenshots and notifications.", "path": "general.interfaceSounds", "control": "toggle", "keywords": "sound audio click trash screenshot" }
         ] }
       ]
     },

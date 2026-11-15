@@ -499,7 +499,10 @@ impl App {
             };
             let top = 49.0 * shell::scale() + self.banners.iter().filter(|banner| !banner.leaving()).map(Banner::slot).sum::<f32>();
             match Banner::new(&self.gfx, &note, icon.as_ref(), top) {
-                Ok(banner) => self.banners.push(banner),
+                Ok(banner) => {
+                    macify_notify::sound::play(macify_notify::sound::Sound::Ding);
+                    self.banners.push(banner)
+                }
                 Err(error) => log::error(format!("could not show a notification: {error}")),
             }
         }
@@ -1252,6 +1255,7 @@ impl App {
                 Action::Open(target) => apps::open(target),
                 Action::EmptyTrash => {
                     let _ = SHEmptyRecycleBinW(Some(self.dock.hwnd), None, 0);
+                    macify_notify::sound::play(macify_notify::sound::Sound::Trash);
                     self.dock.refresh_recycle_bin(&self.gfx)?;
                 }
                 Action::Power(prompt, args) => {
@@ -1306,6 +1310,7 @@ impl App {
                 Action::ControlCenter => self.toggle_control(false)?,
                 Action::Sound => self.toggle_control(true)?,
                 Action::ScreenshotMode => {
+                    macify_notify::sound::play(macify_notify::sound::Sound::Shutter);
                     capture_mode::toggle_manual();
                     self.bar.refresh(&self.gfx)?;
                 }

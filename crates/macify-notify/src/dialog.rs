@@ -329,6 +329,7 @@ impl Alert {
             let _ = ShowWindow(hwnd, SW_SHOW);
             let _ = SetForegroundWindow(hwnd);
             let _ = SetFocus(Some(hwnd));
+            crate::sound::play(crate::sound::Sound::Pop);
             let focus = found.buttons.iter().position(|button| button.default).unwrap_or(0);
             Ok(Self {
                 hwnd,

@@ -2,6 +2,9 @@
 export const uk = {
   "General": "Загальні", "Startup": "Запуск", "Open at login": "Відкривати під час входу",
   "Start Macify when you sign in to Windows.": "Запускати Macify під час входу у Windows.",
+  "Notifications and sounds": "Сповіщення та звуки", "Macify notifications": "Сповіщення Macify",
+  "Show the notifications of other programs as Macify banners instead of Windows' own.": "Показувати сповіщення інших програм банерами Macify замість системних.",
+  "Interface sounds": "Звуки інтерфейсу", "Short sounds for the Trash, screenshots and notifications.": "Короткі звуки для кошика, знімків екрана та сповіщень.",
   "Language": "Мова", "Language of the Macify windows.": "Мова вікон Macify.", "Automatic": "Автоматично",
   "Appearance": "Вигляд", "Auto": "Авто", "Light": "Світла", "Dark": "Темна",
   "Liquid Glass": "Liquid Glass", "Clear is see-through; Tinted is more opaque.": "«Прозоре» пропускає світло, «Тоноване» щільніше.",
