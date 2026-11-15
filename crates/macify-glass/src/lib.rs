@@ -11,4 +11,5 @@ pub mod look;
 pub mod monitors;
 pub mod offscreen;
 pub mod pipeline;
+pub mod recipe;
 pub mod typography;

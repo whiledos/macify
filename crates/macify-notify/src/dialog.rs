@@ -221,6 +221,17 @@ pub struct Alert {
 
 const BACKDROP_TIMER: usize = 7;
 
+/// A button that throws something away gets the alert's destructive style (red text on a red tint).
+pub fn destructive(label: &str) -> bool {
+    let label = label.trim().to_lowercase().replace(['\u{2019}', '\'', '&'], "");
+    const WORDS: [&str; 14] = [
+        "delete", "dont save", "discard", "erase", "remove", "move to trash", "empty trash",
+        "удалить", "не сохранять", "стереть", "очистить корзину",
+        "видалити", "не зберігати", "стерти",
+    ];
+    WORDS.iter().any(|word| label == *word || label.starts_with(&format!("{word} ")))
+}
+
 fn wrapped(gfx: &Gfx, text: &str, weight: i32, size: f32, width: f32, max_lines: u32) -> Result<(IDWriteTextLayout, f32)> {
     let (layout, _) = gfx.layout(text, TEXT_FONT, weight, size)?;
     unsafe {
@@ -474,8 +485,10 @@ impl Alert {
             Shape::rounded([size[0] / 2.0, size[1] / 2.0], [card_w / 2.0, card_h / 2.0], 34.0 * dpi).frost(0.8).adapt(0.0),
         );
         self.lens.draw(gfx, capture, &self.canvas, self.area, &scene)?;
-        let tone = if look.dark { 1.0 } else { 0.08 };
-        let accent = color(0.04, 0.48, 1.0, 1.0);
+        let tone = if look.dark { 1.0 } else { 0.0 };
+        // the design files: #0091FF / #FF4747 dark, #0088FF / #FF383C light
+        let accent = if look.dark { color(0.0, 0.569, 1.0, 1.0) } else { color(0.0, 0.533, 1.0, 1.0) };
+        let red = if look.dark { color(1.0, 0.278, 0.278, 1.0) } else { color(1.0, 0.22, 0.235, 1.0) };
         self.canvas.paint(gfx, |dc| unsafe {
             let at = |x: f32, y: f32| Vector2::new(margin + x * dpi, margin + y * dpi);
             let shape = |b: [f32; 4], r: f32| D2D1_ROUNDED_RECT {
@@ -483,31 +496,39 @@ impl Alert {
                 radiusX: r * dpi,
                 radiusY: r * dpi,
             };
-            // a tint over the glass keeps the text readable on any backdrop
-            let tint = if look.dark { color(0.17, 0.17, 0.19, 0.62) } else { color(0.97, 0.97, 0.98, 0.66) };
+            // The design files' alert body: #1A1A1A (luminosity 70 % + 90 %, then lighten) dark, white at 70 %
+            // (lighten) with #BFBFBF at 10 % (darken) light; it keeps the text readable on any backdrop.
+            let tint = if look.dark { color(0.102, 0.102, 0.102, 0.72) } else { color(1.0, 1.0, 1.0, 0.7) };
             dc.FillRoundedRectangle(&shape([0.5, 0.5, self.card.0 - 0.5, self.card.1 - 0.5], 33.5), gfx.ink(tint));
             if let Some(icon) = &self.icon {
                 let top_left = at(16.0 + 6.0, self.icon_top);
                 dc.DrawBitmap(icon, Some(&rect(top_left.X, top_left.Y, top_left.X + 64.0 * dpi, top_left.Y + 64.0 * dpi)), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
             }
-            dc.DrawTextLayout(at(22.0, self.title_top), &self.title, gfx.ink(color(tone, tone, tone, 0.95)), D2D1_DRAW_TEXT_OPTIONS_NONE);
+            // title and text: white / black at 85 %
+            dc.DrawTextLayout(at(22.0, self.title_top), &self.title, gfx.ink(color(tone, tone, tone, 0.85)), D2D1_DRAW_TEXT_OPTIONS_NONE);
             if let Some(message) = &self.message {
                 dc.DrawTextLayout(at(22.0, self.message_top), message, gfx.ink(color(tone, tone, tone, 0.85)), D2D1_DRAW_TEXT_OPTIONS_NONE);
             }
             for (index, slot) in self.slots.iter().enumerate() {
                 let default = self.found.buttons[index].default;
+                let danger = !default && destructive(&self.found.buttons[index].label);
                 let state = if self.pressed == Some(index) && self.hot == Some(index) { 2 } else if self.hot == Some(index) { 1 } else { 0 };
                 let body = shape(slot.bounds, 14.0);
                 if default {
                     let shade = [1.0, 1.08, 0.88][state];
                     dc.FillRoundedRectangle(&body, gfx.ink(color(accent.r * shade, accent.g * shade, accent.b * shade, 1.0)));
+                } else if danger {
+                    // red at 23 % behind red text
+                    dc.FillRoundedRectangle(&body, gfx.ink(color(red.r, red.g, red.b, [0.23, 0.30, 0.38][state])));
                 } else {
-                    dc.FillRoundedRectangle(&body, gfx.ink(color(tone, tone, tone, [0.10, 0.15, 0.22][state])));
+                    // #141414 plus-lighter (white 8 %) dark, #E6E6E6 (black 10 %) light
+                    let base = if look.dark { 0.08 } else { 0.10 };
+                    dc.FillRoundedRectangle(&body, gfx.ink(color(tone, tone, tone, base + [0.0, 0.05, 0.12][state])));
                 }
                 if self.focus == index && self.hot.is_none() && self.pressed.is_none() && !default {
-                    dc.DrawRoundedRectangle(&body, gfx.ink(color(0.04, 0.48, 1.0, 0.7)), 1.5 * dpi, None);
+                    dc.DrawRoundedRectangle(&body, gfx.ink(color(accent.r, accent.g, accent.b, 0.7)), 1.5 * dpi, None);
                 }
-                let ink = if default { color(1.0, 1.0, 1.0, 1.0) } else { color(tone, tone, tone, 0.95) };
+                let ink = if default { color(1.0, 1.0, 1.0, 1.0) } else if danger { red } else { color(tone, tone, tone, 0.85) };
                 let (layout, extent) = &slot.label;
                 let middle = at((slot.bounds[0] + slot.bounds[2]) / 2.0, (slot.bounds[1] + slot.bounds[3]) / 2.0);
                 dc.DrawTextLayout(Vector2::new(middle.X - extent.X / 2.0, middle.Y - extent.Y / 2.0), layout, gfx.ink(ink), D2D1_DRAW_TEXT_OPTIONS_NONE);
@@ -648,6 +669,21 @@ impl Drop for Alert {
                 let _ = SetWindowPos(self.source, None, self.restore.0, self.restore.1, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
             }
             let _ = DestroyWindow(self.hwnd);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::destructive;
+
+    #[test]
+    fn buttons_that_throw_work_away_are_destructive() {
+        for label in ["Delete", "Don't Save", "Don\u{2019}t Save", "&Delete", "Move to Trash", "Удалить", "Не сохранять", "Видалити"] {
+            assert!(destructive(label), "{label}");
+        }
+        for label in ["Save", "Cancel", "OK", "Deleted items", "Retry", "Сохранить"] {
+            assert!(!destructive(label), "{label}");
         }
     }
 }

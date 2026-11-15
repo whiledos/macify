@@ -1,31 +1,50 @@
-// Macify Liquid Glass.
+// Macify Liquid Glass, ported from macOS 27.2.1 (26B131).
 //
-// Follows Apple's description of the material (WWDC25 219, HIG "Materials"): lensing (light is
-// bent and concentrated at the edges, not scattered), scattering (frost), adaptive luminosity
-// (regular) or dimming (clear), highlights that follow the geometry and the light, a shadow that
-// adapts to the content behind, illumination from within on touch. Larger elements are thicker
-// glass: stronger lensing, softer scattering, deeper shadow. It is an approximation, not Apple's
-// private shader; the optical constants are artistic choices.
+// The optics are those of RenderBox's `glassForeground_v1` (recovered AIR/LLVM IR, see
+// sources/macos27-reverse/reports/LIQUID-GLASS-SHADERS.md) fed with the numbers MenuBarAgent gives its
+// `GlassBackground` filter and key/fill highlight (`campo.glass.*`). `recipe.rs` lists every number, where
+// it comes from and the few places where the reverse is silent and a choice was made; the formulas there
+// are the CPU twins of the ones below.
 //
-// Built from the standalone `liquid-glass` prototype (SDF shapes, superellipse corners, merge,
-// Snell-law bezel with dispersion) and the dock's slab shader (premultiplied output, per-slab
-// blur, scale-aware constants).
+//   background  the backdrop, blurred by `blurRadius` with an opacity that follows the five
+//               (`blurDistance`, `blurOpacity`) stops of the signed distance to the edge
+//   foreground  a displaced copy: base offset `innerRefraction*` and chromatic vector
+//               `outerRefraction*`, both with the profile amount * (1 - sqrt(q (2 - q))), sampled 7 times
+//               with Apple's per-channel weights, faded out between `refractionDistance0/1`
+//   face        colour matrix: saturation 1.2, white 1, black 0
+//   specular    key light (angle 0) and fill light (angle pi, spread 120 degrees), 0.5 each, gain 1.2,
+//               curvature 0.7, a 1 pt rim inset by 1 pt
+//   shadow      opacity 0.25, 8 pt down
+//
+// Shapes asking for an explicit frost (text panels: menus, alerts, banners) blur harder than the recipe so
+// their text stays readable; the Settings slider (Clear .. Tinted) and the accessibility modes act on top.
 //
 // Output is PREMULTIPLIED alpha, written straight to a composition swap chain with blending off;
 // DirectComposition does the final composition. `desk` is the captured background BEFORE this
 // glass is drawn, with mip levels (the shader takes its blur from them).
 //
-// Distances in the cbuffer are physical pixels. Every tuned constant below is in UI units and
-// multiplied by S (= uView.z, physical pixels per UI unit), so the look is the same at any DPI
-// and dock size.
+// Distances in the cbuffer are physical pixels; the recipe is in points and multiplied by
+// S (= uView.z, physical pixels per point), so the look is the same at any DPI and dock size.
 
 #define MAX_SHAPES 16
+// share of the displacement spread between the red and blue taps (recipe::DISPERSION)
+#define DISPERSION 0.06
 
 cbuffer Scene : register(b0) {
     float4 uView;           // xy: backdrop size px, z: S (px per UI unit), w: shape count
     float4 uLook;           // x: clarity 0 (clear) .. 1 (tinted), y: dark 0/1, z: increase contrast, w: reduce transparency
     float4 uLight;          // xy: pointer px, z: touch glow 0..1, w: light rotation (radians)
     float4 uMisc;           // x: time (s), y: merge radius (UI units), zw: unused
+    // the recipe (recipe.rs, Recipe::constants), points
+    float4 uR0;             // innerRefractionAmount, innerRefractionHeight, outerRefractionAmount, outerRefractionHeight
+    float4 uR1;             // refractionDistance0, refractionDistance1, refractionOpacity, blurRadius
+    float4 uR2;             // blurOpacity0..3
+    float4 uR3;             // blurDistance0..3
+    float4 uR4;             // blurOpacity4, blurDistance4, faceColorMatrixSaturation, faceOpacity
+    float4 uR5;             // key: amount, angle, spread, height
+    float4 uR6;             // fill: amount, angle, spread, height
+    float4 uR7;             // specular curvature, gain, effectOffset, -
+    float4 uR8;             // glassShadowOpacity, shadow effectOffset, faceColorMatrixWhite, faceColorMatrixBlack
     float4 uA[MAX_SHAPES];  // cx, cy, half width, half height (px)
     float4 uB[MAX_SHAPES];  // kind, corner radius px (0 = automatic), opacity 0..1, variant (0 regular, 1 clear)
     float4 uC[MAX_SHAPES];  // x: frost 0..1 (explicit), y: adapt 0..1, z: scatter bias (mip levels), w: 1 = scatter like the liquid-glass prototype
@@ -192,6 +211,36 @@ float3 frostSample(float2 pixel, float lod) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The recipe's formulas (twins of recipe.rs)
+// ---------------------------------------------------------------------------------------------
+
+// glassForeground_v1: amount * (1 - saturate(sqrt(q (2 - q)))), q = saturate(depth / height)
+float refraction(float amount, float height, float depth) {
+    float q = saturate(depth / max(height, 1e-4));
+    return amount * (1.0 - saturate(sqrt(q * (2.0 - q))));
+}
+
+// the five (blurDistance, blurOpacity) stops, piecewise linear in the signed distance (points)
+float blurOpacity(float d) {
+    float o[5] = { uR2.x, uR2.y, uR2.z, uR2.w, uR4.x };
+    float x[5] = { uR3.x, uR3.y, uR3.z, uR3.w, uR4.y };
+    if (d <= x[0]) return o[0];
+    [unroll] for (int i = 0; i < 4; i++) {
+        if (d <= x[i + 1]) {
+            float span = x[i + 1] - x[i];
+            return span <= 0.0 ? o[i + 1] : lerp(o[i], o[i + 1], (d - x[i]) / span);
+        }
+    }
+    return o[4];
+}
+
+// a highlight lobe: a clamped cosine, widened by `spread`
+float lobe(float delta, float spread) {
+    float c = cos(1.5707963 + spread * 0.5);
+    return saturate((cos(delta) - c) / (1.0 - c));
+}
+
+// ---------------------------------------------------------------------------------------------
 // The glass
 // ---------------------------------------------------------------------------------------------
 
@@ -211,18 +260,15 @@ float4 ps(float4 sv : SV_Position) : SV_Target {
 
     // thickness: 0 for small controls, 1 for large panels
     float thick = saturate((f.size - 40.0) / 170.0);
+    // text panels (an explicit frost) are the "thick" materials of menus and alerts
+    float panel = 1.0 - saturate(f.autos);
 
-    // ---- shadow: deeper for thick glass, stronger over busy content, weaker over plain light content
-    float shOff = lerp(5.0, 16.0, thick) * S;
-    float ds = sceneDistance(p - float2(0, shOff)) / S;
-    float sh = lerp(0.16, 0.30, thick) * exp(-max(ds, 0.0) / lerp(9.0, 22.0, thick))
-             + 0.10 * exp(-max(dU, 0.0) / 2.5);
-    if (d > 0.0 && sh > 0.004) {
-        float lf = luma(backdrop(p, 5.0));
-        float hf = luma(backdrop(p, 1.0));
-        float busy = saturate(abs(hf - lf) * 5.0);
-        sh *= clamp(0.75 + 0.9 * busy - 0.4 * lf * (1.0 - busy), 0.35, 1.5);
-    }
+    // ---- shadow: glassShadowOpacity, effectOffset points down; a gaussian edge (the radius is not in
+    // the reverse; the kit's menus and alerts are darker in the dark appearance)
+    float ds = sceneDistance(p - float2(0, uR8.y * S)) / S;
+    float sigma = lerp(8.0, 16.0, thick);
+    float shOpacity = lerp(uR8.x, 0.45, dark * panel);
+    float sh = shOpacity / (1.0 + exp(1.702 * ds / sigma));
 
     float aa = saturate(0.5 - d);
     float3 col = 0;
@@ -232,23 +278,17 @@ float4 ps(float4 sv : SV_Position) : SV_Target {
                           sceneDistance(p + float2(0, 1)) - sceneDistance(p - float2(0, 1)));
         float gl = length(g);
         g = gl > 1e-4 ? g / gl : float2(0, 0);
+        float inset = max(-dU, 0.0);
 
         float3 lightBody = float3(1.0, 1.0, 1.0);
         float3 darkBody = float3(0.07, 0.07, 0.08);
 
-        // Scattering. Default: the liquid-glass prototype's rule - clear glass barely blurs, regular
-        // glass blurs more the thicker it is. A shape can ask for an explicit frost instead (text
-        // panels do). The Tinted end of the slider adds to either.
-        float lod;
-        if (f.autos > 0.5) {
-            lod = (f.variant > 0.5) ? 0.35 : lerp(1.3, 2.6, thick);
-            lod += clarity * 1.6;
-        } else {
-            lod = lerp(0.35, 4.0, saturate(f.frost + clarity * 0.5));
-        }
-        // mip level = log2(blur radius in px), so the blur grows with the display scale
-        lod = max(lod + f.bias + log2(S), 0.0);
-        float inset = max(-dU, 0.0);
+        // blur: the recipe's radius (mip level = log2 of the radius in px), the Clear variant
+        // barely blurs, text panels take their frost
+        float lod = log2(max(uR1.w * S, 1.0));
+        if (f.variant > 0.5) lod = log2(S) * 0.5;
+        if (panel > 0.5) lod = max(lod, lerp(0.35, 4.0, saturate(f.frost + clarity * 0.5)) + log2(S));
+        lod = max(lod + f.bias, 0.0);
 
         if (matte) {
             // Reduce Transparency: a matte fill. A heavily blurred hint of the backdrop keeps the
@@ -257,74 +297,84 @@ float4 ps(float4 sv : SV_Position) : SV_Target {
             float3 body = lerp(lightBody, darkBody * 1.6, dark);
             col = lerp(hint, body, 0.93);
         } else {
-            // ---- lensing: a convex squircle bezel, h(u) = (1 - u^4)^(1/4), refracted with Snell's law.
-            // The flat middle passes light straight through; the rim bends it sharply inward.
-            float bez = clamp(f.size * 0.46, 11.0, 50.0);
-            float depth = bez * lerp(1.5, 2.3, thick);
-            float t = saturate(-dU / bez);
-            float u = 1.0 - t;
-            float u4 = u * u * u * u;
-            float slope = min(u * u * u / pow(max(1.0 - u4, 1e-3), 0.75), 7.0);
-            float thI = atan(slope);
-            float3 thR = asin(sin(thI) / float3(1.47, 1.50, 1.53));    // slight dispersion
-            float3 disp = depth * tan(thI - thR) * S;
+            // ---- background: the backdrop, blurred as much as the distance stops say
+            float3 sharp = backdrop(p, f.variant > 0.5 ? 0.0 : log2(S));
+            float3 back = lerp(sharp, frostSample(p, lod), blurOpacity(-inset));
 
-            // ---- scattering
-            float2 at = p - g * disp.g;
-            [branch] if (abs(disp.r - disp.b) > 0.2) {
-                col.r = frostSample(p - g * disp.r, lod).r;
-                col.g = frostSample(at, lod).g;
-                col.b = frostSample(p - g * disp.b, lod).b;
-            } else {
-                col = frostSample(at, lod);
+            // ---- refraction: GlassBackground's inner and outer refraction, each with the quarter-circle
+            // profile of glassForeground_v1, added along the edge normal: a strong inward pull at the rim
+            // (inner, -60 over 16.7 pt) and a gentle outward push deeper in (outer, +44.8 over 28 pt).
+            // The displaced copy is sampled 7 times along the normal with Apple's per-channel weights
+            // (red leans out, blue in); the dispersion amount is not in the reverse, see recipe.rs.
+            float small = max(min(f.size, 200.0), 1.0);      // tiny shapes cannot bend light from beyond them
+            float shift = refraction(uR0.x, min(uR0.y, small), inset) + refraction(uR0.z, min(uR0.w, small), inset);
+            float2 A = g * shift * S;
+            float2 B = g * abs(shift) * DISPERSION * S;
+            float2 base = p + A;
+            float3 acc = 0;
+            [unroll] for (int k = 0; k < 3; k++) {
+                float t = 1.0 - k / 3.0;                     // 1, 2/3, 1/3
+                float3 c = panel > 0.5 ? frostSample(base + B * t, lod) : backdrop(base + B * t, lod);
+                acc.r += c.r * t;
+                acc.g += c.g * (1.0 - t);
             }
+            [unroll] for (int m = 0; m < 4; m++) {
+                float t = m / 3.0;                           // 0, 1/3, 2/3, 1
+                float3 c = panel > 0.5 ? frostSample(base - B * t, lod) : backdrop(base - B * t, lod);
+                acc.g += c.g * (1.0 - t);
+                acc.b += c.b * t;
+            }
+            float3 fore = acc * float3(0.5, 1.0 / 3.0, 0.5);
+            float t0 = saturate((-inset - uR1.x) / (uR1.y - uR1.x));
+            float keep = uR1.z * (1.0 - t0);
+            col = lerp(back, fore, keep);
+
+            // ---- face: the colour matrix (saturation around Rec. 709 luma, black and white points)
+            float l = luma(col);
+            float3 faced = uR8.w + (l + (col - l) * uR4.z) * (uR8.z - uR8.w);
+            col = lerp(col, faced, uR4.w);
 
             // ambient brightness of what is behind this part of the glass
-            float amb = luma(backdrop(at, 6.0));
+            float amb = luma(backdrop(base, 6.0));
 
             if (f.variant > 0.5) {
-                // clear: no adaptation, a dimming layer (35%) when the content is bright; the
-                // Tinted end of the slider turns it into a tinted body instead
+                // clear: a dimming layer (35%) when the content is bright; the Tinted end of the
+                // slider turns it into a tinted body instead
                 col *= 1.0 - 0.35 * smoothstep(0.45, 0.85, amb) * (1.0 - clarity);
-                float tint = clarity * 0.58;
                 float3 body = lerp(lightBody, darkBody, dark);
-                col = lerp(col, body, tint);
+                col = lerp(col, body, clarity * 0.58);
             } else {
-                // regular: adapts its luminosity - lighter glass over light content, darker over
-                // dark. Small elements flip fully, large ones only lean, so they stay calm.
+                // regular: no tint of its own (faceFillColor is not in the reverse); text panels keep a
+                // light veil for legibility, and the slider tints toward a body that follows the
+                // appearance or, as much as the shape adapts, the backdrop
                 float light = smoothstep(0.30, 0.62, amb);
-                float mode = 1.0 - dark;
-                float shown = lerp(mode, light, saturate(f.adapt));
+                float shown = lerp(1.0 - dark, light, saturate(f.adapt));
                 float3 body = lerp(darkBody, lightBody, shown);
-                float l = luma(col);
-                col = lerp(float3(l, l, l), col, lerp(1.28, 1.05, clarity));   // vibrancy
-                float baseTint = lerp(0.20, 0.13, thick);
-                float tint = baseTint + (0.62 - baseTint) * clarity;
-                col = lerp(col, body, tint);
+                float baseTint = panel * lerp(0.20, 0.13, thick);
+                col = lerp(col, body, baseTint + (0.62 - baseTint) * clarity);
             }
         }
 
-        // ---- highlights: the light sits up-left and shifts with the pointer, travelling around the rim
+        // ---- specular: key and fill light around the rim, a band `height` thick inset by |effectOffset|
         float ca = cos(uLight.w), sa = sin(uLight.w);
         float2 L0 = normalize(float2(-0.55, -0.83));
-        float2 L = float2(L0.x * ca - L0.y * sa, L0.x * sa + L0.y * ca);
-        float nd = dot(g, L);
-        float rim = smoothstep(2.2 * S, 0.0, -d);
-        float tone = lerp(1.0, 0.62, clarity);
-        if (matte) tone = 0.18;
-        float bezelU = 1.0 - saturate(inset / max(clamp(f.size * 0.46, 11.0, 50.0), 1.0));
-        col += tone * rim * (pow(saturate(nd), 1.5) * 0.9 + pow(saturate(-nd), 2.2) * 0.5 + 0.08);
-        if (!matte) {
-            // broad soft sheen over the bezel on the lit side, faint shading on the far side
-            col += tone * 0.10 * bezelU * bezelU * bezelU * saturate(nd * 0.5 + 0.5);
-            col -= 0.05 * bezelU * bezelU * saturate(-nd) * (1.0 - rim);
-        }
+        float2 Lk = float2(L0.x * ca - L0.y * sa, L0.x * sa + L0.y * ca);
+        float theta = atan2(g.y, g.x) - atan2(Lk.y, Lk.x);
+        float key = lobe(theta - uR5.y, uR5.z);
+        float fill = lobe(theta - uR6.y, uR6.z);
+        float offset = abs(uR7.z);
+        float bandK = pow(saturate(1.0 - abs(inset - offset) / max(uR5.w, 1e-3)), 1.0 / max(uR7.x, 1e-3));
+        float bandF = pow(saturate(1.0 - abs(inset - offset) / max(uR6.w, 1e-3)), 1.0 / max(uR7.x, 1e-3));
+        float spec = uR7.y * (uR5.x * key * bandK + uR6.x * fill * bandF);
+        float tone = matte ? 0.18 : 1.0;
+        col += tone * spec;
 
         // ---- illumination from within: starts under the pointer and spreads through the glass
         float glow = uLight.z;
         if (glow > 0.001 && !matte) {
-            float sigma = (50.0 + 260.0 * glow) * S;
-            float q = length(p - uLight.xy) / sigma;
+            float sigmaG = (50.0 + 260.0 * glow) * S;
+            float q = length(p - uLight.xy) / sigmaG;
+            float bezelU = 1.0 - saturate(inset / 20.0);
             col += glow * exp(-q * q) * (0.20 + 0.25 * bezelU * bezelU);
         }
 

@@ -46,6 +46,7 @@ use windows::{
 };
 use windows_numerics::Vector2;
 
+use crate::keyline;
 use crate::symbols::{self, Symbol};
 use macify_glass::gfx::{Canvas, Gfx, TEXT_FONT, color, rect};
 use macify_winshell::{
@@ -99,6 +100,8 @@ pub struct Bar {
     slots: Vec<Slot>,
     dpi: f32,
     pale: bool,
+    /// The key line's style: the backdrop under the bar counts as dark (keyline.rs).
+    dark_backdrop: bool,
     open: Option<usize>,
     hot: Option<usize>,
     tracking: bool,
@@ -212,6 +215,7 @@ impl Bar {
                 slots: Vec::new(),
                 dpi,
                 pale: true,
+                dark_backdrop: true,
                 open: None,
                 hot: None,
                 tracking: false,
@@ -353,7 +357,9 @@ impl Bar {
         let open_kind = self.open.and_then(|index| self.slots.get(index)).map(|slot| slot.kind);
         let hot_kind = self.hot.and_then(|index| self.slots.get(index)).map(|slot| slot.kind);
         if self.sampled.is_none_or(|sampled| sampled.elapsed() > Duration::from_secs(1)) {
-            self.pale = !shell::bright(RECT { left: 0, top: 0, right: width, bottom: height });
+            let luma = shell::luma(RECT { left: 0, top: 0, right: width, bottom: height });
+            self.pale = luma <= 165.0 / 255.0;
+            self.dark_backdrop = keyline::backdrop_is_dark(luma, self.dark_backdrop);
             self.sampled = Some(Instant::now());
         }
         self.items = tray::icons();
@@ -432,6 +438,10 @@ impl Bar {
             let trailing = CreateRectRgn(far as i32, 0, width, height);
             CombineRgn(Some(shape), Some(shape), Some(trailing), RGN_OR);
             let _ = DeleteObject(trailing.into());
+            // the key line runs the whole width, along the bottom of the reserved strip
+            let line = CreateRectRgn(0, height - (keyline::THICKNESS * s).ceil().max(1.0) as i32, width, height);
+            CombineRgn(Some(shape), Some(shape), Some(line), RGN_OR);
+            let _ = DeleteObject(line.into());
             SetWindowRgn(self.hwnd, Some(shape), false);
         }
         self.draw(gfx)
@@ -539,6 +549,13 @@ impl Bar {
                 );
             }
             dc.DrawImage(&list, None, None, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+            // macOS 27's key line: 1 pt of L* 50 grey, opaque over light backdrops, 35 % over dark ones
+            let grey = keyline::grey();
+            let thickness = (keyline::THICKNESS * s).max(1.0);
+            dc.FillRectangle(
+                &rect(0.0, height - thickness, self.canvas.width as f32, height),
+                gfx.ink(color(grey, grey, grey, keyline::opacity(self.dark_backdrop))),
+            );
             Ok(())
         })?;
         self.canvas.present(0)

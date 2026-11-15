@@ -27,15 +27,20 @@ use macify_glass::{
 };
 use macify_winshell::shell::{self, Entry, Menu, Reply};
 
-// Row 24, radius 12 and the 11 pt separator cell: the Menu of Apple's macOS 26 UI Kit.
+// The context menu of the Tahoe design files ("Light/Dark Context", large size): 244 pt wide, radius 12
+// (continuous corners), 5 pt padding, 24 pt rows, an 11 pt separator cell with a 1 pt line inset 10.67 pt,
+// text 12.5 pt from the edge, shortcuts 14.5 pt from the right, the hovered row a capsule of #0069F9.
 const ROW: f32 = 24.0;
 const RULE: f32 = 11.0;
-const PAD: f32 = 6.0;
-const INDENT: f32 = 12.0;
+const PAD: f32 = 5.0;
+const INDENT: f32 = 7.5;
+const RULE_INSET: f32 = 10.67;
+const KEYS_INSET: f32 = 14.5;
+const MIN_WIDTH: f32 = 244.0;
 const GUTTER: f32 = 19.0;
 const RADIUS: f32 = 12.0;
 const MARGIN: f32 = 32.0;
-const ACCENT: [f32; 3] = [0.04, 0.48, 1.0];
+const ACCENT: [f32; 3] = [0.0, 0.412, 0.976];
 const BACKDROP_TIMER: usize = 6;
 
 type Text = (IDWriteTextLayout, Vector2);
@@ -148,21 +153,21 @@ impl Popup {
         let s = shell::scale();
         let gutter = if menu.entries.iter().any(|entry| entry.checked) { GUTTER * s } else { 0.0 };
         let mut rows = Vec::new();
-        let (mut wide, mut tall) = (150.0 * s, PAD * s);
+        let (mut wide, mut tall) = (MIN_WIDTH * s, PAD * s);
         for entry in &menu.entries {
             let mut parts = entry.label.split('\t');
             let label = match parts.next() {
-                Some(text) if !text.is_empty() => Some(gfx.layout(text, TEXT_FONT, 500, 13.5 * s)?),
+                Some(text) if !text.is_empty() => Some(gfx.layout(text, TEXT_FONT, 500, 13.0 * s)?),
                 _ => None,
             };
             let keys = match parts.next() {
-                Some(text) => Some(gfx.layout(text, TEXT_FONT, 400, 13.5 * s)?),
+                Some(text) => Some(gfx.layout(text, TEXT_FONT, 400, 13.0 * s)?),
                 None => None,
             };
             let height = if label.is_some() { ROW } else { RULE } * s;
             let room = label.as_ref().map_or(0.0, |(_, extent)| extent.X)
                 + keys.as_ref().map_or(0.0, |(_, extent)| extent.X + 34.0 * s);
-            wide = wide.max(room + gutter + (PAD + INDENT) * s * 2.0);
+            wide = wide.max(room + gutter + (PAD + INDENT + KEYS_INSET) * s);
             rows.push(Row { top: tall, height, label, keys });
             tall += height;
         }
@@ -353,16 +358,19 @@ impl Popup {
                     rect: rect(left, top, left + wide, top + tall),
                     radiusX: RADIUS * s, radiusY: RADIUS * s,
                 },
-                gfx.ink(if self.dark { color(0.045, 0.05, 0.06, 0.26) }
-                    else { color(0.98, 0.985, 1.0, 0.34) }),
+                // the design files' panel: #D9D9D9 (luminosity 55 % + 40 %) light, #404040 at 80 % with a
+                // 20 % white overlay dark
+                gfx.ink(if self.dark { color(0.25, 0.25, 0.25, 0.62) }
+                    else { color(0.851, 0.851, 0.851, 0.4) }),
             );
             for (index, (row, entry)) in self.rows.iter().zip(&self.entries).enumerate() {
                 let (above, below) = (top + row.top, top + row.top + row.height);
                 let Some((label, extent)) = &row.label else {
+                    // the separator: #E6E6E6 plus-darker (black 10 %) light, #141414 plus-lighter (white 8 %) dark
                     let middle = (above + below) / 2.0;
                     dc.FillRectangle(
-                        &rect(left + (PAD + INDENT) * s, middle - 0.5 * s, left + wide - (PAD + INDENT) * s, middle + 0.5 * s),
-                        gfx.ink(color(tone, tone, tone, 0.16)),
+                        &rect(left + RULE_INSET * s, middle - 0.5 * s, left + wide - RULE_INSET * s, middle + 0.5 * s),
+                        gfx.ink(color(tone, tone, tone, if self.dark { 0.08 } else { 0.1 })),
                     );
                     continue;
                 };
@@ -371,14 +379,15 @@ impl Popup {
                     dc.FillRoundedRectangle(
                         &D2D1_ROUNDED_RECT {
                             rect: rect(left + PAD * s, above, left + wide - PAD * s, below),
-                            radiusX: 7.0 * s,
-                            radiusY: 7.0 * s,
+                            radiusX: (below - above) / 2.0,
+                            radiusY: (below - above) / 2.0,
                         },
                         gfx.ink(color(ACCENT[0], ACCENT[1], ACCENT[2], 1.0)),
                     );
                 }
                 let shade = if lit { 1.0 } else { tone };
-                let strength = if entry.action.is_none() { 0.4 } else { 0.96 };
+                // text: #F5F5F5 dark, black at 85 % light; disabled rows a quarter
+                let strength = if entry.action.is_none() { 0.25 } else if self.dark { 0.96 } else { 0.85 };
                 let start = left + (PAD + INDENT) * s;
                 if entry.checked {
                     let at = Vector2::new(start, (above + below - self.tick.1.Y) / 2.0);
@@ -392,9 +401,10 @@ impl Popup {
                 );
                 if let Some((keys, extent)) = &row.keys {
                     dc.DrawTextLayout(
-                        Vector2::new(left + wide - (PAD + INDENT) * s - extent.X, (above + below - extent.Y) / 2.0),
+                        Vector2::new(left + wide - KEYS_INSET * s - extent.X, (above + below - extent.Y) / 2.0),
                         keys,
-                        gfx.ink(color(shade, shade, shade, if lit { 0.85 } else { 0.5 })),
+                        // #404040 plus-lighter in the design files: a quarter of the text colour
+                        gfx.ink(color(shade, shade, shade, if lit { 0.75 } else { 0.25 })),
                         D2D1_DRAW_TEXT_OPTIONS_NONE,
                     );
                 }

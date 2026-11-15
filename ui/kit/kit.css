@@ -144,10 +144,11 @@ select option { background: var(--card); color: var(--ink); }
 .push.default { background: var(--accent); color: #fff; }
 .push.danger { color: var(--red); background: color-mix(in srgb, var(--red) 23%, transparent); }
 
-/* ---- menu (also the list of a pop-up button): radius 12, 24 px rows, 13/510 text, grey highlight reaching 7 px past the text ---- */
-.menu { position: fixed; z-index: 50; min-width: 244px; padding: 5px 12px; border-radius: 12px; font-weight: 510; background: var(--menu-fill); -webkit-backdrop-filter: blur(40px) saturate(1.8); backdrop-filter: blur(40px) saturate(1.8); box-shadow: 1.25px 0 0 -0.75px var(--menu-ring), -1.25px 0 0 -0.75px var(--menu-ring), 0 0 0 0.5px var(--menu-ring), 0 8px 48px rgba(0, 0, 0, 0.25); }
+/* ---- menu (also the list of a pop-up button): radius 12, 24 px rows, 13/510 text, the highlight a capsule reaching 7 px past the text
+   (the "Context" design files, large size: 244 wide, 5 px padding, text 12.5 px in, separator line inset 10.67) ---- */
+.menu { position: fixed; z-index: 50; min-width: 244px; padding: 5px 12.5px; border-radius: 12px; font-weight: 510; background: var(--menu-fill); -webkit-backdrop-filter: blur(40px) saturate(1.8); backdrop-filter: blur(40px) saturate(1.8); box-shadow: 1.25px 0 0 -0.75px var(--menu-ring), -1.25px 0 0 -0.75px var(--menu-ring), 0 0 0 0.5px var(--menu-ring), 0 8px 48px rgba(0, 0, 0, 0.25); }
 .mi { display: flex; align-items: center; width: 100%; gap: 8px; height: 24px; padding: 0; text-align: left; position: relative; }
-.mi::before { content: ""; position: absolute; inset: 0 -7px; border-radius: 8px; z-index: -1; transition: background-color 0.08s ease; }
+.mi::before { content: ""; position: absolute; inset: 0 -7.5px; border-radius: 12px; z-index: -1; transition: background-color 0.08s ease; }
 .mi .tick { width: 12px; display: inline-flex; justify-content: center; }
 .mi .text { flex: 1; white-space: nowrap; }
 .mi .key, .mi .arrow { color: var(--ink-faint); margin-left: 18px; display: inline-flex; }
@@ -159,7 +160,7 @@ select option { background: var(--card); color: var(--ink); }
 .mi.hot:hover:not(:disabled) { color: var(--ink); }
 .mi.hot:hover:not(:disabled) .key, .mi.hot:hover:not(:disabled) .arrow { color: var(--ink-faint); }
 .mi:disabled { opacity: 0.38; }
-.mi-sep { height: 1px; background: var(--fill-strong); margin: 5px -1px; }
+.mi-sep { height: 1px; background: var(--fill-strong); margin: 5px -1.83px; }
 
 /* ---- tooltip: a small frosted label that appears after the pointer rests on a control ---- */
 /* kit values: padding 3/6/2, 11/13 text, "Ultrathick" material (#ececec at 88 %, blur 30), a 1 px and a 4 px shadow */

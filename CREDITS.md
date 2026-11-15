@@ -26,9 +26,15 @@ as stated in Tahoe Dock's `companion/NOTICE.txt`. No code from it is included.
 
 ## Liquid Glass shader — own prototype
 
-`liquid-glass` (Desktop Duplication, SDF shapes, merge radius, regular/clear). Its shader is the look
-of `macify-glass` (phase 2). An unchanged copy, `crates/macify-glass/tests/reference/liquid-glass.hlsl`,
-is the test oracle: the engine must render like it at default settings.
+`liquid-glass` (Desktop Duplication, SDF shapes, merge radius, regular/clear). Its shapes, merge and
+backdrop handling are still the base of `macify-glass`; its optics were the look until the macOS 27 port.
+
+## Liquid Glass optics, Dock magnification — own static reverse of macOS 27.2.1
+
+`sources/macos27-reverse` (local only, not in git): the RenderBox glass shaders, MenuBarAgent's glass
+settings and the Dock's fisheye curve, recovered from the user's own IPSW. `crates/macify-glass/src/recipe.rs`
+and `crates/macify-dock/src/fisheye.rs` carry the numbers and formulas with their sources. Apple's numbers and
+algorithms, re-implemented; no Apple code or binaries are included.
 
 ---
 

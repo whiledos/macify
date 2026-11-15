@@ -108,6 +108,11 @@ pub fn dark_theme() -> bool {
 }
 
 pub fn bright(area: RECT) -> bool {
+    luma(area) > 165.0 / 255.0
+}
+
+/// Mean Rec. 601 luma (0..1, gamma-encoded) of what the screen shows in `area`.
+pub fn luma(area: RECT) -> f32 {
     const SAMPLE: (i32, i32) = (64, 4);
     unsafe {
         let screen = GetDC(None);
@@ -149,7 +154,7 @@ pub fn bright(area: RECT) -> bool {
             .as_chunks::<4>().0.iter()
             .map(|p| (p[2] as u32 * 299 + p[1] as u32 * 587 + p[0] as u32 * 114) / 1000)
             .sum();
-        luma / (SAMPLE.0 * SAMPLE.1) as u32 > 165
+        luma as f32 / (SAMPLE.0 * SAMPLE.1) as f32 / 255.0
     }
 }
 

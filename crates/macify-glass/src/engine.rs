@@ -5,6 +5,8 @@
 //! constants (bezel width, shadow reach, ...) to pixels, so one element looks the same at any
 //! DPI and dock size.
 
+use crate::recipe::{MACOS_27, Recipe};
+
 pub const MAX_SHAPES: usize = 16;
 
 /// The outline of one piece of glass. The numbers are the ones `glass.hlsl` switches on.
@@ -134,12 +136,14 @@ pub struct Scene {
     pub time: f32,
     /// Shapes closer than this (UI units) melt into one another. 0 keeps them separate.
     pub merge: f32,
+    /// The material's optical constants: macOS 27's unless a lab overrides them.
+    pub recipe: Recipe,
     pub shapes: Vec<Shape>,
 }
 
 impl Scene {
     pub fn new(size: [f32; 2], scale: f32, look: Look) -> Self {
-        Self { size, scale, look, light: Light::default(), time: 0.0, merge: 0.0, shapes: Vec::new() }
+        Self { size, scale, look, light: Light::default(), time: 0.0, merge: 0.0, recipe: MACOS_27, shapes: Vec::new() }
     }
 
     pub fn with(mut self, shape: Shape) -> Self {
@@ -159,6 +163,7 @@ impl Scene {
         ];
         u.light = [self.light.pointer[0], self.light.pointer[1], self.light.glow, self.light.rotation];
         u.misc = [self.time, self.merge.max(0.0), 0.0, 0.0];
+        u.recipe = self.recipe.constants();
         for (index, shape) in self.shapes.iter().take(MAX_SHAPES).enumerate() {
             u.a[index] = [shape.center[0], shape.center[1], shape.half[0].max(0.0), shape.half[1].max(0.0)];
             u.b[index] = [shape.kind as u32 as f32, shape.radius.max(0.0), shape.opacity.clamp(0.0, 1.0), shape.variant as u32 as f32];
@@ -182,6 +187,8 @@ pub struct Uniforms {
     pub look: [f32; 4],
     pub light: [f32; 4],
     pub misc: [f32; 4],
+    /// `Recipe::constants`, read by the shader's `uR*` registers.
+    pub recipe: [[f32; 4]; 9],
     pub a: [[f32; 4]; MAX_SHAPES],
     pub b: [[f32; 4]; MAX_SHAPES],
     pub c: [[f32; 4]; MAX_SHAPES],
@@ -194,6 +201,7 @@ impl Uniforms {
             look: [0.0; 4],
             light: [0.0; 4],
             misc: [0.0; 4],
+            recipe: [[0.0; 4]; 9],
             a: [[0.0; 4]; MAX_SHAPES],
             b: [[0.0; 4]; MAX_SHAPES],
             c: [[0.0; 4]; MAX_SHAPES],
@@ -207,8 +215,8 @@ mod tests {
 
     #[test]
     fn the_constant_buffer_layout_matches_the_shader() {
-        // 4 header float4 + 3 arrays of MAX_SHAPES float4, 16 bytes each.
-        assert_eq!(size_of::<Uniforms>(), (4 + 3 * MAX_SHAPES) * 16);
+        // 4 header float4 + the recipe's 9 + 3 arrays of MAX_SHAPES float4, 16 bytes each.
+        assert_eq!(size_of::<Uniforms>(), (4 + 9 + 3 * MAX_SHAPES) * 16);
         assert_eq!(size_of::<Uniforms>() % 16, 0, "constant buffers are sized in float4s");
     }
 
@@ -225,6 +233,7 @@ mod tests {
         assert_eq!(u.look, [0.4, 1.0, 0.0, 0.0]);
         assert_eq!(u.light, [10.0, 20.0, 0.5, 1.0]);
         assert_eq!(u.misc, [0.0, 12.0, 0.0, 0.0]);
+        assert_eq!(u.recipe, MACOS_27.constants());
         assert_eq!(u.a[0], [100.0, 50.0, 60.0, 30.0]);
         assert_eq!(u.b[0], [9.0, 18.0, 1.0, 1.0], "rounded rect (circular corners), radius 18, opaque, clear");
         assert_eq!(u.c[0], [0.1, 0.0, 0.0, 0.0], "explicit frost 0.1, no adaptation, not the prototype rule");

@@ -27,6 +27,7 @@ use windows::{
 };
 use windows_numerics::Vector2;
 
+use crate::fisheye::Fish;
 use crate::tile::{self, Art};
 
 use macify_core::settings::{self, DockSettings};
@@ -753,27 +754,26 @@ impl Dock {
         let s = self.dpi * self.size;
         let rest: f32 = self.items.iter().map(|item| item.span(self.settings.spacing) * s).sum();
         let start = (self.canvas.width as f32 - rest) / 2.0;
+        // macOS 27's fisheye (fisheye.rs): the pointer, clamped to the bar, is the fish centre; every tile
+        // edge moves along the sine curve and a tile is as wide as the gap between its moved edges.
         let cursor = self.cursor.clamp(start, start + rest);
-        let (mut x, mut lead, mut total) = (start, 0.0, 0.0);
-        let magnify = self.magnify();
+        let tile = (ICON + self.settings.spacing) * s;
+        let fish = Fish::new(cursor, tile, tile * self.magnify(), self.settings.hover_range * s, self.zoom);
+        let mut x = start;
         for item in &mut self.items {
             let span = item.span(self.settings.spacing) * s;
-            let offset = ((cursor - x - span / 2.0).abs() / (self.settings.hover_range * s)).min(1.0);
+            let (left, right) = (fish.map(x), fish.map(x + span));
+            item.left = left;
+            item.width = right - left;
             item.scale = match item.kind {
                 Kind::Divider => 1.0,
-                _ => 1.0 + (magnify - 1.0) * self.zoom * (0.5 + 0.5 * (PI * offset).cos()),
+                _ if span > 1e-3 => item.width / span,
+                _ => 1.0,
             };
-            item.width = span * item.scale;
-            lead += (cursor - x).clamp(0.0, span) * item.scale;
-            total += item.width;
             x += span;
         }
-        let mut left = cursor - lead;
-        for item in &mut self.items {
-            item.left = left;
-            left += item.width;
-        }
-        (cursor - lead - EDGE * s, total + EDGE * s * 2.0)
+        let (left, right) = (fish.map(start), fish.map(start + rest));
+        (left - EDGE * s, right - left + EDGE * s * 2.0)
     }
 
     fn clip(&mut self) {
