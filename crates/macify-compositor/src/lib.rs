@@ -182,6 +182,8 @@ struct App {
     /// A fullscreen program found by looking (not told by the shell): when we last looked, and whether we hid for it.
     fullscreen_check: Instant,
     fullscreen_polled: bool,
+    /// The maximized window last maximized anew because it overlapped a strip, and when.
+    refitted: Option<(HWND, Instant)>,
     last_volume: Option<(f32, bool)>,
     switcher_timer: usize,
     cycle: Option<(Vec<isize>, usize)>,
@@ -239,6 +241,7 @@ impl App {
             pending_power: Vec::new(),
             fullscreen_check: Instant::now(),
             fullscreen_polled: false,
+            refitted: None,
             last_volume: None,
             switcher_timer: 0,
             cycle: None,
@@ -878,6 +881,17 @@ impl App {
             // look here; when a strip is lost another thread puts it back (the shell can be slow to answer).
             if !self.fullscreen {
                 shell::check_work_area();
+                // the window in front, maximized under a strip: not more than once in 5 s per window
+                let front = unsafe { GetForegroundWindow() };
+                if self.refitted.is_none_or(|(window, when)| window != front || when.elapsed() >= Duration::from_secs(5))
+                    && unsafe { IsZoomed(front) }.as_bool()
+                {
+                    let work = shell::work_area();
+                    let wanted_top = shell::taken_top();
+                    if work.top >= wanted_top && refit_maximized(front) {
+                        self.refitted = Some((front, Instant::now()));
+                    }
+                }
             }
             let covering = busy() || foreground_covers_monitor();
             if covering && !self.fullscreen && !capture_mode::is_active() {
@@ -1301,6 +1315,36 @@ impl App {
             }
         }
         Ok(())
+    }
+}
+
+/// A maximized window that was sized while the work area was wrong (the bar's or the dock's strip lost for a
+/// moment) keeps that size when the area is put right again. Such a window is maximized anew: restore, then
+/// maximize, posted as messages so a window that does not answer cannot stall the frame loop.
+fn refit_maximized(window: HWND) -> bool {
+    use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+    unsafe {
+        if !IsZoomed(window).as_bool() || IsIconic(window).as_bool() {
+            return false;
+        }
+        let mut owner = 0;
+        GetWindowThreadProcessId(window, Some(&mut owner));
+        if owner == std::process::id() {
+            return false;
+        }
+        let mut seen = RECT::default();
+        if DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &mut seen as *mut _ as _, size_of::<RECT>() as u32).is_err() {
+            return false;
+        }
+        let work = shell::work_area();
+        let screen = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        let on_main_screen = seen.left < screen.0 && seen.right > 0 && seen.top < screen.1 && seen.bottom > 0 && seen.top >= -1;
+        if on_main_screen && (seen.top < work.top - 1 || seen.bottom > work.bottom + 1) {
+            let _ = PostMessageW(Some(window), WM_SYSCOMMAND, WPARAM(SC_RESTORE as usize), LPARAM(0));
+            let _ = PostMessageW(Some(window), WM_SYSCOMMAND, WPARAM(SC_MAXIMIZE as usize), LPARAM(0));
+            return true;
+        }
+        false
     }
 }
 

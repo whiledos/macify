@@ -272,7 +272,7 @@ fn work() {
         }
         if let Some(before) = last {
             streak = if before.elapsed() < Duration::from_secs(60) { streak + 1 } else { 0 };
-            if !nap((MIN_GAP * (1 << streak.min(4))).saturating_sub(before.elapsed())) || PAUSED.load(Ordering::Relaxed) {
+            if !nap((MIN_GAP * (1 << streak.min(2))).saturating_sub(before.elapsed())) || PAUSED.load(Ordering::Relaxed) {
                 continue;
             }
         }
