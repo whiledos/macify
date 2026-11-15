@@ -12,7 +12,7 @@ use macify_glass::{
 use macify_winshell::{apps, shell::Reply};
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, RECT, WPARAM},
+        Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
         Graphics::{
             Direct2D::{D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_ROUNDED_RECT, ID2D1Bitmap1},
             DirectWrite::{DWRITE_TEXT_METRICS, IDWriteTextLayout},
@@ -175,7 +175,15 @@ pub struct Alert {
     leaving: Option<f32>,
     answered: bool,
     stale: bool,
+    /// While the alert is dragged by its body: where the pointer holds it (from the window's corner).
+    drag: Option<(i32, i32)>,
+    /// A change behind the glass that lies wholly inside the window cannot be told from our own pixels in the
+    /// capture, so it is looked for on a short timer (as the Control Center does).
+    probe: bool,
+    probe_ready: bool,
 }
+
+const BACKDROP_TIMER: usize = 7;
 
 fn wrapped(gfx: &Gfx, text: &str, weight: i32, size: f32, width: f32, max_lines: u32) -> Result<(IDWriteTextLayout, f32)> {
     let (layout, _) = gfx.layout(text, TEXT_FONT, weight, size)?;
@@ -271,6 +279,8 @@ impl Alert {
             )?;
             let canvas = gfx.canvas(hwnd, win_w as u32, win_h as u32)?;
             let lens = Lens::new(gfx, &canvas)?;
+            // our own pixels stay out of the capture the glass is made from
+            let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
             canvas.set_presentation(gfx, 0.94, Vector2::new(0.0, 0.0), Vector2::new(win_w as f32 / 2.0, win_h as f32 / 2.0), 0.0)?;
             // the real dialog is hidden while ours stands in for it
             let _ = SetWindowPos(found.hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW);
@@ -302,6 +312,9 @@ impl Alert {
                 leaving: None,
                 answered: false,
                 stale: true,
+                drag: None,
+                probe: false,
+                probe_ready: false,
             })
         }
     }
@@ -311,8 +324,10 @@ impl Alert {
     }
 
     pub fn frame(&mut self, dirty: &[RECT], own: &[RECT]) {
-        if let (true, _) = sift(dirty, own, self.area) {
-            self.stale = true;
+        let (foreign, echo) = sift(dirty, own, self.area);
+        self.stale |= foreign;
+        if echo && !self.probe && self.leaving.is_none() {
+            self.probe = unsafe { SetTimer(Some(self.hwnd), BACKDROP_TIMER, 150, None) } != 0;
         }
     }
 
@@ -359,6 +374,18 @@ impl Alert {
     }
 
     pub fn tick(&mut self, gfx: &Gfx, capture: &Capture, dt: f32) -> Result<bool> {
+        if self.probe_ready && self.leaving.is_none() {
+            self.probe_ready = false;
+            let margin = (MARGIN * self.dpi) as i32;
+            let focus = RECT { left: margin, top: margin, right: margin + (self.card.0 * self.dpi) as i32, bottom: margin + (self.card.1 * self.dpi) as i32 };
+            match self.lens.changed(gfx, capture, self.area, focus)? {
+                Some(changed) => {
+                    self.probe = false;
+                    self.stale |= changed;
+                }
+                None => self.probe = unsafe { SetTimer(Some(self.hwnd), BACKDROP_TIMER, 16, None) } != 0,
+            }
+        }
         let dt = dt.clamp(0.0, 0.1);
         let (scale, opacity) = match &mut self.leaving {
             Some(t) => {
@@ -454,6 +481,27 @@ impl Alert {
                 let (m, w, h) = ((MARGIN * self.dpi) as i32, (self.card.0 * self.dpi) as i32, (self.card.1 * self.dpi) as i32);
                 Reply::Done(if x >= m && x < m + w && y >= m && y < m + h { HTCLIENT as isize } else { HTTRANSPARENT as isize })
             }
+            WM_TIMER if wparam.0 == BACKDROP_TIMER => {
+                let _ = unsafe { KillTimer(Some(self.hwnd), BACKDROP_TIMER) };
+                self.probe_ready = true;
+                Reply::Done(0)
+            }
+            WM_MOUSEMOVE if self.drag.is_some() => {
+                // the alert follows the pointer; the glass is redrawn over what is under it now
+                if let Some((dx, dy)) = self.drag {
+                    let mut at = POINT::default();
+                    if unsafe { GetCursorPos(&mut at) }.is_ok() {
+                        let (x, y) = (at.x - dx, at.y - dy);
+                        let (w, h) = (self.area.right - self.area.left, self.area.bottom - self.area.top);
+                        unsafe {
+                            let _ = SetWindowPos(self.hwnd, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                        }
+                        self.area = RECT { left: x, top: y, right: x + w, bottom: y + h };
+                        self.stale = true;
+                    }
+                }
+                Reply::Done(0)
+            }
             WM_MOUSEMOVE => {
                 if !self.tracking {
                     self.tracking = true;
@@ -474,8 +522,22 @@ impl Alert {
             WM_LBUTTONDOWN => {
                 self.pressed = self.button_at(lparam);
                 self.stale = true;
-                if self.pressed.is_some() {
-                    unsafe { SetCapture(self.hwnd) };
+                if self.pressed.is_none() {
+                    // anywhere else on the card: take hold of it and move it
+                    let mut at = POINT::default();
+                    if unsafe { GetCursorPos(&mut at) }.is_ok() {
+                        self.drag = Some((at.x - self.area.left, at.y - self.area.top));
+                    }
+                }
+                unsafe { SetCapture(self.hwnd) };
+                Reply::Done(0)
+            }
+            WM_LBUTTONUP if self.drag.is_some() => {
+                self.drag = None;
+                unsafe {
+                    if windows::Win32::UI::Input::KeyboardAndMouse::GetCapture() == self.hwnd {
+                        let _ = ReleaseCapture();
+                    }
                 }
                 Reply::Done(0)
             }
