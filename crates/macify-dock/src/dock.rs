@@ -616,7 +616,18 @@ impl Dock {
         if !visible {
             self.visible = false;
             let _ = unsafe { ShowWindow(self.hwnd, SW_HIDE) };
+        } else if self.is_hidden() {
+            // Back from hiding (a fullscreen program left): show it at once. It used to wait for the next
+            // captured frame, and a desktop that does not change never sent one, so the dock stayed gone.
+            self.visible = true;
+            self.stale = true;
+            let _ = unsafe { ShowWindow(self.hwnd, SW_SHOWNOACTIVATE) };
         }
+    }
+
+    /// Whether the dock's window is actually on screen when it should be (a safety net for the poll).
+    pub fn is_hidden(&self) -> bool {
+        !self.visible || !unsafe { IsWindowVisible(self.hwnd) }.as_bool()
     }
 
     pub fn frame(&mut self, gfx: &Gfx, capture: &Capture, dirty: &[RECT], own: &[RECT]) -> Result<()> {

@@ -682,6 +682,13 @@ impl Lens {
     /// Draw `scene` into the canvas over the part of the desktop under `area`.
     pub fn draw(&self, gfx: &Gfx, capture: &Capture, canvas: &Canvas, area: RECT, scene: &Scene) -> Result<()> {
         self.load(gfx, capture, area)?;
+        if self.loaded.borrow().is_none() {
+            // No frame of the desktop has arrived yet (a fresh start, or a capture that was just restarted):
+            // there is nothing to refract, and glass over an empty texture is a black slab. Leave the surface
+            // clear; the first frame marks it stale and it is drawn again with the real backdrop.
+            unsafe { gfx.context.ClearRenderTargetView(canvas.view(), &[0.0; 4]) };
+            return Ok(());
+        }
         gfx.pipeline.draw(&gfx.context, &self.backdrop_view, canvas.view(), (canvas.width, canvas.height), &scene.uniforms());
         Ok(())
     }

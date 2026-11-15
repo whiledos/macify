@@ -907,12 +907,29 @@ impl App {
             if covering && !self.fullscreen && (!capture_mode::is_active() || capture_mode::manual_active()) {
                 self.fullscreen = true;
                 self.fullscreen_polled = true;
+                log::info(format!("dock and bar hidden: a fullscreen program is in front (notification state busy: {})", busy()));
                 self.set_visible(false)?;
             } else if !covering && self.fullscreen_polled {
                 self.fullscreen_polled = false;
                 if self.fullscreen {
                     self.fullscreen = false;
+                    log::info("dock and bar back: no fullscreen program any more".to_string());
                     self.set_visible(true)?;
+                }
+            } else if !covering && !self.fullscreen && !capture_mode::is_active() {
+                // Whatever hid the dock (a screenshot tool, the shell's own fullscreen notice) is over, and the
+                // dock is still not there: bring everything back instead of leaving the user without a dock.
+                if self.capture.is_none() {
+                    log::warn("no desktop capture while nothing is fullscreen; starting it again".to_string());
+                    self.set_visible(true)?;
+                }
+                if self.dock.is_hidden() {
+                    log::warn("the dock was hidden while nothing is fullscreen; showing it".to_string());
+                    self.dock.show(true);
+                }
+                if !unsafe { IsWindowVisible(self.bar.hwnd) }.as_bool() {
+                    log::warn("the menu bar was hidden while nothing is fullscreen; showing it".to_string());
+                    self.bar.show(true);
                 }
             }
         }

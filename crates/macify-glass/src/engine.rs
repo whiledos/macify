@@ -12,7 +12,8 @@ pub const MAX_SHAPES: usize = 16;
 pub enum ShapeKind {
     Capsule = 0,
     Circle = 1,
-    /// Rounded rectangle with Apple-style continuous corners; uses `Shape::radius`.
+    /// Rounded rectangle with the prototype's superellipse corners (the reference tests compare it to the
+    /// prototype); uses `Shape::radius`.
     RoundRect = 2,
     Squircle = 3,
     Star = 4,
@@ -20,6 +21,10 @@ pub enum ShapeKind {
     Hexagon = 6,
     Blob = 7,
     Ring = 8,
+    /// Rounded rectangle with plain circular corners (a capsule or a circle at the full radius): the outline
+    /// of every control, panel and window, so glass and anything drawn to match it (CSS border-radius,
+    /// Direct2D rounded rectangles) share one edge. `Shape::rounded` makes this one.
+    Round = 9,
 }
 
 /// Apple's two glass variants. `Regular` blurs and adapts its luminosity to what is behind it;
@@ -60,7 +65,7 @@ impl Shape {
     }
 
     pub fn rounded(center: [f32; 2], half: [f32; 2], radius: f32) -> Self {
-        Self { radius, ..Self::new(ShapeKind::RoundRect, center, half) }
+        Self { radius, ..Self::new(ShapeKind::Round, center, half) }
     }
 
     pub fn variant(mut self, variant: Variant) -> Self {
@@ -221,7 +226,7 @@ mod tests {
         assert_eq!(u.light, [10.0, 20.0, 0.5, 1.0]);
         assert_eq!(u.misc, [0.0, 12.0, 0.0, 0.0]);
         assert_eq!(u.a[0], [100.0, 50.0, 60.0, 30.0]);
-        assert_eq!(u.b[0], [2.0, 18.0, 1.0, 1.0], "rounded rect, radius 18, opaque, clear");
+        assert_eq!(u.b[0], [9.0, 18.0, 1.0, 1.0], "rounded rect (circular corners), radius 18, opaque, clear");
         assert_eq!(u.c[0], [0.1, 0.0, 0.0, 0.0], "explicit frost 0.1, no adaptation, not the prototype rule");
         assert_eq!(u.b[1], [1.0, 0.0, 0.5, 0.0], "circle at half opacity, regular");
         assert_eq!(u.c[1], [0.0, 1.0, 0.0, 1.0], "a plain shape scatters like the prototype and adapts fully");

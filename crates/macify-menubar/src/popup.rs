@@ -342,7 +342,7 @@ impl Popup {
         // the glass does not adapt to the content behind it.
         let scene = Scene::new([self.canvas.width as f32, self.canvas.height as f32], s, look).with(
             Shape::rounded([left + wide / 2.0, top + tall / 2.0], [wide / 2.0, tall / 2.0], RADIUS * s)
-                .frost(0.75)
+                .frost(0.6)
                 .adapt(0.0),
         );
         self.lens.draw(gfx, capture, &self.canvas, self.area, &scene)?;
@@ -353,8 +353,8 @@ impl Popup {
                     rect: rect(left, top, left + wide, top + tall),
                     radiusX: RADIUS * s, radiusY: RADIUS * s,
                 },
-                gfx.ink(if self.dark { color(0.045, 0.05, 0.06, 0.38) }
-                    else { color(0.98, 0.985, 1.0, 0.45) }),
+                gfx.ink(if self.dark { color(0.045, 0.05, 0.06, 0.26) }
+                    else { color(0.98, 0.985, 1.0, 0.34) }),
             );
             for (index, (row, entry)) in self.rows.iter().zip(&self.entries).enumerate() {
                 let (above, below) = (top + row.top, top + row.top + row.height);

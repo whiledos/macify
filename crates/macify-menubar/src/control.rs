@@ -640,10 +640,12 @@ impl ControlCenter {
                 continue;
             }
             let b = self.shifted(bounds);
+            // circular corners: the pills are true capsules and the round buttons true circles, and the
+            // highlights drawn on top (same rounded rectangles) follow the glass exactly
             scene = scene.with(
                 Shape::rounded([left + (b[0] + b[2]) * s / 2.0, top + (b[1] + b[3]) * s / 2.0], [(b[2] - b[0]) * s / 2.0, (b[3] - b[1]) * s / 2.0], radius * s)
-                    .frost(0.38)
-                    .adapt(0.1),
+                    .frost(0.22)
+                    .adapt(0.35),
             );
         }
         self.lens.draw(gfx, capture, &self.canvas, self.area, &scene)?;
@@ -654,7 +656,6 @@ impl ControlCenter {
             radiusX: radius * s, radiusY: radius * s,
         };
         let sound = self.sound;
-        let tint = if self.dark { color(0.10, 0.11, 0.13, 0.26) } else { color(1.0, 1.0, 1.0, 0.26) };
         self.canvas.paint(gfx, |dc| unsafe {
             let draw_text = |text: &Text, x: f32, y: f32, alpha: f32| {
                 dc.DrawTextLayout(point(x, y), &text.0, gfx.ink(color(tone, tone, tone, alpha)), D2D1_DRAW_TEXT_OPTIONS_NONE);
@@ -667,12 +668,7 @@ impl ControlCenter {
             };
             let accent = |alpha: f32| color(ACCENT[0], ACCENT[1], ACCENT[2], alpha);
 
-            for (bounds, radius, only_sound) in GLASS {
-                if sound && !only_sound {
-                    continue;
-                }
-                dc.FillRoundedRectangle(&rounded(self.shifted(bounds), radius), gfx.ink(tint));
-            }
+            // (no flat fill over the glass: the glass carries its own tint, and a second outline made the corners look off)
             // each control lights up and fades out smoothly (see `ease`)
             for hit in Hit::ALL {
                 let glow = self.glow[hit.index()];

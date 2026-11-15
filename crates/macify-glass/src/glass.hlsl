@@ -103,6 +103,10 @@ float shapeDistance(float2 p, int i) {
         float rr = r * (0.86 + 0.07 * sin(3.0 * a + t * 1.3) + 0.05 * sin(5.0 * a - t * 1.9) + 0.03 * sin(2.0 * a + t * 0.7));
         return length(q) - rr;
     }
+    // Circular corners (n = 2): the same outline as a CSS border-radius or a Direct2D rounded rectangle, so
+    // the glass and everything drawn on it or around it agree. With the radius at half the height this is a
+    // true capsule, and with half the width and height a true circle (n = 4 made those squarish).
+    if (kind == 9) return sdRound(q, hs, B.y > 0.0 ? min(B.y, r) : r * 0.42, 2.0);
     return abs(length(q) - r * 0.68) - r * 0.32;
 }
 
