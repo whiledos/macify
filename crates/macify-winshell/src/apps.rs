@@ -216,12 +216,69 @@ pub fn name(app: &str) -> String {
     }
 }
 
+/// `Google Chrome` -> `google-chrome`, `Notepad++` -> `notepad-plus-plus`: how an app's name becomes a file name.
+pub fn slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.to_lowercase().replace('+', "-plus-").chars() {
+        if c.is_alphanumeric() {
+            out.push(c);
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.trim_matches('-').to_owned()
+}
+
+/// The macOS-style icons the user installed in `%LOCALAPPDATA%\Macify\icons\apps\<app-name>.png`,
+/// longest names first (so `roblox-studio` wins over `roblox`). Read once.
+fn custom_icons() -> &'static [(String, std::path::PathBuf)] {
+    static ICONS: std::sync::OnceLock<Vec<(String, std::path::PathBuf)>> = std::sync::OnceLock::new();
+    ICONS.get_or_init(|| {
+        let folder = macify_core::paths::state_dir().join("icons").join("apps");
+        let mut found: Vec<(String, std::path::PathBuf)> = std::fs::read_dir(folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.path().extension().is_some_and(|ext| ext.eq_ignore_ascii_case("png")))
+            .filter_map(|entry| Some((slug(&entry.path().file_stem()?.to_string_lossy()), entry.path())))
+            .collect();
+        found.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
+        found
+    })
+}
+
+/// An icon the user chose for this app: by its name or its file's name, exactly or contained in it.
+fn custom_icon(app: &str) -> Option<Pixels> {
+    let icons = custom_icons();
+    if icons.is_empty() {
+        return None;
+    }
+    let stem = Path::new(app).file_stem().map(|stem| slug(&stem.to_string_lossy())).unwrap_or_default();
+    let named = slug(&name(app));
+    let path = icons
+        .iter()
+        .find(|(file, _)| *file == named || *file == stem)
+        .or_else(|| icons.iter().find(|(file, _)| file.len() >= 4 && (named.contains(file.as_str()) || stem.contains(file.as_str()))))?;
+    let image = image::load_from_memory_with_format(&std::fs::read(&path.1).ok()?, image::ImageFormat::Png).ok()?.to_rgba8();
+    let (width, height) = image.dimensions();
+    let mut data = Vec::with_capacity(image.as_raw().len());
+    for px in image.pixels() {
+        let [r, g, b, a] = px.0;
+        let premultiply = |c: u8| ((c as u32 * a as u32 + 127) / 255) as u8;
+        data.extend_from_slice(&[premultiply(b), premultiply(g), premultiply(r), a]);
+    }
+    Some(Pixels { width, height, data })
+}
+
 pub fn icon(app: &str) -> Option<Pixels> {
     if app == FINDER_APP {
         return icon(&std::env::current_exe().ok()?.to_string_lossy());
     }
     if app.eq_ignore_ascii_case(TRASH) {
         return recycle_bin_full().and_then(recycle_bin_icon);
+    }
+    if let Some(chosen) = custom_icon(app) {
+        return Some(chosen);
     }
     unsafe {
         let factory: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(app), None).ok()?;

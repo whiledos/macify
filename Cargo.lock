@@ -1970,6 +1970,7 @@ dependencies = [
 name = "macify-winshell"
 version = "0.1.0"
 dependencies = [
+ "image",
  "macify-core",
  "windows 0.62.2",
 ]
