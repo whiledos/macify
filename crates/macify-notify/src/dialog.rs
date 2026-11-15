@@ -372,7 +372,7 @@ impl Alert {
         let (foreign, echo) = sift(dirty, own, self.area);
         self.stale |= foreign;
         if echo && !self.probe && self.leaving.is_none() {
-            self.probe = unsafe { SetTimer(Some(self.hwnd), BACKDROP_TIMER, 150, None) } != 0;
+            self.probe = unsafe { SetTimer(Some(self.hwnd), BACKDROP_TIMER, 16, None) } != 0;
         }
     }
 

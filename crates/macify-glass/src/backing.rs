@@ -84,6 +84,8 @@ pub struct GlassBacking {
     stale: bool,
     /// When this backing last drew: capture changes that arrive right after are its own echo.
     drawn_at: std::time::Instant,
+    /// A change inside our own area was reported: compare the pixels behind to see if it is real.
+    echo_pending: bool,
     shown: bool,
     _guard: SurfaceGuard,
 }
@@ -139,6 +141,7 @@ impl GlassBacking {
                 scale: 1.0,
                 stale: true,
                 drawn_at: std::time::Instant::now(),
+                echo_pending: false,
                 shown: false,
                 _guard: guard,
             })
@@ -224,9 +227,10 @@ impl GlassBacking {
         // the window can change there too (a video, a clock), and it must show in the glass: so a change
         // that arrives a while after our last frame counts as real. Static scenes stay at rest; a moving
         // one is followed at about 14 frames a second.
-        if foreign || (echo && self.drawn_at.elapsed() > ECHO_WINDOW) {
+        if foreign {
             self.stale = true;
         }
+        self.echo_pending |= echo;
     }
 
     pub fn scene(&self) -> Option<Scene> {
@@ -238,6 +242,20 @@ impl GlassBacking {
 
     /// Redraw if something changed. Returns whether it drew.
     pub fn tick(&mut self, gfx: &Gfx, capture: &Capture) -> Result<bool> {
+        if self.echo_pending && !self.stale && self.shown
+            && let (Some(canvas), Some(lens)) = (self.canvas.as_ref(), self.lens.as_ref())
+        {
+            // what is really behind the glass, compared with what it was drawn from: a video or a window that
+            // changed under the glass shows at once, and our own echo does not cause a redraw
+            let whole = RECT { left: 0, top: 0, right: canvas.width as i32, bottom: canvas.height as i32 };
+            match lens.changed(gfx, capture, self.area, whole)? {
+                Some(differs) => {
+                    self.echo_pending = false;
+                    self.stale |= differs;
+                }
+                None => {}
+            }
+        }
         if !self.stale || !self.shown {
             return Ok(false);
         }
@@ -252,8 +270,6 @@ impl GlassBacking {
     }
 }
 
-/// Changes inside a backing's area that come sooner than this after its own frame are its echo.
-const ECHO_WINDOW: std::time::Duration = std::time::Duration::from_millis(70);
 
 impl Drop for GlassBacking {
     fn drop(&mut self) {

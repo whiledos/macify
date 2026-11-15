@@ -145,16 +145,21 @@ pub fn rect(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
 }
 
 pub fn sift(dirty: &[RECT], own: &[RECT], focus: RECT) -> (bool, bool) {
-    let (mut foreign, echo) = (false, false);
+    let (mut foreign, mut echo) = (false, false);
     for area in dirty {
         if area.left >= focus.right || area.right <= focus.left || area.top >= focus.bottom || area.bottom <= focus.top {
             continue;
         }
-        // Every glass surface is excluded from the desktop capture, so a change under a surface (even one
-        // inside the area of another surface) is the real desktop changing: a video, a clock, a scrolling
-        // window. It always counts, so the glass follows the content frame by frame, in real time.
-        let _ = own;
-        foreign = true;
+        // A change only inside a glass surface's own area may be just the capture reporting our own drawing;
+        // the callers settle that by comparing the actual pixels behind (see `Lens::changed`), at once.
+        let ours = own.iter().any(|own| {
+            area.left >= own.left && area.right <= own.right && area.top >= own.top && area.bottom <= own.bottom
+        });
+        if ours {
+            echo = true;
+        } else {
+            foreign = true;
+        }
     }
     (foreign, echo)
 }

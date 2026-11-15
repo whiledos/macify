@@ -381,7 +381,7 @@ impl ControlCenter {
             // A real app update can be wholly contained inside our screen
             // bounds. Compare its captured pixels after a short settle, but
             // don't keep pushing the deadline back with every capture echo.
-            self.backdrop_probe = unsafe { SetTimer(Some(self.hwnd), BACKDROP_TIMER, 150, None) } != 0;
+            self.backdrop_probe = unsafe { SetTimer(Some(self.hwnd), BACKDROP_TIMER, 16, None) } != 0;
         }
     }
 

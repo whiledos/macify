@@ -246,7 +246,7 @@ impl Popup {
             (false, true) if !self.probe_armed && !self.closing => {
                 // Don't reset a pending deadline on every capture frame.
                 // A real background change can be wholly inside this menu.
-                self.probe_armed = unsafe { SetTimer(Some(self.hwnd), BACKDROP_TIMER, 120, None) } != 0;
+                self.probe_armed = unsafe { SetTimer(Some(self.hwnd), BACKDROP_TIMER, 16, None) } != 0;
             }
             _ => {}
         }
