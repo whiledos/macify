@@ -257,12 +257,23 @@ pub fn cancel_for_rebuild() {
     }
 }
 
+/// The file whose presence means: screenshot mode was on when Macify last ran (it comes back by itself).
+fn remembered() -> std::path::PathBuf {
+    macify_core::paths::state_dir().join("capture-mode")
+}
+
+pub fn was_on() -> bool {
+    remembered().exists()
+}
+
 pub fn toggle_manual() -> bool {
     if manual_active() {
         conceal();
+        let _ = std::fs::remove_file(remembered());
         false
     } else {
         show(true);
+        let _ = std::fs::write(remembered(), b"on");
         true
     }
 }

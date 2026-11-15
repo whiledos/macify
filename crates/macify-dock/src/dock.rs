@@ -92,6 +92,17 @@ fn updated_recents(recents: &[String], app: &str, pins: &[String], max: usize) -
 /// A bundled PNG as premultiplied BGRA pixels.
 fn embedded(bytes: &[u8]) -> Option<macify_winshell::apps::Pixels> {
     let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).ok()?.to_rgba8();
+    // the bundled icons keep a transparent margin; the other icons of the dock are trimmed of it, so these must be too
+    let image = {
+        let (w, h) = image.dimensions();
+        let (mut left, mut top, mut right, mut bottom) = (w, h, 0, 0);
+        for (x, y, px) in image.enumerate_pixels() {
+            if px[3] > 12 {
+                (left, top, right, bottom) = (left.min(x), top.min(y), right.max(x + 1), bottom.max(y + 1));
+            }
+        }
+        if right > left && bottom > top { image::imageops::crop_imm(&image, left, top, right - left, bottom - top).to_image() } else { image }
+    };
     let (width, height) = image.dimensions();
     let mut data = Vec::with_capacity(image.as_raw().len());
     for px in image.pixels() {

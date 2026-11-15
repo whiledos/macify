@@ -1579,7 +1579,7 @@ fn run(started: &mpsc::Sender<std::result::Result<u32, String>>) -> Result<bool>
                 notify("", "Macify", "A second banner stacks under the first one.");
             });
         }
-        if std::env::var_os("MACIFY_CAPTURE_MODE").is_some() {
+        if std::env::var_os("MACIFY_CAPTURE_MODE").is_some() || capture_mode::was_on() {
             thread::spawn(move || {
                 thread::sleep(Duration::from_millis(2500));
                 let _ = PostThreadMessageW(this_thread, WM_DEV_CAPTURE, WPARAM(0), LPARAM(0));
