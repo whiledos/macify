@@ -83,8 +83,8 @@ impl Hit {
 
     fn bounds(self) -> [f32; 4] {
         match self {
-            Self::WifiToggle => [20.0, 22.0, 60.0, 62.0],
-            Self::BluetoothToggle => [20.0, 92.0, 60.0, 132.0],
+            Self::WifiToggle => [22.0, 22.0, 62.0, 62.0],
+            Self::BluetoothToggle => [22.0, 92.0, 62.0, 132.0],
             Self::Previous => [182.0, 102.0, 218.0, 140.0],
             Self::PlayPause => [228.0, 102.0, 272.0, 140.0],
             Self::Next => [282.0, 102.0, 318.0, 140.0],
@@ -93,8 +93,8 @@ impl Hit {
             Self::Output => [284.0, 386.0, 320.0, 420.0],
             Self::Brightness => [TRACK_LEFT - 4.0, 322.0, DISPLAY_RIGHT + 4.0, 346.0],
             Self::Edit => [108.0, 432.0, 230.0, 462.0],
-            Self::Mission => [176.0, 152.0, 236.0, 212.0],
-            Self::Capture => [264.0, 152.0, 324.0, 212.0],
+            Self::Mission => [174.0, 152.0, 234.0, 212.0],
+            Self::Capture => [266.0, 152.0, 326.0, 212.0],
             Self::Appearance => [12.0, 222.0, 72.0, 282.0],
             Self::DockButton => [82.0, 222.0, 142.0, 282.0],
             Self::Focus => [152.0, 222.0, 326.0, 282.0],
@@ -123,8 +123,8 @@ const GLASS: [([f32; 4], f32, bool); 12] = [
     ([12.0, 82.0, 164.0, 142.0], 30.0, false),
     ([12.0, 152.0, 164.0, 212.0], 30.0, false),
     ([174.0, 12.0, 326.0, 142.0], 28.0, false),
-    ([176.0, 152.0, 236.0, 212.0], 30.0, false),
-    ([264.0, 152.0, 324.0, 212.0], 30.0, false),
+    ([174.0, 152.0, 234.0, 212.0], 30.0, false),
+    ([266.0, 152.0, 326.0, 212.0], 30.0, false),
     ([12.0, 222.0, 72.0, 282.0], 30.0, false),
     ([82.0, 222.0, 142.0, 282.0], 30.0, false),
     ([152.0, 222.0, 326.0, 282.0], 30.0, false),
@@ -690,20 +690,20 @@ impl ControlCenter {
                     dc.FillEllipse(&circle, if on { gfx.ink(accent(0.95)) } else { gfx.ink(color(tone, tone, tone, 0.16)) });
                 };
                 toggle(Hit::WifiToggle, wifi_on);
-                draw_glyph(if self.wireless { Gl::Wifi } else { Gl::Ethernet }, 40.0, 42.0, if wifi_on { 1.0 } else { tone }, 0.98);
-                draw_text(&self.titles[0], 72.0, 22.0, 0.98);
-                dc.DrawTextLayout(point(72.0, 40.0), &self.net_text.0, gfx.ink(color(tone, tone, tone, 0.72)), D2D1_DRAW_TEXT_OPTIONS_NONE);
+                draw_glyph(if self.wireless { Gl::Wifi } else { Gl::Ethernet }, 42.0, 42.0, if wifi_on { 1.0 } else { tone }, 0.98);
+                draw_text(&self.titles[0], 76.0, 22.0, 0.98);
+                dc.DrawTextLayout(point(76.0, 40.0), &self.net_text.0, gfx.ink(color(tone, tone, tone, 0.72)), D2D1_DRAW_TEXT_OPTIONS_NONE);
 
                 let bluetooth_on = self.snap.bluetooth == Some(true);
                 toggle(Hit::BluetoothToggle, bluetooth_on);
-                draw_glyph(Gl::Bluetooth, 40.0, 112.0, if bluetooth_on { 1.0 } else { tone }, 0.98);
-                draw_text(&self.titles[1], 72.0, 92.0, 0.98);
-                dc.DrawTextLayout(point(72.0, 110.0), &self.bluetooth_text.0, gfx.ink(color(tone, tone, tone, 0.72)), D2D1_DRAW_TEXT_OPTIONS_NONE);
+                draw_glyph(Gl::Bluetooth, 42.0, 112.0, if bluetooth_on { 1.0 } else { tone }, 0.98);
+                draw_text(&self.titles[1], 76.0, 92.0, 0.98);
+                dc.DrawTextLayout(point(76.0, 110.0), &self.bluetooth_text.0, gfx.ink(color(tone, tone, tone, 0.72)), D2D1_DRAW_TEXT_OPTIONS_NONE);
 
-                dc.FillEllipse(&D2D1_ELLIPSE { point: point(40.0, 182.0), radiusX: 20.0 * s, radiusY: 20.0 * s }, gfx.ink(color(tone, tone, tone, 0.16)));
-                draw_glyph(Gl::Share, 40.0, 182.0, tone, 0.98);
-                draw_text(&self.titles[2], 72.0, 172.0, 0.98);
-                draw_text(&self.titles[3], 72.0, 190.0, 0.72);
+                dc.FillEllipse(&D2D1_ELLIPSE { point: point(42.0, 182.0), radiusX: 20.0 * s, radiusY: 20.0 * s }, gfx.ink(color(tone, tone, tone, 0.16)));
+                draw_glyph(Gl::Share, 42.0, 182.0, tone, 0.98);
+                draw_text(&self.titles[2], 76.0, 172.0, 0.98);
+                draw_text(&self.titles[3], 76.0, 190.0, 0.72);
 
                 // ---- Now Playing -------------------------------------------------------------------------------------
                 let playing = self.snap.media.as_ref();
