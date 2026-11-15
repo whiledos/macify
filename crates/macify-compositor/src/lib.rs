@@ -1321,6 +1321,12 @@ fn foreground_covers_monitor() -> bool {
         if matches!(String::from_utf16_lossy(&class[..len]).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
             return false;
         }
+        // an ordinary window, even a maximized one, is not a game: it has a title bar and a frame, and
+        // a maximized window only reaches past the work area by its border
+        let style = GetWindowLongW(front, GWL_STYLE) as u32;
+        if IsZoomed(front).as_bool() || style & WS_CAPTION.0 == WS_CAPTION.0 {
+            return false;
+        }
         let mut area = RECT::default();
         if GetWindowRect(front, &mut area).is_err() {
             return false;
