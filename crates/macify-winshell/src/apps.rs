@@ -287,17 +287,33 @@ fn custom_icon(app: &str) -> Option<Pixels> {
         None => {
             let stem = Path::new(app).file_stem().map(|stem| slug(&stem.to_string_lossy())).unwrap_or_default();
             let named = slug(&name(app));
+            // (the `-dark` files are variants of the others, never an icon of their own)
+            let base = |file: &String| !file.ends_with("-dark");
             let found = icons
                 .iter()
-                .position(|(file, _)| *file == named || *file == stem)
-                .or_else(|| icons.iter().position(|(file, _)| file.len() >= 4 && (named.contains(file.as_str()) || stem.contains(file.as_str()))));
+                .position(|(file, _)| base(file) && (*file == named || *file == stem))
+                .or_else(|| icons.iter().position(|(file, _)| base(file) && file.len() >= 4 && (named.contains(file.as_str()) || stem.contains(file.as_str()))));
             if let Ok(mut map) = CHOSEN.lock() {
                 map.get_or_insert_with(Default::default).insert(app.to_owned(), found);
             }
             found
         }
     };
-    png_pixels(&icons[index?].1)
+    let index = index?;
+    if DARK.load(std::sync::atomic::Ordering::Relaxed) {
+        let dark = format!("{}-dark", icons[index].0);
+        if let Some((_, path)) = icons.iter().find(|(file, _)| *file == dark) {
+            return png_pixels(path);
+        }
+    }
+    png_pixels(&icons[index].1)
+}
+
+static DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The current look: with the dark theme an installed `<name>-dark.png` is used where there is one.
+pub fn set_dark(dark: bool) {
+    DARK.store(dark, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// The PNG file of the installed icon with exactly this name (`folder`), as it is.

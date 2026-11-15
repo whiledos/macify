@@ -302,6 +302,7 @@ impl Dock {
             let canvas = gfx.canvas(hwnd, width as u32, height as u32)?;
             let lens = Lens::new(gfx, &canvas)?;
 
+            apps::set_dark(look::current().dark);
             let pins = apps::load_pins();
             // The macOS 26 icons for Finder and Apps (see CREDITS.md); the drawn tiles are the fallback.
             // A tile that fails to draw must not stop the dock from starting.
@@ -828,10 +829,13 @@ impl Dock {
             // the theme changed: Finder and Apps switch to the icons of the new look
             self.dark = look.dark;
             let dark = self.dark;
+            apps::set_dark(dark);
             for item in &mut self.items {
                 let icon = match &item.kind {
                     Kind::Finder => themed_icon(gfx, "finder", dark),
                     Kind::Start => themed_icon(gfx, "apps", dark),
+                    // an app with a dark icon of its own wears it in the dark theme
+                    Kind::App(app) if !app.eq_ignore_ascii_case(TRASH) => load(gfx, app).ok().flatten(),
                     _ => continue,
                 };
                 if icon.is_some() {
