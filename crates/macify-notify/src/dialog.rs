@@ -182,6 +182,8 @@ pub struct Alert {
     probe: bool,
     probe_ready: bool,
     chosen: Option<usize>,
+    /// Where the real dialog was before it was moved away.
+    restore: (i32, i32),
 }
 
 const BACKDROP_TIMER: usize = 7;
@@ -283,8 +285,14 @@ impl Alert {
             // our own pixels stay out of the capture the glass is made from
             let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
             canvas.set_presentation(gfx, 0.94, Vector2::new(0.0, 0.0), Vector2::new(win_w as f32 / 2.0, win_h as f32 / 2.0), 0.0)?;
-            // the real dialog is hidden while ours stands in for it
-            let _ = SetWindowPos(found.hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW);
+            // The real dialog is moved far off screen while ours stands in for it. (Hiding it is not enough:
+            // a hidden dialog may ignore the click that answers it.)
+            let mut at = RECT::default();
+            let _ = GetWindowRect(found.hwnd, &mut at);
+            let restore = (at.left, at.top);
+            if !found.hwnd.is_invalid() {
+                let _ = SetWindowPos(found.hwnd, None, -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
             let _ = ShowWindow(hwnd, SW_SHOW);
             let _ = SetForegroundWindow(hwnd);
             let _ = SetFocus(Some(hwnd));
@@ -317,6 +325,7 @@ impl Alert {
                 probe: false,
                 probe_ready: false,
                 chosen: None,
+                restore,
             })
         }
     }
@@ -603,7 +612,7 @@ impl Drop for Alert {
         unsafe {
             // never leave a program's dialog hidden for good
             if !self.answered && IsWindow(Some(self.source)).as_bool() {
-                let _ = SetWindowPos(self.source, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                let _ = SetWindowPos(self.source, None, self.restore.0, self.restore.1, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
             }
             let _ = DestroyWindow(self.hwnd);
         }

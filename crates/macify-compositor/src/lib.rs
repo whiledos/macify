@@ -179,6 +179,9 @@ struct App {
     dialog_scan: Instant,
     /// Alerts of Macify's own that wait for an answer: the alert's window and the shutdown arguments.
     pending_power: Vec<(isize, Vec<String>)>,
+    /// A fullscreen program found by looking (not told by the shell): when we last looked, and whether we hid for it.
+    fullscreen_check: Instant,
+    fullscreen_polled: bool,
     last_volume: Option<(f32, bool)>,
     switcher_timer: usize,
     cycle: Option<(Vec<isize>, usize)>,
@@ -234,6 +237,8 @@ impl App {
             dialog_seen: Vec::new(),
             dialog_scan: Instant::now(),
             pending_power: Vec::new(),
+            fullscreen_check: Instant::now(),
+            fullscreen_polled: false,
             last_volume: None,
             switcher_timer: 0,
             cycle: None,
@@ -862,6 +867,23 @@ impl App {
                 control.invalidate();
             }
         }
+        // A game (Fortnite and others) may not tell the shell that it is fullscreen: look twice a second,
+        // hide the dock and bar while one is in front and bring them back when it is gone.
+        if self.fullscreen_check.elapsed().as_millis() >= 500 {
+            self.fullscreen_check = Instant::now();
+            let covering = busy() || foreground_covers_monitor();
+            if covering && !self.fullscreen && !capture_mode::is_active() {
+                self.fullscreen = true;
+                self.fullscreen_polled = true;
+                self.set_visible(false)?;
+            } else if !covering && self.fullscreen_polled {
+                self.fullscreen_polled = false;
+                if self.fullscreen {
+                    self.fullscreen = false;
+                    self.set_visible(true)?;
+                }
+            }
+        }
         let flying = self.genie.tick(&self.gfx)?;
         let Some(capture) = &self.capture else { return Ok(flying) };
         if gfx::frame_ready()
@@ -1271,6 +1293,37 @@ impl App {
             }
         }
         Ok(())
+    }
+}
+
+/// Whether the window in front is not ours and covers its whole monitor (a fullscreen game or video).
+fn foreground_covers_monitor() -> bool {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+    unsafe {
+        let front = GetForegroundWindow();
+        if front.0.is_null() || !IsWindowVisible(front).as_bool() {
+            return false;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(front, Some(&mut pid));
+        if pid == windows::Win32::System::Threading::GetCurrentProcessId() {
+            return false;
+        }
+        let mut class = [0u16; 64];
+        let len = GetClassNameW(front, &mut class).max(0) as usize;
+        if matches!(String::from_utf16_lossy(&class[..len]).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+            return false;
+        }
+        let mut area = RECT::default();
+        if GetWindowRect(front, &mut area).is_err() {
+            return false;
+        }
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
+            return false;
+        }
+        let m = info.rcMonitor;
+        area.left <= m.left && area.top <= m.top && area.right >= m.right && area.bottom >= m.bottom
     }
 }
 
