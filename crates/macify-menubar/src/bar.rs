@@ -270,30 +270,6 @@ impl Bar {
         }
     }
 
-    /// Make sure the strip under the bar belongs to the bar: if windows can reach the screen's top edge
-    /// (the work area lost the bar's reservation), reserve it again, and set the work area by hand if the
-    /// shell does not take the reservation.
-    /// How much of the screen's top the bar takes, in pixels.
-    pub fn thickness(&self) -> i32 {
-        (HEIGHT * self.dpi) as i32
-    }
-
-    pub fn keep_reserved(&self) {
-        let want = (HEIGHT * self.dpi) as i32;
-        let read = || {
-            let mut area = windows::Win32::Foundation::RECT::default();
-            unsafe {
-                let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as _), Default::default());
-            }
-            area
-        };
-        if read().top >= want {
-            return;
-        }
-        shell::release(self.hwnd);
-        shell::reserve(self.hwnd, ABE_TOP, want, macify_winshell::msg::WM_APPBAR);
-    }
-
     pub fn volume_endpoint(&self) -> Option<IAudioEndpointVolume> {
         self.volume.as_ref().map(|(endpoint, _)| endpoint.clone())
     }

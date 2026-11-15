@@ -182,7 +182,6 @@ struct App {
     /// A fullscreen program found by looking (not told by the shell): when we last looked, and whether we hid for it.
     fullscreen_check: Instant,
     fullscreen_polled: bool,
-    reserve_count: u32,
     last_volume: Option<(f32, bool)>,
     switcher_timer: usize,
     cycle: Option<(Vec<isize>, usize)>,
@@ -216,7 +215,7 @@ impl Drop for App {
 
 impl App {
     fn new() -> Result<Self> {
-        let area = work_area();
+        let area = shell::work_area();
         let gfx = Gfx::new()?;
         let dock = Dock::new(&gfx)?;
         let mut app = Self {
@@ -240,7 +239,6 @@ impl App {
             pending_power: Vec::new(),
             fullscreen_check: Instant::now(),
             fullscreen_polled: false,
-            reserve_count: 0,
             last_volume: None,
             switcher_timer: 0,
             cycle: None,
@@ -293,23 +291,9 @@ impl App {
     }
 
     fn refit(&mut self) {
-        let area = work_area();
+        let area = shell::work_area();
         if area != self.area {
             self.fit(area);
-        }
-    }
-
-    /// Windows must not slide under the menu bar or the dock. The shell's reservation for them can be lost
-    /// (a game, another program, a run that was ended by force); then the work area is set to what it
-    /// should be: the screen less the bar at the top and the dock at the bottom.
-    fn enforce_work_area(&mut self) {
-        let (width, height) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
-        let mut want = RECT { left: 0, top: self.bar.thickness(), right: width, bottom: height - self.dock.reserved() };
-        let now = work_area();
-        if now.top < want.top - 1 || now.bottom > want.bottom + 1 {
-            unsafe {
-                let _ = SystemParametersInfoW(SPI_SETWORKAREA, 0, Some(&mut want as *mut _ as _), windows::Win32::UI::WindowsAndMessaging::SPIF_SENDCHANGE);
-            }
         }
     }
 
@@ -385,6 +369,8 @@ impl App {
             return Ok(());
         }
         self.capture = None;
+        // a fullscreen program owns the screen: the strips are not kept meanwhile, and are looked at again afterwards
+        shell::pause_keeping(!visible);
         if visible {
             self.capture = Some(Capture::new(&self.gfx, self.dock.hwnd, WM_FRAME)?);
             self.dock.invalidate();
@@ -887,14 +873,10 @@ impl App {
         // hide the dock and bar while one is in front and bring them back when it is gone.
         if self.fullscreen_check.elapsed().as_millis() >= 500 {
             self.fullscreen_check = Instant::now();
-            // the menu bar must keep its strip of the screen, or windows slide under it
-            // (twice only, a few seconds after the start: a run that was ended by force is rolled back by
-            // the guard process a moment after the next one has started. Asking the shell over and over would
-            // stall everything whenever it is busy.)
-            self.reserve_count += 1;
-            if matches!(self.reserve_count, 4 | 10 | 30) && !self.fullscreen && self.capture.is_some() {
-                self.bar.keep_reserved();
-                self.enforce_work_area();
+            // The bar and the dock must keep their strips of the screen, or windows slide under them. One cheap
+            // look here; when a strip is lost another thread puts it back (the shell can be slow to answer).
+            if !self.fullscreen {
+                shell::check_work_area();
             }
             let covering = busy() || foreground_covers_monitor();
             if covering && !self.fullscreen && !capture_mode::is_active() {
@@ -906,8 +888,6 @@ impl App {
                 if self.fullscreen {
                     self.fullscreen = false;
                     self.set_visible(true)?;
-                    // a game may have reset the work area: take the strips of the bar and the dock again
-                    self.reserve_count = 3;
                 }
             }
         }
@@ -1115,6 +1095,7 @@ impl App {
             }
             WM_SETTINGCHANGE if hwnd == self.bar.hwnd && wparam.0 as u32 == SPI_SETWORKAREA.0 => {
                 self.refit();
+                shell::check_work_area();
                 Reply::Done(0)
             }
             WM_TIMER if hwnd == self.dock.hwnd && wparam.0 == dock::AUTOHIDE_TIMER => {
@@ -1371,14 +1352,6 @@ fn slow(what: &str, started: Instant, detail: String) {
 
 fn busy() -> bool {
     unsafe { SHQueryUserNotificationState() }.is_ok_and(|state| state == QUNS_BUSY || state == QUNS_RUNNING_D3D_FULL_SCREEN)
-}
-
-fn work_area() -> RECT {
-    let mut area = RECT::default();
-    unsafe {
-        let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as _), Default::default());
-    }
-    area
 }
 
 fn recover(error: Error) {

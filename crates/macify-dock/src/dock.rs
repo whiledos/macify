@@ -401,12 +401,13 @@ impl Dock {
         if self.settings.autohide { 0 } else { ((FLOAT * 2.0 + PILL) * self.dpi * self.size) as i32 }
     }
 
-    /// Reserve the bottom strip of the work area, or give it back while the dock hides itself.
+    /// Reserve the bottom strip of the work area, or give it back while the dock hides itself. The shell is
+    /// told on another thread (it can be slow to answer), and a slider's many steps become the last one.
     fn reserve_space(&self) {
         if self.settings.autohide {
-            shell::release(self.hwnd);
+            shell::release_later(self.hwnd);
         } else {
-            shell::reserve(self.hwnd, ABE_BOTTOM, self.reserved(), macify_winshell::msg::WM_APPBAR);
+            shell::reserve_later(self.hwnd, ABE_BOTTOM, self.reserved(), macify_winshell::msg::WM_APPBAR);
         }
     }
 

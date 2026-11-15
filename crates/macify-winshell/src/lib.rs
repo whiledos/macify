@@ -5,5 +5,6 @@
 pub mod appmenu;
 pub mod apps;
 pub mod msg;
+mod reserve;
 pub mod shell;
 pub mod tray;

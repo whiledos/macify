@@ -16,10 +16,7 @@ use windows::{
                 INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
                 SendInput, VIRTUAL_KEY,
             },
-            Shell::{
-                ABE_BOTTOM, ABM_GETSTATE, ABM_NEW, ABM_REMOVE, ABM_SETPOS, ABM_SETSTATE,
-                ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage,
-            },
+            Shell::{ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage},
             WindowsAndMessaging::*,
         },
     },
@@ -180,27 +177,7 @@ pub fn class(hwnd: HWND) -> String {
     String::from_utf16_lossy(&name[..len as usize])
 }
 
-pub fn reserve(hwnd: HWND, edge: u32, thickness: i32, message: u32) {
-    unsafe {
-        let (width, height) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-        let top = if edge == ABE_BOTTOM { height - thickness } else { 0 };
-        let mut data = APPBARDATA {
-            cbSize: size_of::<APPBARDATA>() as u32,
-            hWnd: hwnd,
-            uCallbackMessage: message,
-            uEdge: edge,
-            rc: RECT { left: 0, top, right: width, bottom: top + thickness },
-            ..Default::default()
-        };
-        SHAppBarMessage(ABM_NEW, &mut data);
-        SHAppBarMessage(ABM_SETPOS, &mut data);
-    }
-}
-
-pub fn release(hwnd: HWND) {
-    let mut data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: hwnd, ..Default::default() };
-    unsafe { SHAppBarMessage(ABM_REMOVE, &mut data) };
-}
+pub use crate::reserve::{check_work_area, pause as pause_keeping, release, release_later, reserve, reserve_later, work_area};
 
 static HIDDEN: AtomicBool = AtomicBool::new(false);
 static ORIGINAL_TASKBAR_STATE: AtomicU32 = AtomicU32::new(0);
@@ -259,6 +236,8 @@ pub fn show_taskbar(visible: bool) {
 // End-session processing can terminate the process without unwinding run().
 // Keep restoration explicit and idempotent as well as using the normal guard.
 pub fn restore_taskbar() {
+    // The strips of the bar and the dock are given back with the taskbar; nothing may take them again.
+    crate::reserve::stop(std::time::Duration::from_millis(1500));
     show_taskbar(true);
     if RESTORE_TASKBAR_STATE.swap(false, Ordering::AcqRel) {
         let mut data = tray();
