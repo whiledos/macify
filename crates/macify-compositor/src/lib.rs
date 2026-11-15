@@ -1357,7 +1357,10 @@ impl App {
                 Action::Sound => self.toggle_control(true)?,
                 Action::ScreenshotMode => {
                     macify_notify::sound::play(macify_notify::sound::Sound::Shutter);
-                    capture_mode::toggle_manual();
+                    if capture_mode::toggle_manual() {
+                        // say what it does: people pressed it for a screenshot and then found the glass frozen
+                        notify("", "Recording Mode on", "Screen recorders now see Macify; the glass pauses until you turn it off. PrtSc and Win+Shift+S do not need it.");
+                    }
                     self.bar.refresh(&self.gfx)?;
                 }
                 Action::Volume(level) => self.bar.set_volume(level)?,
@@ -1637,7 +1640,11 @@ fn run(started: &mpsc::Sender<std::result::Result<u32, String>>) -> Result<bool>
                 notify("", "Macify", "A second banner stacks under the first one.");
             });
         }
-        if std::env::var_os("MACIFY_CAPTURE_MODE").is_some() || capture_mode::was_on() {
+        // The manual screenshot mode freezes all glass (its frames would show Macify itself), so it no longer comes
+        // back by itself at launch: remembered across restarts it stayed on unnoticed and the glass looked dead.
+        // PrtSc and Win+Shift+S show Macify to the snip on their own anyway.
+        let _ = capture_mode::forget();
+        if std::env::var_os("MACIFY_CAPTURE_MODE").is_some() {
             thread::spawn(move || {
                 thread::sleep(Duration::from_millis(2500));
                 let _ = PostThreadMessageW(this_thread, WM_DEV_CAPTURE, WPARAM(0), LPARAM(0));

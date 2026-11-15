@@ -636,7 +636,7 @@ impl Bar {
                 Entry::new("System Settings…", Action::Settings("general")),
                 Entry::new("Control Center…", Action::ControlCenter),
                 Entry {
-                    label: "Screenshot / Recording Mode".into(),
+                    label: "Recording Mode (pauses the glass)".into(),
                     action: Some(Action::ScreenshotMode),
                     checked: macify_glass::capture_mode::manual_active(),
                 },

@@ -303,6 +303,11 @@ pub fn was_on() -> bool {
     remembered().exists()
 }
 
+/// Drop the remembered state of an earlier run (the mode is not restored at launch any more).
+pub fn forget() -> std::io::Result<()> {
+    if was_on() { std::fs::remove_file(remembered()) } else { Ok(()) }
+}
+
 pub fn toggle_manual() -> bool {
     if manual_active() {
         conceal();
