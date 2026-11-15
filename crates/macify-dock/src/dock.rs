@@ -102,6 +102,26 @@ fn embedded(bytes: &[u8]) -> Option<macify_winshell::apps::Pixels> {
     Some(macify_winshell::apps::Pixels { width, height, data })
 }
 
+const FINDER_PNG: &[u8] = include_bytes!("../assets/finder.png");
+const APPS_PNG: &[u8] = include_bytes!("../assets/apps.png");
+
+/// A dock icon for the current theme. `%LOCALAPPDATA%\Macify\icons\<name>-dark.png` (dark theme) or
+/// `<name>.png` (any theme) wins if the user put one there, e.g. the real macOS 26 icons of both looks;
+/// otherwise the bundled light icon is used. `name` is `finder` or `apps`.
+fn themed_icon(gfx: &Gfx, name: &str, dark: bool) -> Option<ID2D1Bitmap1> {
+    let folder = macify_core::paths::state_dir().join("icons");
+    let mut files = Vec::new();
+    if dark {
+        files.push(folder.join(format!("{name}-dark.png")));
+    }
+    files.push(folder.join(format!("{name}.png")));
+    let pixels = files
+        .iter()
+        .find_map(|path| std::fs::read(path).ok().and_then(|bytes| embedded(&bytes)))
+        .or_else(|| embedded(if name == "finder" { FINDER_PNG } else { APPS_PNG }))?;
+    tile::bake(gfx, Art::Bare(&pixels)).ok()
+}
+
 enum Kind {
     Finder,
     Start,
@@ -265,8 +285,8 @@ impl Dock {
             let pins = apps::load_pins();
             // The macOS 26 icons for Finder and Apps (see CREDITS.md); the drawn tiles are the fallback.
             // A tile that fails to draw must not stop the dock from starting.
-            let finder_icon = embedded(include_bytes!("../assets/finder.png")).and_then(|pixels| tile::bake(gfx, Art::Bare(&pixels)).ok());
-            let apps_icon = embedded(include_bytes!("../assets/apps.png")).and_then(|pixels| tile::bake(gfx, Art::Bare(&pixels)).ok());
+            let finder_icon = themed_icon(gfx, "finder", look::current().dark);
+            let apps_icon = themed_icon(gfx, "apps", look::current().dark);
             let mut items = vec![
                 Item::new(Kind::Finder, "Finder".into(), finder_icon.or_else(|| tile::bake(gfx, Art::Finder).ok())),
                 Item::new(Kind::Start, "Apps".into(), Some(match apps_icon {
@@ -783,7 +803,21 @@ impl Dock {
         // The dock is regular glass, as in the liquid-glass prototype: light over light content,
         // dark over dark, with the Settings slider pushing it toward Tinted.
         let look = look::current();
-        self.dark = look.dark;
+        if self.dark != look.dark {
+            // the theme changed: Finder and Apps switch to the icons of the new look
+            self.dark = look.dark;
+            let dark = self.dark;
+            for item in &mut self.items {
+                let icon = match &item.kind {
+                    Kind::Finder => themed_icon(gfx, "finder", dark),
+                    Kind::Start => themed_icon(gfx, "apps", dark),
+                    _ => continue,
+                };
+                if icon.is_some() {
+                    item.icon = icon;
+                }
+            }
+        }
         let mut scene = Scene::new([width, height], dpi, look);
         scene.shapes.push(
             Shape::rounded(
