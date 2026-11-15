@@ -144,7 +144,7 @@ pub fn bright(area: RECT) -> bool {
         let _ = DeleteDC(memory);
         ReleaseDC(None, screen);
         let luma: u32 = pixels
-            .chunks_exact(4)
+            .as_chunks::<4>().0.iter()
             .map(|p| (p[2] as u32 * 299 + p[1] as u32 * 587 + p[0] as u32 * 114) / 1000)
             .sum();
         luma / (SAMPLE.0 * SAMPLE.1) as u32 > 165

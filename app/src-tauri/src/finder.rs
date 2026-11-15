@@ -46,7 +46,7 @@ fn owner(window: &WebviewWindow) -> isize {
 }
 
 fn handle(owner: isize) -> Option<HWND> {
-    (owner != 0).then(|| HWND(owner as _))
+    (owner != 0).then_some(HWND(owner as _))
 }
 
 fn paths(items: Vec<String>) -> Vec<PathBuf> {

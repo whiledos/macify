@@ -99,7 +99,7 @@ mod tests {
     fn the_shell_fills_a_menu_for_a_real_file_without_showing_anything() {
         let file = std::env::temp_dir().join(format!("macify-menu-{}.txt", std::process::id()));
         std::fs::write(&file, "x").unwrap();
-        let built = build(&[file.clone()], false);
+        let built = build(std::slice::from_ref(&file), false);
         let _ = std::fs::remove_file(&file);
         let (_context, menu) = built.expect("the shell builds a context menu");
         let count = unsafe { GetMenuItemCount(Some(menu)) };

@@ -310,7 +310,7 @@ mod tests {
         let l = layout(40, 1920.0, 1.0);
         assert!(l.rows > 1);
         assert!(l.panel_w <= 1920.0 * 0.9, "{}", l.panel_w);
-        assert_eq!(l.cols * l.rows >= 40, true);
+        assert!(l.cols * l.rows >= 40);
     }
 
     #[test]

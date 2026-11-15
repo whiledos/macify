@@ -402,13 +402,12 @@ impl Alert {
 
     /// Press button `index`: the real dialog gets the click and closes as usual.
     fn press(&mut self, index: usize) {
-        if let Some(button) = self.found.buttons.get(index) {
-            if !button.hwnd.is_invalid() {
+        if let Some(button) = self.found.buttons.get(index)
+            && !button.hwnd.is_invalid() {
                 unsafe {
                     let _ = PostMessageW(Some(button.hwnd), BM_CLICK, WPARAM(0), LPARAM(0));
                 }
             }
-        }
         self.chosen = Some(index);
         self.answered = true;
         self.leave();

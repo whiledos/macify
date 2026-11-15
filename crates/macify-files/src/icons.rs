@@ -10,7 +10,7 @@ use crate::ensure_com;
 /// Premultiplied BGRA -> straight RGBA, which is what PNG holds.
 fn to_rgba(pixels: &Pixels) -> Vec<u8> {
     let mut out = Vec::with_capacity(pixels.data.len());
-    for px in pixels.data.chunks_exact(4) {
+    for px in pixels.data.as_chunks::<4>().0 {
         let (b, g, r, a) = (px[0] as u32, px[1] as u32, px[2] as u32, px[3] as u32);
         let straight = |c: u32| if a == 0 || a == 255 { c as u8 } else { (c * 255 / a).min(255) as u8 };
         out.extend_from_slice(&[straight(r), straight(g), straight(b), a as u8]);
@@ -32,15 +32,14 @@ pub fn data_url_of(png: &[u8]) -> String {
 /// The icon (or, for `Thumbnail`/`Any`, the content preview) of `path`, up to `size` pixels square.
 pub fn image_of(path: &Path, size: u32, kind: ImageKind) -> Option<Vec<u8>> {
     // Folders wear the macOS folder if one is installed (`icons\apps\folder.png`); drives keep their own icon.
-    if path.is_dir() && path.parent().is_some() && !matches!(kind, ImageKind::Thumbnail) {
-        if let Some(folder) = macify_winshell::apps::custom_png("folder") {
+    if path.is_dir() && path.parent().is_some() && !matches!(kind, ImageKind::Thumbnail)
+        && let Some(folder) = macify_winshell::apps::custom_png("folder") {
             return Some(folder);
         }
-    }
     ensure_com();
     let pixels = shell_image(path, size.clamp(16, 1024) as i32, kind)?;
     // An all-transparent image is "no image" (some providers return one).
-    if !pixels.data.chunks_exact(4).any(|px| px[3] > 8) {
+    if !pixels.data.as_chunks::<4>().0.iter().any(|px| px[3] > 8) {
         return None;
     }
     png(&pixels)

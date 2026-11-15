@@ -75,7 +75,7 @@ pub fn light_flag(mode: AppearanceMode) -> Option<u32> {
 
 fn apply_windows_theme(mode: AppearanceMode) {
     use windows::Win32::{
-        Foundation::{HWND, LPARAM, WPARAM},
+        Foundation::{LPARAM, WPARAM},
         UI::WindowsAndMessaging::{HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE},
     };
     let Some(flag) = light_flag(mode) else { return };
@@ -90,7 +90,6 @@ fn apply_windows_theme(mode: AppearanceMode) {
     let area: Vec<u16> = "ImmersiveColorSet\0".encode_utf16().collect();
     unsafe {
         let _ = SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(area.as_ptr() as isize), SMTO_ABORTIFHUNG, 200, None);
-        let _ = HWND::default();
     }
 }
 

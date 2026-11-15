@@ -59,7 +59,7 @@ pub fn friendly_name(dev: &IMMDevice) -> Option<String> {
 /// Classify an output endpoint by its name, for the connect pop-up icon.
 fn device_kind(name: &str) -> &'static str {
     let n = name.to_lowercase();
-    if ["headphone", "headset", "earbuds", "buds", "airpods", "wh-1000", "wf-1000", "Ð½Ð°ÑƒÑˆÐ½Ð¸ÐºÐ¸"].iter().any(|k| n.contains(k)) {
+    if ["headphone", "headset", "earbuds", "buds", "airpods", "wh-1000", "wf-1000", "наушники"].iter().any(|k| n.contains(k)) {
         "headphones"
     } else if ["display", "monitor", "hdmi", "displayport", "tv"].iter().any(|k| n.contains(k)) {
         "display"
@@ -143,15 +143,14 @@ fn run(app: AppHandle, st: State) {
         }
 
         // Output device changes (re-resolve the default endpoint every ~1 s).
-        if tick % 30 == 0 {
-            if let Some(dev) = enumerator.as_ref().and_then(|enumerator| default_endpoint_in(enumerator, eRender).ok()) {
+        if tick % 30 == 0
+            && let Some(dev) = enumerator.as_ref().and_then(|enumerator| default_endpoint_in(enumerator, eRender).ok()) {
                 let new_name = friendly_name(&dev);
                 if new_name != name {
-                    if !first_device {
-                        if let Some(n) = &new_name {
+                    if !first_device
+                        && let Some(n) = &new_name {
                             let _ = app.emit("device", json!({ "kind": device_kind(n), "name": n }));
                         }
-                    }
                     name = new_name.clone();
                     let _ = app.emit("output", json!({ "name": new_name }));
                     vol = endpoint_volume(&dev).ok();
@@ -159,7 +158,6 @@ fn run(app: AppHandle, st: State) {
                 }
                 first_device = false;
             }
-        }
 
         // Volume / mute changes made anywhere in Windows.
         if let Some(v) = vol.as_ref().and_then(|v| volume_json(v, false)) {
@@ -170,13 +168,11 @@ fn run(app: AppHandle, st: State) {
             }
         }
 
-        // Output peak â†’ waveform.
-        if st.meter.load(Ordering::Relaxed) {
-            if let Some(m) = &meter {
-                if let Ok(peak) = unsafe { m.GetPeakValue() } {
+        // Output peak -> waveform.
+        if st.meter.load(Ordering::Relaxed)
+            && let Some(m) = &meter
+                && let Ok(peak) = unsafe { m.GetPeakValue() } {
                     let _ = app.emit("level", peak);
                 }
-            }
-        }
     }
 }

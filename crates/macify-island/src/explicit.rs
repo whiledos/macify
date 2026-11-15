@@ -28,8 +28,7 @@ fn normalize(title: &str) -> String {
             _ => {}
         }
     }
-    let cut = out.split(" - ").next().unwrap_or("").trim().to_lowercase();
-    cut
+    out.split(" - ").next().unwrap_or("").trim().to_lowercase()
 }
 
 fn fetch(url: &str) -> windows::core::Result<String> {

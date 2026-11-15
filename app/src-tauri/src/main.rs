@@ -230,11 +230,10 @@ fn fan_out_settings(app: &AppHandle, initial: &settings::Settings) {
             macify_island::emit_settings(&handle);
         }
         let _ = handle.emit("settings:all", now);
-        if at_login.swap(now.general.open_at_login, Ordering::Relaxed) != now.general.open_at_login {
-            if let Err(error) = autostart::sync(now.general.open_at_login) {
+        if at_login.swap(now.general.open_at_login, Ordering::Relaxed) != now.general.open_at_login
+            && let Err(error) = autostart::sync(now.general.open_at_login) {
                 log::warn(format!("could not update the login entry: {error}"));
             }
-        }
         tray::refresh(&handle);
     });
 }

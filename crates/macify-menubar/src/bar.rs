@@ -559,7 +559,7 @@ impl Bar {
                     None => format!("{indent}{}", item.label),
                 };
                 let runnable = item.enabled && item.children.is_empty() && item.id != 0;
-                out.push(Entry { label, action: runnable.then(|| Action::MenuCommand(hwnd, item.id)), checked: item.checked });
+                out.push(Entry { label, action: runnable.then_some(Action::MenuCommand(hwnd, item.id)), checked: item.checked });
                 push(hwnd, &item.children, depth + 1, out);
             }
         }

@@ -43,7 +43,7 @@ pub fn decode_drop(bytes: &[u8]) -> Vec<PathBuf> {
     if !wide {
         return body.split(|b| *b == 0).take_while(|name| !name.is_empty()).map(|name| PathBuf::from(String::from_utf8_lossy(name).into_owned())).collect();
     }
-    let units: Vec<u16> = body.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
+    let units: Vec<u16> = body.as_chunks::<2>().0.iter().map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
     units.split(|unit| *unit == 0).take_while(|name| !name.is_empty()).map(|name| PathBuf::from(String::from_utf16_lossy(name))).collect()
 }
 

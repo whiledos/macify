@@ -115,7 +115,7 @@ impl Offscreen {
         unsafe {
             // Backdrop with mips, uploaded as BGRA.
             let mut bgra = backdrop.rgba.clone();
-            for px in bgra.chunks_exact_mut(4) {
+            for px in bgra.as_chunks_mut::<4>().0 {
                 px.swap(0, 2);
             }
             let mut texture = None;
@@ -180,7 +180,7 @@ impl Offscreen {
             let mut out = Vec::with_capacity((width * height * 4) as usize);
             for y in 0..height as usize {
                 let row = std::slice::from_raw_parts((mapped.pData as *const u8).add(y * mapped.RowPitch as usize), width as usize * 4);
-                for (x, px) in row.chunks_exact(4).enumerate() {
+                for (x, px) in row.as_chunks::<4>().0.iter().enumerate() {
                     // BGRA premultiplied glass -> RGBA composited over the opaque backdrop.
                     let below = backdrop.pixel(x as u32, y as u32);
                     let keep = 255 - px[3] as u32;

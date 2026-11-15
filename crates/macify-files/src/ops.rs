@@ -389,10 +389,10 @@ mod tests {
         assert!(second.is_dir());
 
         // move into a folder, and not into itself
-        let moved = move_to(&[renamed.clone()], &folder, silent, none).unwrap();
+        let moved = move_to(std::slice::from_ref(&renamed), &folder, silent, none).unwrap();
         assert_eq!(moved, [folder.join("b.txt")]);
         assert!(moved[0].exists() && !renamed.exists());
-        assert!(move_to(&[folder.clone()], &deeper, silent, none).is_err(), "a folder cannot move into itself");
+        assert!(move_to(std::slice::from_ref(&folder), &deeper, silent, none).is_err(), "a folder cannot move into itself");
 
         // copy to another folder keeps the name; duplicate makes "copy" siblings
         let copied = copy_to(&moved, &other, silent, none).unwrap();

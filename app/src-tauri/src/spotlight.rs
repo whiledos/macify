@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Mutex, OnceLock,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -224,14 +224,20 @@ pub fn spotlight_hide(app: AppHandle) {
     hide(&app);
 }
 
+/// Counts hides and shows, so that a pending "close the hidden window" knows whether it is still the last word.
+static VISITS: AtomicU64 = AtomicU64::new(0);
+
 fn hide(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.hide();
-        // A hidden WebView still costs memory: close it when nobody comes back for a while.
+        // A hidden WebView still costs memory: close it when nobody comes back for a while (two minutes after
+        // the last time it was hidden; showing it again, or hiding it again, cancels the earlier wait).
+        let visit = VISITS.fetch_add(1, Ordering::Relaxed) + 1;
         let app = app.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(120));
-            if let Some(window) = app.get_webview_window(LABEL)
+            if VISITS.load(Ordering::Relaxed) == visit
+                && let Some(window) = app.get_webview_window(LABEL)
                 && !window.is_visible().unwrap_or(true)
             {
                 let _ = window.close();
@@ -250,6 +256,7 @@ pub fn toggle(app: &AppHandle, mode: &str) {
                 hide(&app);
                 return;
             }
+            VISITS.fetch_add(1, Ordering::Relaxed);
             place(&window, &mode);
             let _ = window.show();
             let _ = window.set_focus();

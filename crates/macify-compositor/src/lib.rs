@@ -348,22 +348,20 @@ impl App {
     }
 
     fn close(&mut self, restore: bool) -> Result<()> {
-        if let Some(popup) = self.popup.as_mut() {
-            if !popup.is_closing() {
+        if let Some(popup) = self.popup.as_mut()
+            && !popup.is_closing() {
                 if restore {
                     let _ = unsafe { SetForegroundWindow(popup.front) };
                 }
                 popup.dismiss(settings::dock().reduced_motion);
             }
-        }
-        if let Some(control) = self.control.as_mut() {
-            if !control.is_closing() {
+        if let Some(control) = self.control.as_mut()
+            && !control.is_closing() {
                 if restore {
                     let _ = unsafe { SetForegroundWindow(control.front) };
                 }
                 control.dismiss(settings::dock().reduced_motion);
             }
-        }
         self.bar.closed(&self.gfx)
     }
 
@@ -1335,26 +1333,6 @@ fn under_bar(frame: RECT, top: i32, screen: (i32, i32)) -> bool {
     frame.top >= 0 && frame.top < top && frame.left < screen.0 && frame.right > 0 && frame.bottom <= screen.1
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn at(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
-        RECT { left, top, right, bottom }
-    }
-
-    #[test]
-    fn a_window_in_the_bars_strip_is_moved_and_others_are_not() {
-        let screen = (1920, 1080);
-        assert!(under_bar(at(100, 0, 900, 600), 28, screen), "title bar under the bar");
-        assert!(under_bar(at(100, 27, 900, 600), 28, screen));
-        assert!(!under_bar(at(100, 28, 900, 600), 28, screen), "already below the bar");
-        assert!(!under_bar(at(100, -300, 900, 100), 28, screen), "above the screen: another monitor, or on purpose");
-        assert!(!under_bar(at(2000, 0, 2800, 600), 28, screen), "on the monitor to the right");
-        assert!(!under_bar(at(0, 0, 1920, 1200), 28, screen), "taller than the screen: not ours to move");
-    }
-}
-
 /// Whether the window in front is not ours and covers its whole monitor (a fullscreen game or video).
 fn foreground_covers_monitor() -> bool {
     use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
@@ -1669,4 +1647,24 @@ fn run(started: &mpsc::Sender<std::result::Result<u32, String>>) -> Result<bool>
         APP.take();
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
+        RECT { left, top, right, bottom }
+    }
+
+    #[test]
+    fn a_window_in_the_bars_strip_is_moved_and_others_are_not() {
+        let screen = (1920, 1080);
+        assert!(under_bar(at(100, 0, 900, 600), 28, screen), "title bar under the bar");
+        assert!(under_bar(at(100, 27, 900, 600), 28, screen));
+        assert!(!under_bar(at(100, 28, 900, 600), 28, screen), "already below the bar");
+        assert!(!under_bar(at(100, -300, 900, 100), 28, screen), "above the screen: another monitor, or on purpose");
+        assert!(!under_bar(at(2000, 0, 2800, 600), 28, screen), "on the monitor to the right");
+        assert!(!under_bar(at(0, 0, 1920, 1200), 28, screen), "taller than the screen: not ours to move");
+    }
 }

@@ -141,11 +141,11 @@ unsafe fn picture(icon: HICON) -> Option<Arc<[u8]>> {
             return None;
         }
         let mut pixels = Vec::with_capacity(EDGE * EDGE * 4);
-        for (black, white) in passes[0].chunks_exact(4).zip(passes[1].chunks_exact(4)) {
+        for (black, white) in passes[0].as_chunks::<4>().0.iter().zip(passes[1].chunks_exact(4)) {
             let gap = (0..3).map(|channel| white[channel] as i32 - black[channel] as i32).max().unwrap_or(255);
             pixels.extend([black[0], black[1], black[2], (255 - gap.clamp(0, 255)) as u8]);
         }
-        pixels.chunks_exact(4).any(|pixel| pixel[3] > 0).then(|| pixels.into())
+        pixels.as_chunks::<4>().0.iter().any(|pixel| pixel[3] > 0).then(|| pixels.into())
     }
 }
 

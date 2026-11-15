@@ -53,7 +53,7 @@ fn pretty_app(aumid: &str) -> String {
     let id = aumid.rsplit('!').next().unwrap_or(aumid);
     let id = id.trim_end_matches(".exe").trim_end_matches(".EXE");
     let id = id.rsplit(['\\', '/']).next().unwrap_or(id);
-    let name = match id.to_lowercase().as_str() {
+    match id.to_lowercase().as_str() {
         "msedge" => "Edge".to_string(),
         "chrome" => "Chrome".to_string(),
         "applemusic" | "applemusicwin" => "Apple Music".to_string(),
@@ -62,8 +62,7 @@ fn pretty_app(aumid: &str) -> String {
             let mut c = other.chars();
             c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
         }
-    };
-    name
+    }
 }
 
 /// 100 ns ticks since 1601 (Windows `DateTime`) for "now".

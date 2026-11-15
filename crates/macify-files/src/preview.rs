@@ -43,11 +43,11 @@ fn image_mime(ext: &str) -> Option<&'static str> {
 /// (or a UTF-16 byte-order mark).
 pub fn decode_text(bytes: &[u8]) -> Option<String> {
     if let [0xFF, 0xFE, rest @ ..] = bytes {
-        let units: Vec<u16> = rest.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
+        let units: Vec<u16> = rest.as_chunks::<2>().0.iter().map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
         return Some(String::from_utf16_lossy(&units));
     }
     if let [0xFE, 0xFF, rest @ ..] = bytes {
-        let units: Vec<u16> = rest.chunks_exact(2).map(|pair| u16::from_be_bytes([pair[0], pair[1]])).collect();
+        let units: Vec<u16> = rest.as_chunks::<2>().0.iter().map(|pair| u16::from_be_bytes([pair[0], pair[1]])).collect();
         return Some(String::from_utf16_lossy(&units));
     }
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
