@@ -934,6 +934,24 @@ impl App {
             }
         }
         let flying = self.genie.tick(&self.gfx)?;
+        // the capture's health in the log, at most every 10 s, only when the glass is starved: frames arrive but
+        // none is taken (a stuck screenshot mode once did that), or glass was drawn without any frame
+        thread_local! { static REPORTED: std::cell::Cell<(Option<Instant>, (u64, u64, u64))> = const { std::cell::Cell::new((None, (0, 0, 0))) }; }
+        REPORTED.with(|cell| {
+            let (when, last) = cell.get();
+            if when.is_none_or(|when| when.elapsed() > Duration::from_secs(10)) {
+                let now = gfx::capture_stats();
+                let starved = (now.0 > last.0 && now.1 == last.1) || now.2 > last.2;
+                if starved && self.capture.is_some() {
+                    log::info(format!(
+                        "capture: {} frames arrived, {} taken, {} glass draws without a frame (capture {})",
+                        now.0 - last.0, now.1 - last.1, now.2 - last.2,
+                        if self.capture.is_some() { "running" } else { "stopped" },
+                    ));
+                }
+                cell.set((Some(Instant::now()), now));
+            }
+        });
         let Some(capture) = &self.capture else { return Ok(flying) };
         if gfx::frame_ready()
             && let Some(dirty) = capture.poll()?

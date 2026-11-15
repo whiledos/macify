@@ -129,6 +129,16 @@ static PRESENTED: AtomicBool = AtomicBool::new(false);
 static FRAME_POSTED: AtomicBool = AtomicBool::new(false);
 static FRAME_READY: AtomicBool = AtomicBool::new(false);
 
+/// Health of the desktop capture, for the log: frames the system delivered, frames taken by `poll`, glass
+/// draws that found no frame to refract (the glass is then left transparent).
+static ARRIVED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static TAKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static BLANK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn capture_stats() -> (u64, u64, u64) {
+    (ARRIVED.load(Ordering::Relaxed), TAKEN.load(Ordering::Relaxed), BLANK.load(Ordering::Relaxed))
+}
+
 pub fn frame_woke() {
     FRAME_POSTED.store(false, Ordering::Release);
 }
@@ -430,6 +440,7 @@ impl Capture {
             let window = notify.0 as isize;
             FRAME_POSTED.store(false, Ordering::Release);
             pool.FrameArrived(&TypedEventHandler::new(move |_, _| {
+                ARRIVED.fetch_add(1, Ordering::Relaxed);
                 FRAME_READY.store(true, Ordering::Release);
                 if !FRAME_POSTED.swap(true, Ordering::AcqRel)
                     && let Err(error) = PostMessageW(Some(HWND(window as _)), message, WPARAM(0), LPARAM(0))
@@ -452,8 +463,21 @@ impl Capture {
             // Keep the last clean frame available to Lens while throwing away
             // frames that may now contain the dock itself. A fresh capture
             // session is created after display-affinity restoration settles.
+            // But a capture with no frame at all (one started while screenshot mode was on: at launch, or after a
+            // fullscreen program) would leave every piece of glass transparent for as long as the mode lasts. It
+            // takes the first frame it gets: the surfaces are hidden or still empty at that moment.
+            let mut first = None;
             while let Ok(frame) = self.pool.TryGetNextFrame() {
-                let _ = frame.Close();
+                if self.held.borrow().is_none() && first.is_none() {
+                    first = Some(frame);
+                } else {
+                    let _ = frame.Close();
+                }
+            }
+            if let Some(frame) = first {
+                TAKEN.fetch_add(1, Ordering::Relaxed);
+                self.held.replace(Some(frame));
+                return Ok(Some(vec![RECT { left: 0, top: 0, right: i32::MAX, bottom: i32::MAX }]));
             }
             return Ok(None);
         }
@@ -464,6 +488,7 @@ impl Capture {
                 let _ = frame.Close();
                 continue;
             }
+            TAKEN.fetch_add(1, Ordering::Relaxed);
             let areas = dirty.get_or_insert_with(Vec::new);
             match frame.DirtyRegions() {
                 Ok(regions) if self.held.borrow().is_some() => {
@@ -692,6 +717,7 @@ impl Lens {
             // No frame of the desktop has arrived yet (a fresh start, or a capture that was just restarted):
             // there is nothing to refract, and glass over an empty texture is a black slab. Leave the surface
             // clear; the first frame marks it stale and it is drawn again with the real backdrop.
+            BLANK.fetch_add(1, Ordering::Relaxed);
             unsafe { gfx.context.ClearRenderTargetView(canvas.view(), &[0.0; 4]) };
             return Ok(());
         }
