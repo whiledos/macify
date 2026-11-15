@@ -160,6 +160,10 @@ fn device_sessions(capture: &IMMDevice, stems: &mut Stems) -> Vec<MicSession> {
             }
             let Ok(pid) = ctl2.GetProcessId() else { continue };
             let Some(stem) = stems.of(pid) else { continue };
+            // a clip recorder that keeps the microphone open all the time is not news
+            if stem.starts_with("medal") {
+                continue;
+            }
             if debug_enabled() {
                 debug_log(&format!("session pid={pid} stem={stem} state={:?}", state.map(|s| s.0)));
             }
