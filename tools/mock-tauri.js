@@ -29,9 +29,9 @@
     center_history: () => {
       const now = Math.floor(Date.now() / 1000);
       return [
-        { time: now - 20, app: "", title: "PingUA · Check notifications", body: "Notifications work. This is a check, not a real alarm." },
-        { time: now - 600, app: "", title: "Discord", body: "vexar: are you coming to the call? We are waiting for you in the main channel." },
-        { time: now - 7200, app: "", title: "Macify", body: "The taskbar was put back after the last run ended unexpectedly." },
+        { time: now - 20, app: "x", appName: "PingUA", title: "PingUA · Check notifications", body: "Notifications work. This is a check, not a real alarm." },
+        { time: now - 600, app: "x", appName: "Discord", title: "vexar", body: "Are you coming to the call? We are waiting for you in the main channel." },
+        { time: now - 7200, app: "", appName: "Macify", title: "Macify", body: "The taskbar was put back after the last run ended unexpectedly." },
       ];
     },
     center_clear: () => {}, center_hide: () => {}, center_notes_get: () => "Buy milk\nCall Alex", center_notes_set: () => {},

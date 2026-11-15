@@ -37,6 +37,13 @@ pub struct Entry {
 static HISTORY: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
 const HISTORY_LIMIT: usize = 100;
 
+static WAKE: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
+/// Register what wakes the compositor when a note has been queued (it sleeps while nothing moves).
+pub fn set_waker(wake: impl Fn() + Send + Sync + 'static) {
+    let _ = WAKE.set(Box::new(wake));
+}
+
 /// Queue a note; the compositor shows it on its next turn. It is also kept in the history.
 pub fn push(note: Note) {
     let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -47,6 +54,9 @@ pub fn push(note: Note) {
         history.drain(..extra);
     }
     QUEUE.lock().unwrap().push(note);
+    if let Some(wake) = WAKE.get() {
+        wake();
+    }
 }
 
 /// The notifications shown so far, newest first.

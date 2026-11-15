@@ -2,6 +2,7 @@
 export const ru = {
   "General": "Основные", "Startup": "Запуск", "Open at login": "Открывать при входе",
   "Start Macify when you sign in to Windows.": "Запускать Macify при входе в Windows.",
+  "Widgets": "Виджеты", "No notifications": "Нет уведомлений", "min": "мин", "h": "ч",
   "Notes": "Заметки", "Notifications": "Уведомления", "Clear": "Очистить", "Write something…": "Напишите что-нибудь…", "No new notifications": "Нет новых уведомлений", "now": "сейчас",
   "Notifications and sounds": "Уведомления и звуки", "Macify notifications": "Уведомления Macify",
   "Show the notifications of other programs as Macify banners instead of Windows' own.": "Показывать уведомления других программ баннерами Macify вместо системных.",

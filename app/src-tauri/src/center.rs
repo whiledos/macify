@@ -9,9 +9,35 @@ use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewU
 const LABEL: &str = "center";
 const WIDTH: f64 = 392.0;
 
+/// A notification as the window shows it: the name of the program is looked up here (the history only
+/// knows how to draw its icon).
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Item {
+    time: u64,
+    app: String,
+    app_name: String,
+    title: String,
+    body: String,
+}
+
 #[tauri::command]
-pub fn center_history() -> Vec<macify_notify::Entry> {
-    macify_notify::history()
+pub async fn center_history() -> Vec<Item> {
+    tauri::async_runtime::spawn_blocking(|| {
+        macify_notify::history()
+            .into_iter()
+            .map(|entry| {
+                let app_name = if entry.app.is_empty() {
+                    "Macify".to_owned()
+                } else {
+                    macify_winshell::apps::name(&entry.app)
+                };
+                Item { time: entry.time, app: entry.app, app_name, title: entry.title, body: entry.body }
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[tauri::command]

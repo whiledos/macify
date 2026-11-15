@@ -69,13 +69,21 @@ fn key_down(vk: i32) -> bool {
 /// Hide the Windows 11 volume flyout (hosted by `XamlExplorerHostIslandWindow`).
 fn hide_native_volume_popup() {
     unsafe {
-        let mut prev: Option<HWND> = None;
-        for _ in 0..0x40 {
-            let Ok(found) = FindWindowExW(None, prev, w!("XamlExplorerHostIslandWindow"), None) else { break };
-            if IsWindowVisible(found).as_bool() {
-                let _ = ShowWindow(found, SW_HIDE);
+        // Windows 11 hosts the volume flyout in one of these (the second class since the Windows App SDK
+        // version of the shell); it is hidden as soon as it appears. An empty window is left alone.
+        for class in [w!("XamlExplorerHostIslandWindow"), w!("XamlExplorerHostIslandWindow_WASDK")] {
+            let mut prev: Option<HWND> = None;
+            for _ in 0..0x40 {
+                let Ok(found) = FindWindowExW(None, prev, class, None) else { break };
+                if IsWindowVisible(found).as_bool() {
+                    let mut area = RECT::default();
+                    let _ = GetWindowRect(found, &mut area);
+                    if area.right > area.left && area.bottom > area.top {
+                        let _ = ShowWindow(found, SW_HIDE);
+                    }
+                }
+                prev = Some(found);
             }
-            prev = Some(found);
         }
     }
 }

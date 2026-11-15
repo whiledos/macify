@@ -10,26 +10,35 @@
 </head>
 <body>
   <div id="root" class="root">
-    <header class="hd">
-      <div id="date" class="date"></div>
-    </header>
     <div id="scroll" class="scroll">
+      <div class="sec-head"><b id="nt">Notifications</b><button id="clear" class="plain-btn" hidden>Clear</button></div>
+      <div id="list" class="list"></div>
+
+      <div class="sec-head"><b id="wt">Widgets</b></div>
       <section class="widgets">
+        <div class="w tile date" data-glass data-adapt="0.5">
+          <div id="dow" class="dow"></div>
+          <div id="dnum" class="dnum"></div>
+          <div id="dmon" class="dmon"></div>
+        </div>
+        <div class="w tile analog" data-glass data-adapt="0.5">
+          <svg id="face" viewBox="0 0 100 100" aria-label="Clock">
+            <g id="ticks"></g>
+            <line id="hh" class="hand" x1="50" y1="50" x2="50" y2="28" />
+            <line id="mh" class="hand" x1="50" y1="50" x2="50" y2="16" />
+            <line id="sh" class="sec" x1="50" y1="56" x2="50" y2="12" />
+            <circle cx="50" cy="50" r="2.6" class="pin" />
+          </svg>
+        </div>
         <div class="w cal" data-glass data-adapt="0.5">
           <div class="cal-head"><b id="month"></b><span class="nav"><button id="prev" title="Previous month">‹</button><button id="next" title="Next month">›</button></span></div>
           <div id="grid" class="grid"></div>
         </div>
-        <div class="w clock" data-glass data-adapt="0.5">
-          <div id="time" class="time"></div>
-          <div id="weekday" class="weekday"></div>
-        </div>
         <div class="w notes" data-glass data-adapt="0.5">
-          <b>Notes</b>
-          <textarea id="notes" placeholder="Write something…" spellcheck="false"></textarea>
+          <b id="nb">Notes</b>
+          <textarea id="notes" spellcheck="false"></textarea>
         </div>
       </section>
-      <div class="list-head"><b>Notifications</b><button id="clear" class="plain-btn">Clear</button></div>
-      <div id="list" class="list"></div>
     </div>
   </div>
   <script type="module" src="center.js"></script>

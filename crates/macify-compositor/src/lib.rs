@@ -1576,6 +1576,13 @@ fn run(started: &mpsc::Sender<std::result::Result<u32, String>>) -> Result<bool>
 
         let this_thread = GetCurrentThreadId();
         COMPOSITOR_THREAD.store(this_thread, Ordering::Release);
+        // A note queued from any thread (the watcher of Windows' notifications) wakes this loop to show it.
+        macify_notify::set_waker(|| {
+            let thread = COMPOSITOR_THREAD.load(Ordering::Acquire);
+            if thread != 0 {
+                let _ = PostThreadMessageW(thread, WM_NOTE, WPARAM(0), LPARAM(0));
+            }
+        });
         // Reports window drags for tiling; lives as long as the loop.
         let _watch = watch::install(this_thread);
         let subscription = settings::global().subscribe(move |_| {
