@@ -894,7 +894,7 @@ impl App {
                 }
             }
             let covering = busy() || foreground_covers_monitor();
-            if covering && !self.fullscreen && !capture_mode::is_active() {
+            if covering && !self.fullscreen && (!capture_mode::is_active() || capture_mode::manual_active()) {
                 self.fullscreen = true;
                 self.fullscreen_polled = true;
                 self.set_visible(false)?;
@@ -1098,7 +1098,7 @@ impl App {
                 self.fullscreen = !visible;
                 // A snipping overlay can be fullscreen too. Keep the dock in
                 // the screenshot, then reconcile the last shell state on resume.
-                if visible || !capture_mode::is_active() {
+                if visible || !capture_mode::is_active() || capture_mode::manual_active() {
                     self.set_visible(visible)?;
                 }
                 Reply::Done(0)
