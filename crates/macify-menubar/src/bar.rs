@@ -287,13 +287,6 @@ impl Bar {
         }
         shell::release(self.hwnd);
         shell::reserve(self.hwnd, ABE_TOP, want, macify_winshell::msg::WM_APPBAR);
-        let mut area = read();
-        if area.top < want {
-            area.top = want;
-            unsafe {
-                let _ = SystemParametersInfoW(SPI_SETWORKAREA, 0, Some(&mut area as *mut _ as _), SPIF_SENDCHANGE);
-            }
-        }
     }
 
     pub fn volume_endpoint(&self) -> Option<IAudioEndpointVolume> {

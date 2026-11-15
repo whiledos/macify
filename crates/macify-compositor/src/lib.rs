@@ -874,8 +874,11 @@ impl App {
         if self.fullscreen_check.elapsed().as_millis() >= 500 {
             self.fullscreen_check = Instant::now();
             // the menu bar must keep its strip of the screen, or windows slide under it
+            // (twice only, a few seconds after the start: a run that was ended by force is rolled back by
+            // the guard process a moment after the next one has started. Asking the shell over and over would
+            // stall everything whenever it is busy.)
             self.reserve_count += 1;
-            if self.reserve_count % 6 == 0 && !self.fullscreen && self.capture.is_some() {
+            if (self.reserve_count == 10 || self.reserve_count == 30) && !self.fullscreen && self.capture.is_some() {
                 self.bar.keep_reserved();
             }
             let covering = busy() || foreground_covers_monitor();
@@ -1340,6 +1343,15 @@ fn foreground_covers_monitor() -> bool {
     }
 }
 
+/// Anything on the compositor thread that takes longer than a frame and a half is written to the log, so a
+/// stutter can be traced to what caused it (`%LOCALAPPDATA%\Macify\macify.log`, lines "slow ...").
+fn slow(what: &str, started: Instant, detail: String) {
+    let took = started.elapsed();
+    if took.as_millis() >= 25 {
+        log::warn(format!("slow {what}: {} ms {detail}", took.as_millis()));
+    }
+}
+
 fn busy() -> bool {
     unsafe { SHQueryUserNotificationState() }.is_ok_and(|state| state == QUNS_BUSY || state == QUNS_RUNNING_D3D_FULL_SCREEN)
 }
@@ -1581,16 +1593,20 @@ fn run(started: &mpsc::Sender<std::result::Result<u32, String>>) -> Result<bool>
                         }
                     }
                     _ => {
+                        let started = Instant::now();
                         DispatchMessageW(&msg);
+                        slow("message", started, format!("0x{:X} for window {:?}", msg.message, msg.hwnd.0));
                     }
                 }
             }
             let dt = last.elapsed().as_secs_f32().min(0.25);
             last = Instant::now();
+            let started = Instant::now();
             let moving = APP.with_borrow_mut(|app| match app {
                 Some(app) => app.tick(dt),
                 None => Ok(false),
             });
+            slow("frame", started, String::new());
             match moving {
                 Ok(true) => {}
                 Ok(false) => {
