@@ -104,10 +104,12 @@ fn embedded(bytes: &[u8]) -> Option<macify_winshell::apps::Pixels> {
 
 const FINDER_PNG: &[u8] = include_bytes!("../assets/finder.png");
 const APPS_PNG: &[u8] = include_bytes!("../assets/apps.png");
+const FINDER_DARK_PNG: &[u8] = include_bytes!("../assets/finder-dark.png");
+const APPS_DARK_PNG: &[u8] = include_bytes!("../assets/apps-dark.png");
 
 /// A dock icon for the current theme. `%LOCALAPPDATA%\Macify\icons\<name>-dark.png` (dark theme) or
 /// `<name>.png` (any theme) wins if the user put one there, e.g. the real macOS 26 icons of both looks;
-/// otherwise the bundled light icon is used. `name` is `finder` or `apps`.
+/// otherwise the bundled icon of the theme is used (see assets/CREDITS.md). `name` is `finder` or `apps`.
 fn themed_icon(gfx: &Gfx, name: &str, dark: bool) -> Option<ID2D1Bitmap1> {
     let folder = macify_core::paths::state_dir().join("icons");
     let mut files = Vec::new();
@@ -118,7 +120,14 @@ fn themed_icon(gfx: &Gfx, name: &str, dark: bool) -> Option<ID2D1Bitmap1> {
     let pixels = files
         .iter()
         .find_map(|path| std::fs::read(path).ok().and_then(|bytes| embedded(&bytes)))
-        .or_else(|| embedded(if name == "finder" { FINDER_PNG } else { APPS_PNG }))?;
+        .or_else(|| {
+            embedded(match (name == "finder", dark) {
+                (true, false) => FINDER_PNG,
+                (true, true) => FINDER_DARK_PNG,
+                (false, false) => APPS_PNG,
+                (false, true) => APPS_DARK_PNG,
+            })
+        })?;
     tile::bake(gfx, Art::Bare(&pixels)).ok()
 }
 
