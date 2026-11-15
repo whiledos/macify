@@ -299,6 +299,20 @@ impl App {
         }
     }
 
+    /// Windows must not slide under the menu bar or the dock. The shell's reservation for them can be lost
+    /// (a game, another program, a run that was ended by force); then the work area is set to what it
+    /// should be: the screen less the bar at the top and the dock at the bottom.
+    fn enforce_work_area(&mut self) {
+        let (width, height) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+        let mut want = RECT { left: 0, top: self.bar.thickness(), right: width, bottom: height - self.dock.reserved() };
+        let now = work_area();
+        if now.top < want.top - 1 || now.bottom > want.bottom + 1 {
+            unsafe {
+                let _ = SystemParametersInfoW(SPI_SETWORKAREA, 0, Some(&mut want as *mut _ as _), windows::Win32::UI::WindowsAndMessaging::SPIF_SENDCHANGE);
+            }
+        }
+    }
+
     fn fit(&mut self, area: RECT) {
         for win in &self.wins {
             unsafe {
@@ -878,8 +892,9 @@ impl App {
             // the guard process a moment after the next one has started. Asking the shell over and over would
             // stall everything whenever it is busy.)
             self.reserve_count += 1;
-            if (self.reserve_count == 10 || self.reserve_count == 30) && !self.fullscreen && self.capture.is_some() {
+            if matches!(self.reserve_count, 4 | 10 | 30) && !self.fullscreen && self.capture.is_some() {
                 self.bar.keep_reserved();
+                self.enforce_work_area();
             }
             let covering = busy() || foreground_covers_monitor();
             if covering && !self.fullscreen && !capture_mode::is_active() {
@@ -891,6 +906,8 @@ impl App {
                 if self.fullscreen {
                     self.fullscreen = false;
                     self.set_visible(true)?;
+                    // a game may have reset the work area: take the strips of the bar and the dock again
+                    self.reserve_count = 3;
                 }
             }
         }

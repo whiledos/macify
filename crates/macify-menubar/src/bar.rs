@@ -273,6 +273,11 @@ impl Bar {
     /// Make sure the strip under the bar belongs to the bar: if windows can reach the screen's top edge
     /// (the work area lost the bar's reservation), reserve it again, and set the work area by hand if the
     /// shell does not take the reservation.
+    /// How much of the screen's top the bar takes, in pixels.
+    pub fn thickness(&self) -> i32 {
+        (HEIGHT * self.dpi) as i32
+    }
+
     pub fn keep_reserved(&self) {
         let want = (HEIGHT * self.dpi) as i32;
         let read = || {
