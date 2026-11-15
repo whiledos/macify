@@ -148,6 +148,7 @@ fn run(app: AppHandle, st: State) {
     let mut near = true;
     let started = Instant::now();
     let (mut next_topmost, mut next_scale, mut next_battery) = (started + Duration::from_secs(1), started, started);
+    let mut next_place = started + Duration::from_secs(2);
     let (mut next_fullscreen, mut next_popup) = (started + Duration::from_millis(500), started);
 
     loop {
@@ -215,6 +216,18 @@ fn run(app: AppHandle, st: State) {
         if now_ms() < st.hide_popup_until.load(Ordering::Relaxed) && now >= next_popup {
             next_popup = now + Duration::from_millis(32);
             hide_native_volume_popup();
+        }
+
+        // --- keep the stage at the very top of the screen (the work area moves when the menu bar and
+        // the dock reserve their strips, and the shell may push the window down with it) -------------------
+        if now >= next_place {
+            next_place = now + Duration::from_secs(1);
+            if let (Some(win), Ok(Some(mon))) = (app.get_webview_window(crate::WINDOW), app.primary_monitor())
+                && let Ok(at) = win.outer_position()
+                && (at.y != mon.position().y || at.x != mon.position().x)
+            {
+                place_window(&app);
+            }
         }
 
         // --- Caps Lock ----------------------------------------------------------------------
