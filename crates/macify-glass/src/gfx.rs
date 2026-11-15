@@ -475,20 +475,27 @@ impl Capture {
             // frames that may now contain the dock itself. A fresh capture
             // session is created after display-affinity restoration settles.
             // But a capture with no frame at all (one started while screenshot mode was on: at launch, or after a
-            // fullscreen program) would leave every piece of glass transparent for as long as the mode lasts. It
-            // takes the first frame it gets: the surfaces are hidden or still empty at that moment.
-            let mut first = None;
+            // fullscreen program) would leave every piece of glass transparent for as long as the mode lasts.
+            // Taking whatever frame came first put the Dock's own picture into its glass (a ghost Dock inside the
+            // Dock): instead the surfaces hide from the capture for a moment and a frame from after that is taken.
+            let wanted = self.held.borrow().is_none() && crate::capture_mode::clean_frame_ready();
+            let mut last = None;
             while let Ok(frame) = self.pool.TryGetNextFrame() {
-                if self.held.borrow().is_none() && first.is_none() {
-                    first = Some(frame);
-                } else {
-                    let _ = frame.Close();
+                if let Some(previous) = last.replace(frame) {
+                    let _ = previous.Close();
                 }
             }
-            if let Some(frame) = first {
-                TAKEN.fetch_add(1, Ordering::Relaxed);
-                self.held.replace(Some(frame));
-                return Ok(Some(vec![RECT { left: 0, top: 0, right: i32::MAX, bottom: i32::MAX }]));
+            match last {
+                Some(frame) if wanted => {
+                    TAKEN.fetch_add(1, Ordering::Relaxed);
+                    self.held.replace(Some(frame));
+                    crate::capture_mode::clean_frame_taken();
+                    return Ok(Some(vec![RECT { left: 0, top: 0, right: i32::MAX, bottom: i32::MAX }]));
+                }
+                Some(frame) => {
+                    let _ = frame.Close();
+                }
+                None => {}
             }
             return Ok(None);
         }

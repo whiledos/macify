@@ -80,6 +80,7 @@ fn show(manual: bool) {
         Some(state.window)
     });
     let Some(window) = window else { return };
+    CLEAN.set(None);
     apply(true);
     unsafe {
         if manual {
@@ -91,6 +92,7 @@ fn show(manual: bool) {
 }
 
 fn conceal() {
+    CLEAN.set(None);
     apply(false);
     let window = STATE.with_borrow_mut(|state| {
         state.mode = Mode::Settling(Instant::now() + SETTLE);
@@ -236,6 +238,41 @@ impl SurfaceGuard {
 impl Drop for SurfaceGuard {
     fn drop(&mut self) {
         STATE.with_borrow_mut(|state| state.surfaces.retain(|surface| surface.id != self.id));
+    }
+}
+
+thread_local! {
+    /// While screenshot mode is on and the capture has no frame at all: since when the surfaces are hidden from
+    /// the capture again, to take one clean frame of the desktop without them.
+    static CLEAN: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// How long the surfaces stay hidden from the capture before a frame counts as clean (the affinity change has to
+/// reach the compositor first).
+const CLEAN_SETTLE: Duration = Duration::from_millis(150);
+
+/// The capture has no frame while screenshot mode is on: hide the surfaces from it for a moment. Returns whether a
+/// frame arriving now is clean (taken after they were hidden long enough).
+pub fn clean_frame_ready() -> bool {
+    match CLEAN.get() {
+        Some(since) => since.elapsed() >= CLEAN_SETTLE,
+        None => {
+            if STATE.with_borrow(|state| matches!(state.mode, Mode::Shown { .. })) {
+                apply(false);
+                CLEAN.set(Some(Instant::now()));
+                false
+            } else {
+                // settling back to live: a fresh capture starts once that is over
+                false
+            }
+        }
+    }
+}
+
+/// The clean frame was taken: show the surfaces to screenshots again.
+pub fn clean_frame_taken() {
+    if CLEAN.take().is_some() && STATE.with_borrow(|state| matches!(state.mode, Mode::Shown { .. })) {
+        apply(true);
     }
 }
 
