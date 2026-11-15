@@ -6,6 +6,7 @@
 
 #![windows_subsystem = "windows"]
 
+mod center;
 mod commands;
 mod finder;
 mod spotlight;
@@ -131,6 +132,8 @@ fn run() -> Result<(), String> {
             macify_compositor::set_settings_opener(move |panel| tray::open_settings(&opener, Some(panel)));
             let spot = handle.clone();
             macify_compositor::set_spotlight_opener(move |mode| spotlight::toggle(&spot, mode));
+            let center = handle.clone();
+            macify_compositor::set_center_opener(move || center::toggle(&center));
             spotlight::start(&handle);
             system::start_theme_sync();
             let finder = handle.clone();
@@ -199,6 +202,11 @@ fn run() -> Result<(), String> {
             spotlight::spotlight_apps,
             spotlight::spotlight_run,
             spotlight::spotlight_hide,
+            center::center_history,
+            center::center_clear,
+            center::center_notes_get,
+            center::center_notes_set,
+            center::center_hide,
             system::system_info,
         ])
         .build(tauri::generate_context!())

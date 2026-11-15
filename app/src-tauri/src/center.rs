@@ -1,0 +1,113 @@
+//! The Notification Center: the notifications Macify has shown, and a few widgets, in a window that
+//! slides in at the right edge of the screen when the clock in the menu bar is clicked.
+
+use std::time::Duration;
+
+use macify_core::{log, paths};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+
+const LABEL: &str = "center";
+const WIDTH: f64 = 392.0;
+
+#[tauri::command]
+pub fn center_history() -> Vec<macify_notify::Entry> {
+    macify_notify::history()
+}
+
+#[tauri::command]
+pub fn center_clear() {
+    macify_notify::clear_history();
+}
+
+fn notes_file() -> std::path::PathBuf {
+    paths::state_dir().join("notes.txt")
+}
+
+#[tauri::command]
+pub fn center_notes_get() -> String {
+    std::fs::read_to_string(notes_file()).unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn center_notes_set(text: String) {
+    let _ = std::fs::create_dir_all(paths::state_dir());
+    let _ = std::fs::write(notes_file(), text.chars().take(20_000).collect::<String>());
+}
+
+#[tauri::command]
+pub fn center_hide(app: AppHandle) {
+    hide(&app);
+}
+
+fn hide(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(LABEL) {
+        let _ = window.hide();
+    }
+}
+
+/// At the right edge, below the menu bar, above the dock.
+fn place(window: &tauri::WebviewWindow) {
+    let Ok(Some(monitor)) = window.primary_monitor() else { return };
+    let scale = monitor.scale_factor();
+    let screen = monitor.size();
+    let height = (screen.height as f64 / scale - 36.0 - 118.0).max(320.0);
+    let _ = window.set_size(LogicalSize::new(WIDTH, height));
+    let x = monitor.position().x + (screen.width as f64 - (WIDTH + 10.0) * scale) as i32;
+    let y = monitor.position().y + (36.0 * scale) as i32;
+    let _ = window.set_position(PhysicalPosition::new(x, y));
+}
+
+/// Show the Notification Center; the same call again hides it.
+pub fn toggle(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Some(window) = app.get_webview_window(LABEL) {
+            if window.is_visible().unwrap_or(false) {
+                let _ = app.emit_to(LABEL, "center:leave", ());
+                let later = app.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(170));
+                    hide(&later);
+                });
+                return;
+            }
+            place(&window);
+            let _ = window.show();
+            let _ = window.set_focus();
+            let _ = app.emit_to(LABEL, "center:show", ());
+            return;
+        }
+        let built = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("center/index.html".into()))
+            .title("Notification Center")
+            .inner_size(WIDTH, 700.0)
+            .transparent(true)
+            .decorations(false)
+            .shadow(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .visible(false)
+            .focused(true)
+            .build();
+        match built {
+            Ok(window) => {
+                place(&window);
+                let _ = window.show();
+                let _ = window.set_focus();
+                let handle = app.clone();
+                window.on_window_event(move |event| {
+                    if let WindowEvent::Focused(false) = event {
+                        // let the page slide out first
+                        let _ = handle.emit_to(LABEL, "center:leave", ());
+                        let later = handle.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(Duration::from_millis(170));
+                            hide(&later);
+                        });
+                    }
+                });
+            }
+            Err(error) => log::error(format!("could not open the Notification Center: {error}")),
+        }
+    });
+}

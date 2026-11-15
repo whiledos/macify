@@ -710,8 +710,12 @@ impl Bar {
         if matches!(slot.kind, Kind::Search | Kind::Item(_)) {
             return Ok(Reply::Done(0));
         }
-        if matches!(slot.kind, Kind::Volume | Kind::Control) {
-            let action = if slot.kind == Kind::Volume { Action::Sound } else { Action::ControlCenter };
+        if matches!(slot.kind, Kind::Volume | Kind::Control | Kind::Clock) {
+            let action = match slot.kind {
+                Kind::Volume => Action::Sound,
+                Kind::Clock => Action::NotificationCenter,
+                _ => Action::ControlCenter,
+            };
             self.open = Some(index);
             self.draw(gfx)?;
             return Ok(Reply::Act(action));

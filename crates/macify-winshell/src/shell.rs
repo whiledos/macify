@@ -50,6 +50,8 @@ pub enum Action {
     Apps,
     /// Open Spotlight search.
     Spotlight,
+    /// The Notification Center: notifications and widgets, opened from the clock.
+    NotificationCenter,
     ControlCenter,
     Sound,
     ScreenshotMode,

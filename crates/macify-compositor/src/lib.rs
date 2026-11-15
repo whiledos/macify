@@ -134,6 +134,13 @@ pub fn set_spotlight_opener(open: impl Fn(&str) + Send + Sync + 'static) {
     let _ = SPOTLIGHT_OPENER.set(Box::new(open));
 }
 
+/// What the clock does: the app shows (or hides) its Notification Center window.
+static CENTER_OPENER: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
+pub fn set_center_opener(open: impl Fn() + Send + Sync + 'static) {
+    let _ = CENTER_OPENER.set(Box::new(open));
+}
+
 static FINDER_OPENER: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
 
 /// Register what the dock's Finder icon does: the app opens (or raises) its Finder window.
@@ -1291,6 +1298,10 @@ impl App {
                         open(panel);
                     }
                 }
+                Action::NotificationCenter => match CENTER_OPENER.get() {
+                    Some(open) => open(),
+                    None => shell::press(&[windows::Win32::UI::Input::KeyboardAndMouse::VK_LWIN, windows::Win32::UI::Input::KeyboardAndMouse::VK_N]),
+                },
                 Action::Spotlight => match SPOTLIGHT_OPENER.get() {
                     Some(open) if settings::get().spotlight.enabled => open("search"),
                     _ => shell::press(&[windows::Win32::UI::Input::KeyboardAndMouse::VK_LWIN, windows::Win32::UI::Input::KeyboardAndMouse::VK_S]),

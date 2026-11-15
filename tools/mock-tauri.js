@@ -2,7 +2,7 @@
 (() => {
   const defaults = {
     version: 1,
-    general: { openAtLogin: false, language: "auto" },
+    general: { openAtLogin: false, language: "auto", interfaceSounds: true, replaceSystemNotifications: true },
     appearance: { mode: "dark", liquidGlass: 0, accentColor: "#7f9db9", syncWindowsTheme: false },
     accessibility: { reduceTransparency: false, increaseContrast: false },
     dock: { size: 1, magnification: 1.7, hoverRange: 170, spacing: 14, frost: 0.1, labels: true, indicators: true, bounce: true, reducedMotion: false, windowEffects: true, windowEffectMs: 380 },
@@ -26,6 +26,16 @@
     settings_reset: ({ section }) => { settings[section] = structuredClone(defaults[section]); emit("settings:all", settings); return settings; },
     system_info: () => ({ device: "DESKTOP-MACIFY", os: "Windows 11 Pro 25H2 (build 26200)", cpu: "AMD Ryzen 7 7800X3D", gpu: "NVIDIA GeForce RTX 4070", memory: "32 GB", uptime: "3 h 5 min" }),
     app_info: () => ({ name: "Macify", version: "0.1.0" }),
+    center_history: () => {
+      const now = Math.floor(Date.now() / 1000);
+      return [
+        { time: now - 20, app: "", title: "PingUA · Check notifications", body: "Notifications work. This is a check, not a real alarm." },
+        { time: now - 600, app: "", title: "Discord", body: "vexar: are you coming to the call? We are waiting for you in the main channel." },
+        { time: now - 7200, app: "", title: "Macify", body: "The taskbar was put back after the last run ended unexpectedly." },
+      ];
+    },
+    center_clear: () => {}, center_hide: () => {}, center_notes_get: () => "Buy milk\nCall Alex", center_notes_set: () => {},
+    finder_icon: () => null,
     glass_set_regions: ({ regions }) => { window.__glassRegions = regions; },
   };
   window.__TAURI_MOCK__ = { handlers, emit, settings: () => settings };

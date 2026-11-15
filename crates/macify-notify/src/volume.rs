@@ -71,6 +71,8 @@ impl VolumeHud {
                 Some(GetModuleHandleW(None)?.into()),
                 None,
             )?;
+            // its own pixels stay out of the capture the glass is made from
+            let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
             let canvas = gfx.canvas(hwnd, win_w as u32, win_h as u32)?;
             let lens = Lens::new(gfx, &canvas)?;
             // speaker: off, low, medium, high, muted
