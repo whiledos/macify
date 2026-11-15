@@ -31,6 +31,12 @@ pub fn data_url_of(png: &[u8]) -> String {
 
 /// The icon (or, for `Thumbnail`/`Any`, the content preview) of `path`, up to `size` pixels square.
 pub fn image_of(path: &Path, size: u32, kind: ImageKind) -> Option<Vec<u8>> {
+    // Folders wear the macOS folder if one is installed (`icons\apps\folder.png`); drives keep their own icon.
+    if path.is_dir() && path.parent().is_some() && !matches!(kind, ImageKind::Thumbnail) {
+        if let Some(folder) = macify_winshell::apps::custom_png("folder") {
+            return Some(folder);
+        }
+    }
     ensure_com();
     let pixels = shell_image(path, size.clamp(16, 1024) as i32, kind)?;
     // An all-transparent image is "no image" (some providers return one).

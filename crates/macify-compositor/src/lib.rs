@@ -173,6 +173,10 @@ struct App {
     banners: Vec<macify_notify::banner::Banner>,
     /// The volume overlay and the last volume seen (to tell a real change from other status news).
     volume_hud: Option<macify_notify::volume::VolumeHud>,
+    /// Windows message boxes replaced by Macify's alerts, the ones already handled, and when we last looked.
+    dialogs: Vec<macify_notify::dialog::Alert>,
+    dialog_seen: Vec<isize>,
+    dialog_scan: Instant,
     last_volume: Option<(f32, bool)>,
     switcher_timer: usize,
     cycle: Option<(Vec<isize>, usize)>,
@@ -224,6 +228,9 @@ impl App {
             hud: None,
             banners: Vec::new(),
             volume_hud: None,
+            dialogs: Vec::new(),
+            dialog_seen: Vec::new(),
+            dialog_scan: Instant::now(),
             last_volume: None,
             switcher_timer: 0,
             cycle: None,
@@ -396,6 +403,9 @@ impl App {
         if let Some(volume) = &mut self.volume_hud {
             volume.invalidate();
         }
+        for alert in &mut self.dialogs {
+            alert.invalidate();
+        }
         if let Some(preview) = &mut self.tile_preview {
             preview.invalidate();
         }
@@ -433,7 +443,7 @@ impl App {
 
     /// Backings and banners follow their windows and animate on a timer that exists only while there are any.
     fn sync_backing_timer(&mut self) {
-        Self::sync_timer(self.backings.is_empty() && self.banners.is_empty() && self.volume_hud.is_none(), &mut self.backing_timer);
+        Self::sync_timer(self.backings.is_empty() && self.banners.is_empty() && self.volume_hud.is_none() && self.dialogs.is_empty(), &mut self.backing_timer);
     }
 
     /// The volume changed somewhere (keys, another app): show the overlay, unless the control panel is
@@ -861,6 +871,7 @@ impl App {
             own.extend(self.hud.as_ref().map(|hud| hud.area));
             own.extend(self.banners.iter().map(|banner| banner.area));
             own.extend(self.volume_hud.as_ref().map(|volume| volume.area));
+            own.extend(self.dialogs.iter().map(|alert| alert.area));
             own.extend(self.tile_preview.as_ref().map(|preview| preview.area));
             for backing in &mut self.backings {
                 backing.frame(&dirty, &own);
@@ -873,6 +884,9 @@ impl App {
             }
             if let Some(volume) = &mut self.volume_hud {
                 volume.frame(&dirty, &own);
+            }
+            for alert in &mut self.dialogs {
+                alert.frame(&dirty, &own);
             }
             if let Some(preview) = &mut self.tile_preview {
                 preview.frame(&dirty, &own);
@@ -897,7 +911,7 @@ impl App {
             }
         });
         if self.backings.len() != before {
-            Self::sync_timer(self.backings.is_empty() && self.banners.is_empty(), &mut self.backing_timer);
+            Self::sync_timer(self.backings.is_empty() && self.banners.is_empty() && self.volume_hud.is_none() && self.dialogs.is_empty(), &mut self.backing_timer);
         }
         let mut backing_drew = false;
         for backing in &mut self.backings {
@@ -912,11 +926,37 @@ impl App {
             // remember the volume the session starts with
             self.last_volume = unsafe { endpoint.GetMasterVolumeLevelScalar().and_then(|level| endpoint.GetMute().map(|muted| (level, muted.as_bool()))).ok() };
         }
+        // Message boxes of other programs: look for new ones a few times a second, show ours instead,
+        // and close ours when the program closes its own.
+        if self.dialog_scan.elapsed().as_millis() >= 180 {
+            self.dialog_scan = Instant::now();
+            self.dialog_seen.retain(|&hwnd| macify_notify::dialog::exists(HWND(hwnd as _)));
+            let seen = &self.dialog_seen;
+            let found = macify_notify::dialog::scan(|hwnd| seen.contains(&(hwnd.0 as isize)));
+            for message_box in found {
+                self.dialog_seen.push(message_box.hwnd.0 as isize);
+                match macify_notify::dialog::Alert::new(gfx, message_box) {
+                    Ok(alert) => self.dialogs.push(alert),
+                    Err(error) => log::error(format!("could not show an alert: {error}")),
+                }
+            }
+            for alert in &mut self.dialogs {
+                if !alert.is_leaving() && !macify_notify::dialog::exists(alert.source) {
+                    alert.source_gone();
+                }
+            }
+        }
+        if !self.dialogs.is_empty() {
+            for alert in &mut self.dialogs {
+                backing_drew |= alert.tick(gfx, capture, dt)?;
+            }
+            self.dialogs.retain(|alert| !alert.finished());
+        }
         if let Some(volume) = &mut self.volume_hud {
             backing_drew |= volume.tick(gfx, capture, dt)?;
             if volume.finished() {
                 self.volume_hud = None;
-                Self::sync_timer(self.backings.is_empty() && self.banners.is_empty(), &mut self.backing_timer);
+                Self::sync_timer(self.backings.is_empty() && self.banners.is_empty() && self.volume_hud.is_none() && self.dialogs.is_empty(), &mut self.backing_timer);
             }
         }
         if !self.banners.is_empty() {
@@ -930,7 +970,7 @@ impl App {
             let before = self.banners.len();
             self.banners.retain(|banner| !banner.finished());
             if self.banners.len() != before {
-                Self::sync_timer(self.backings.is_empty() && self.banners.is_empty(), &mut self.backing_timer);
+                Self::sync_timer(self.backings.is_empty() && self.banners.is_empty() && self.volume_hud.is_none() && self.dialogs.is_empty(), &mut self.backing_timer);
             }
         }
         if let Some(preview) = &mut self.tile_preview {
@@ -1044,6 +1084,9 @@ impl App {
                     }
                 }
                 reply
+            }
+            _ if self.dialogs.iter().any(|alert| alert.hwnd == hwnd) => {
+                self.dialogs.iter_mut().find(|alert| alert.hwnd == hwnd).map_or(Reply::Pass, |alert| alert.message(msg, wparam, lparam))
             }
             _ if self.volume_hud.as_ref().is_some_and(|volume| volume.hwnd == hwnd) => {
                 self.volume_hud.as_mut().map_or(Reply::Pass, |volume| volume.message(msg, lparam))
@@ -1377,6 +1420,9 @@ fn run(started: &mpsc::Sender<std::result::Result<u32, String>>) -> Result<bool>
         let _ = started.send(Ok(this_thread));
 
         let mut msg = MSG::default();
+        // A thread timer that only wakes the loop, so message boxes of other programs are noticed
+        // (and replaced) even when the desktop is otherwise still.
+        let _ = SetTimer(None, 0, 250, None);
         let mut last = Instant::now();
         'pump: loop {
             // Render between bounded input batches, even with high-rate mouse

@@ -262,6 +262,11 @@ fn custom_icon(app: &str) -> Option<Pixels> {
     png_pixels(&path.1)
 }
 
+/// The PNG file of the installed icon with exactly this name (`folder`), as it is.
+pub fn custom_png(wanted: &str) -> Option<Vec<u8>> {
+    custom_icons().iter().find(|(file, _)| file == wanted).and_then(|(_, path)| std::fs::read(path).ok())
+}
+
 /// The installed icon with exactly this name (`trash`, `trash-full`).
 fn custom_named(wanted: &str) -> Option<Pixels> {
     custom_icons().iter().find(|(file, _)| file == wanted).and_then(|(_, path)| png_pixels(path))

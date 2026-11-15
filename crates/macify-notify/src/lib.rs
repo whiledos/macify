@@ -4,6 +4,7 @@
 
 pub mod banner;
 pub mod motion;
+pub mod dialog;
 pub mod volume;
 
 use std::sync::Mutex;

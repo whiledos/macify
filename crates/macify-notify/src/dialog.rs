@@ -1,0 +1,534 @@
+//! Windows message boxes, replaced by Macify's own alert. `scan` finds a classic message box of another
+//! program (a `#32770` dialog with text and a few push buttons, nothing else); the compositor hides it and
+//! shows an [`Alert`] with the same title, text and buttons. A press on a button is passed on to the real
+//! dialog, which then closes as it would have. Dialogs that are more than a message (file pickers, wizards,
+//! task dialogs) are left alone.
+
+use macify_glass::{
+    engine::{Scene, Shape},
+    gfx::{Canvas, Capture, Gfx, Lens, TEXT_FONT, color, rect, sift},
+    look,
+};
+use macify_winshell::{apps, shell::Reply};
+use windows::{
+    Win32::{
+        Foundation::{HWND, LPARAM, RECT, WPARAM},
+        Graphics::{
+            Direct2D::{D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_ROUNDED_RECT, ID2D1Bitmap1},
+            DirectWrite::{DWRITE_TEXT_METRICS, IDWriteTextLayout},
+        },
+        System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentProcessId},
+        UI::{
+            Controls::WM_MOUSELEAVE,
+            Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB, VK_UP, VK_DOWN},
+            WindowsAndMessaging::*,
+        },
+    },
+    core::{BOOL, Result, w},
+};
+use windows_numerics::Vector2;
+
+use crate::motion;
+
+const WIDTH: f32 = 260.0;
+const MARGIN: f32 = 28.0;
+const BUTTON_H: f32 = 28.0;
+
+#[derive(Clone)]
+pub struct Button {
+    pub hwnd: HWND,
+    pub id: i32,
+    pub label: String,
+    pub default: bool,
+}
+
+#[derive(Clone)]
+pub struct Found {
+    pub hwnd: HWND,
+    pub title: String,
+    pub message: String,
+    pub buttons: Vec<Button>,
+    /// The program that raised it, as `macify_winshell::apps` knows programs.
+    pub app: Option<String>,
+}
+
+unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    unsafe { (*(lparam.0 as *mut Vec<HWND>)).push(hwnd) };
+    BOOL(1)
+}
+
+fn class_of(hwnd: HWND) -> String {
+    let mut text = [0u16; 64];
+    let len = unsafe { GetClassNameW(hwnd, &mut text) };
+    String::from_utf16_lossy(&text[..len.max(0) as usize])
+}
+
+fn text_of(hwnd: HWND) -> String {
+    let mut text = [0u16; 2048];
+    let len = unsafe { GetWindowTextW(hwnd, &mut text) };
+    String::from_utf16_lossy(&text[..len.max(0) as usize])
+}
+
+/// What a message box looks like inside, or `None` if this dialog is something else.
+fn inspect(dialog: HWND) -> Option<Found> {
+    unsafe {
+        let mut area = RECT::default();
+        GetWindowRect(dialog, &mut area).ok()?;
+        let (width, height) = (area.right - area.left, area.bottom - area.top);
+        if !(150..=780).contains(&width) || !(80..=480).contains(&height) {
+            return None;
+        }
+        let mut children: Vec<HWND> = Vec::new();
+        let _ = EnumChildWindows(Some(dialog), Some(collect), LPARAM(&mut children as *mut Vec<HWND> as isize));
+        let (mut texts, mut buttons) = (Vec::new(), Vec::new());
+        for child in children {
+            if !IsWindowVisible(child).as_bool() {
+                continue;
+            }
+            let style = GetWindowLongW(child, GWL_STYLE) as u32;
+            match class_of(child).to_lowercase().as_str() {
+                "static" => {
+                    // text only: icons and pictures are skipped
+                    if matches!(style & 0x1F, 0 | 1 | 2 | 11 | 12) {
+                        let text = text_of(child);
+                        if !text.trim().is_empty() {
+                            texts.push(text.trim().to_owned());
+                        }
+                    }
+                }
+                "button" => {
+                    // push buttons only: a check box or a radio button means a form, not a message
+                    if style & 0xF > 1 {
+                        return None;
+                    }
+                    let mut at = RECT::default();
+                    let _ = GetWindowRect(child, &mut at);
+                    buttons.push((at.left, Button { hwnd: child, id: GetDlgCtrlID(child), label: text_of(child).replace('&', ""), default: style & 0xF == 1 }));
+                }
+                _ => return None,
+            }
+        }
+        if buttons.is_empty() || buttons.len() > 4 || texts.is_empty() {
+            return None;
+        }
+        buttons.sort_by_key(|(left, _)| *left);
+        Some(Found {
+            hwnd: dialog,
+            title: text_of(dialog),
+            message: texts.join("\n"),
+            buttons: buttons.into_iter().map(|(_, button)| button).collect(),
+            app: apps::app_of(dialog),
+        })
+    }
+}
+
+/// Message boxes of other programs that are on screen now and that `skip` does not already know.
+pub fn scan(skip: impl Fn(HWND) -> bool) -> Vec<Found> {
+    unsafe {
+        let mut tops: Vec<HWND> = Vec::new();
+        let _ = EnumWindows(Some(collect), LPARAM(&mut tops as *mut Vec<HWND> as isize));
+        let own = GetCurrentProcessId();
+        tops.into_iter()
+            .filter(|&hwnd| !skip(hwnd) && IsWindowVisible(hwnd).as_bool() && class_of(hwnd) == "#32770")
+            .filter(|&hwnd| {
+                let mut pid = 0;
+                GetWindowThreadProcessId(hwnd, Some(&mut pid));
+                pid != own
+            })
+            .filter_map(inspect)
+            .collect()
+    }
+}
+
+pub fn exists(hwnd: HWND) -> bool {
+    unsafe { IsWindow(Some(hwnd)).as_bool() }
+}
+
+struct Slot {
+    label: (IDWriteTextLayout, Vector2),
+    /// Position in points inside the card.
+    bounds: [f32; 4],
+}
+
+pub struct Alert {
+    pub hwnd: HWND,
+    pub area: RECT,
+    pub source: HWND,
+    found: Found,
+    canvas: Canvas,
+    lens: Lens,
+    icon: Option<ID2D1Bitmap1>,
+    title: IDWriteTextLayout,
+    message: Option<IDWriteTextLayout>,
+    slots: Vec<Slot>,
+    dpi: f32,
+    /// Card size in points and the text blocks' tops.
+    card: (f32, f32),
+    icon_top: f32,
+    title_top: f32,
+    message_top: f32,
+    hot: Option<usize>,
+    pressed: Option<usize>,
+    focus: usize,
+    tracking: bool,
+    t: f32,
+    leaving: Option<f32>,
+    answered: bool,
+    stale: bool,
+}
+
+fn wrapped(gfx: &Gfx, text: &str, weight: i32, size: f32, width: f32, max_lines: u32) -> Result<(IDWriteTextLayout, f32)> {
+    let (layout, _) = gfx.layout(text, TEXT_FONT, weight, size)?;
+    unsafe {
+        layout.SetMaxWidth(width)?;
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        layout.GetMetrics(&mut metrics)?;
+        let lines = metrics.lineCount.max(1);
+        let height = metrics.height / lines as f32 * lines.min(max_lines) as f32;
+        layout.SetMaxHeight(height)?;
+        Ok((layout, height))
+    }
+}
+
+impl Alert {
+    pub fn new(gfx: &Gfx, found: Found) -> Result<Self> {
+        unsafe {
+            let dpi = macify_winshell::shell::scale();
+            // The kit's alert: 260 wide, 20 above and 16 below, 16 at the sides, 14 between the parts;
+            // a bold 13 pt title, an 11 pt text, 28 pt pill buttons 6 apart.
+            let inner = WIDTH - 32.0;
+            let text_w = inner - 12.0;
+            let (title_text, message_text) = if found.title.trim().is_empty() {
+                (found.message.clone(), String::new())
+            } else {
+                (found.title.clone(), found.message.clone())
+            };
+            let (title, title_h) = wrapped(gfx, &title_text, 700, 13.0 * dpi, text_w * dpi, 3)?;
+            let (message, message_h) = if message_text.is_empty() {
+                (None, 0.0)
+            } else {
+                let (layout, height) = wrapped(gfx, &message_text, 400, 11.0 * dpi, text_w * dpi, 14)?;
+                (Some(layout), height / dpi)
+            };
+            let title_h = title_h / dpi;
+            let icon = found.app.as_deref().and_then(apps::icon).and_then(|pixels| gfx.bitmap(pixels.width, pixels.height, &pixels.data).ok());
+
+            let mut y = 20.0;
+            let icon_top = y;
+            if icon.is_some() {
+                y += 64.0 + 14.0;
+            }
+            let title_top = y;
+            y += title_h;
+            let message_top = y + 10.0;
+            if message.is_some() {
+                y += 10.0 + message_h;
+            }
+            y += 2.0 + 14.0;
+
+            // two buttons stand side by side, more are stacked with the default one on top
+            let side = found.buttons.len() <= 2;
+            let mut order: Vec<usize> = (0..found.buttons.len()).collect();
+            if !side {
+                order.sort_by_key(|&i| !found.buttons[i].default);
+            }
+            let mut slots = Vec::new();
+            for (n, &index) in order.iter().enumerate() {
+                let label = gfx.layout(&found.buttons[index].label, TEXT_FONT, 500, 13.0 * dpi)?;
+                let bounds = if side {
+                    let each = (inner - 6.0 * (found.buttons.len() as f32 - 1.0)) / found.buttons.len() as f32;
+                    [16.0 + n as f32 * (each + 6.0), y, 16.0 + n as f32 * (each + 6.0) + each, y + BUTTON_H]
+                } else {
+                    [16.0, y + n as f32 * (BUTTON_H + 6.0), 16.0 + inner, y + n as f32 * (BUTTON_H + 6.0) + BUTTON_H]
+                };
+                slots.push((index, Slot { label, bounds }));
+            }
+            y += if side { BUTTON_H } else { found.buttons.len() as f32 * BUTTON_H + (found.buttons.len() as f32 - 1.0) * 6.0 };
+            let card = (WIDTH, y + 16.0);
+            // `slots` is indexed like the dialog's buttons from here on
+            slots.sort_by_key(|(index, _)| *index);
+            let slots: Vec<Slot> = slots.into_iter().map(|(_, slot)| slot).collect();
+
+            let margin = MARGIN * dpi;
+            let win_w = ((card.0 * dpi) + 2.0 * margin).ceil() as i32;
+            let win_h = ((card.1 * dpi) + 2.0 * margin).ceil() as i32;
+            let (screen_w, screen_h) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+            let x = (screen_w - win_w) / 2;
+            let top = ((screen_h as f32 * 0.4) - win_h as f32 / 2.0).max(40.0) as i32;
+            let hwnd = CreateWindowExW(
+                WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                macify_winshell::msg::CLASS,
+                w!("Tahoe Alert"),
+                WS_POPUP,
+                x,
+                top,
+                win_w,
+                win_h,
+                None,
+                None,
+                Some(GetModuleHandleW(None)?.into()),
+                None,
+            )?;
+            let canvas = gfx.canvas(hwnd, win_w as u32, win_h as u32)?;
+            let lens = Lens::new(gfx, &canvas)?;
+            canvas.set_presentation(gfx, 0.94, Vector2::new(0.0, 0.0), Vector2::new(win_w as f32 / 2.0, win_h as f32 / 2.0), 0.0)?;
+            // the real dialog is hidden while ours stands in for it
+            let _ = SetWindowPos(found.hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW);
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            let _ = SetForegroundWindow(hwnd);
+            let _ = SetFocus(Some(hwnd));
+            let focus = found.buttons.iter().position(|button| button.default).unwrap_or(0);
+            Ok(Self {
+                hwnd,
+                area: RECT { left: x, top, right: x + win_w, bottom: top + win_h },
+                source: found.hwnd,
+                found,
+                canvas,
+                lens,
+                icon,
+                title,
+                message,
+                slots,
+                dpi,
+                card,
+                icon_top,
+                title_top,
+                message_top,
+                hot: None,
+                pressed: None,
+                focus,
+                tracking: false,
+                t: 0.0,
+                leaving: None,
+                answered: false,
+                stale: true,
+            })
+        }
+    }
+
+    pub fn invalidate(&mut self) {
+        self.stale = true;
+    }
+
+    pub fn frame(&mut self, dirty: &[RECT], own: &[RECT]) {
+        if let (true, _) = sift(dirty, own, self.area) {
+            self.stale = true;
+        }
+    }
+
+    pub fn finished(&self) -> bool {
+        self.leaving.is_some_and(|t| t >= 0.16)
+    }
+
+    pub fn is_leaving(&self) -> bool {
+        self.leaving.is_some()
+    }
+
+    /// The real dialog went away on its own (the program closed it): close this one too.
+    pub fn source_gone(&mut self) {
+        self.answered = true;
+        self.leave();
+    }
+
+    fn leave(&mut self) {
+        if self.leaving.is_none() {
+            self.leaving = Some(0.0);
+            unsafe {
+                if windows::Win32::UI::Input::KeyboardAndMouse::GetCapture() == self.hwnd {
+                    let _ = ReleaseCapture();
+                }
+            }
+        }
+    }
+
+    /// Press button `index`: the real dialog gets the click and closes as usual.
+    fn press(&mut self, index: usize) {
+        if let Some(button) = self.found.buttons.get(index) {
+            unsafe {
+                let _ = PostMessageW(Some(button.hwnd), BM_CLICK, WPARAM(0), LPARAM(0));
+            }
+        }
+        self.answered = true;
+        self.leave();
+    }
+
+    /// Escape: the dialog's Cancel (or No) button, else the last one.
+    fn cancel(&mut self) {
+        let index = [2, 7, 3].iter().find_map(|id| self.found.buttons.iter().position(|b| b.id == *id)).unwrap_or(self.found.buttons.len() - 1);
+        self.press(index);
+    }
+
+    pub fn tick(&mut self, gfx: &Gfx, capture: &Capture, dt: f32) -> Result<bool> {
+        let dt = dt.clamp(0.0, 0.1);
+        let (scale, opacity) = match &mut self.leaving {
+            Some(t) => {
+                *t += dt;
+                let k = (*t / 0.16).clamp(0.0, 1.0);
+                (1.0 - 0.04 * k, 1.0 - k)
+            }
+            None => {
+                self.t += dt;
+                let k = (self.t / 0.30).clamp(0.0, 1.0);
+                (0.94 + 0.06 * motion::out_back(k), (self.t / 0.14).clamp(0.0, 1.0))
+            }
+        };
+        let centre = Vector2::new((self.area.right - self.area.left) as f32 / 2.0, (self.area.bottom - self.area.top) as f32 / 2.0);
+        self.canvas.set_presentation(gfx, scale, Vector2::new(0.0, 0.0), centre, opacity)?;
+        if self.stale && !self.finished() {
+            self.stale = false;
+            self.draw(gfx, capture)?;
+        }
+        Ok(self.leaving.is_some() || self.t < 0.32)
+    }
+
+    fn draw(&mut self, gfx: &Gfx, capture: &Capture) -> Result<()> {
+        let look = look::current();
+        let (dpi, margin) = (self.dpi, MARGIN * self.dpi);
+        let size = [self.canvas.width as f32, self.canvas.height as f32];
+        let (card_w, card_h) = (self.card.0 * dpi, self.card.1 * dpi);
+        let scene = Scene::new(size, dpi, look).with(
+            Shape::rounded([size[0] / 2.0, size[1] / 2.0], [card_w / 2.0, card_h / 2.0], 34.0 * dpi).frost(0.8).adapt(0.0),
+        );
+        self.lens.draw(gfx, capture, &self.canvas, self.area, &scene)?;
+        let tone = if look.dark { 1.0 } else { 0.08 };
+        let accent = color(0.04, 0.48, 1.0, 1.0);
+        self.canvas.paint(gfx, |dc| unsafe {
+            let at = |x: f32, y: f32| Vector2::new(margin + x * dpi, margin + y * dpi);
+            let shape = |b: [f32; 4], r: f32| D2D1_ROUNDED_RECT {
+                rect: rect(margin + b[0] * dpi, margin + b[1] * dpi, margin + b[2] * dpi, margin + b[3] * dpi),
+                radiusX: r * dpi,
+                radiusY: r * dpi,
+            };
+            // a tint over the glass keeps the text readable on any backdrop
+            let tint = if look.dark { color(0.17, 0.17, 0.19, 0.62) } else { color(0.97, 0.97, 0.98, 0.66) };
+            dc.FillRoundedRectangle(&shape([0.5, 0.5, self.card.0 - 0.5, self.card.1 - 0.5], 33.5), gfx.ink(tint));
+            if let Some(icon) = &self.icon {
+                let top_left = at(16.0 + 6.0, self.icon_top);
+                dc.DrawBitmap(icon, Some(&rect(top_left.X, top_left.Y, top_left.X + 64.0 * dpi, top_left.Y + 64.0 * dpi)), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
+            }
+            dc.DrawTextLayout(at(22.0, self.title_top), &self.title, gfx.ink(color(tone, tone, tone, 0.95)), D2D1_DRAW_TEXT_OPTIONS_NONE);
+            if let Some(message) = &self.message {
+                dc.DrawTextLayout(at(22.0, self.message_top), message, gfx.ink(color(tone, tone, tone, 0.85)), D2D1_DRAW_TEXT_OPTIONS_NONE);
+            }
+            for (index, slot) in self.slots.iter().enumerate() {
+                let default = self.found.buttons[index].default;
+                let state = if self.pressed == Some(index) && self.hot == Some(index) { 2 } else if self.hot == Some(index) { 1 } else { 0 };
+                let body = shape(slot.bounds, 14.0);
+                if default {
+                    let shade = [1.0, 1.08, 0.88][state];
+                    dc.FillRoundedRectangle(&body, gfx.ink(color(accent.r * shade, accent.g * shade, accent.b * shade, 1.0)));
+                } else {
+                    dc.FillRoundedRectangle(&body, gfx.ink(color(tone, tone, tone, [0.10, 0.15, 0.22][state])));
+                }
+                if self.focus == index && self.hot.is_none() && self.pressed.is_none() && !default {
+                    dc.DrawRoundedRectangle(&body, gfx.ink(color(0.04, 0.48, 1.0, 0.7)), 1.5 * dpi, None);
+                }
+                let ink = if default { color(1.0, 1.0, 1.0, 1.0) } else { color(tone, tone, tone, 0.95) };
+                let (layout, extent) = &slot.label;
+                let middle = at((slot.bounds[0] + slot.bounds[2]) / 2.0, (slot.bounds[1] + slot.bounds[3]) / 2.0);
+                dc.DrawTextLayout(Vector2::new(middle.X - extent.X / 2.0, middle.Y - extent.Y / 2.0), layout, gfx.ink(ink), D2D1_DRAW_TEXT_OPTIONS_NONE);
+            }
+            Ok(())
+        })?;
+        self.canvas.present(0)
+    }
+
+    fn button_at(&self, lparam: LPARAM) -> Option<usize> {
+        let x = ((lparam.0 & 0xFFFF) as i16 as f32) / self.dpi - MARGIN;
+        let y = ((lparam.0 >> 16 & 0xFFFF) as i16 as f32) / self.dpi - MARGIN;
+        self.slots.iter().position(|slot| x >= slot.bounds[0] && x < slot.bounds[2] && y >= slot.bounds[1] && y < slot.bounds[3])
+    }
+
+    /// Mouse and keys: the buttons light up under the pointer, Enter presses the default one, Escape cancels.
+    pub fn message(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Reply {
+        if self.leaving.is_some() {
+            return match msg {
+                WM_NCHITTEST => Reply::Done(HTTRANSPARENT as isize),
+                _ => Reply::Pass,
+            };
+        }
+        match msg {
+            WM_NCHITTEST => {
+                let x = (lparam.0 & 0xFFFF) as i16 as i32 - self.area.left;
+                let y = (lparam.0 >> 16 & 0xFFFF) as i16 as i32 - self.area.top;
+                let (m, w, h) = ((MARGIN * self.dpi) as i32, (self.card.0 * self.dpi) as i32, (self.card.1 * self.dpi) as i32);
+                Reply::Done(if x >= m && x < m + w && y >= m && y < m + h { HTCLIENT as isize } else { HTTRANSPARENT as isize })
+            }
+            WM_MOUSEMOVE => {
+                if !self.tracking {
+                    self.tracking = true;
+                    let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: self.hwnd, dwHoverTime: 0 };
+                    let _ = unsafe { TrackMouseEvent(&mut track) };
+                }
+                let hot = self.button_at(lparam);
+                self.stale |= hot != self.hot;
+                self.hot = hot;
+                Reply::Done(0)
+            }
+            WM_MOUSELEAVE => {
+                self.tracking = false;
+                self.stale |= self.hot.is_some();
+                self.hot = None;
+                Reply::Done(0)
+            }
+            WM_LBUTTONDOWN => {
+                self.pressed = self.button_at(lparam);
+                self.stale = true;
+                if self.pressed.is_some() {
+                    unsafe { SetCapture(self.hwnd) };
+                }
+                Reply::Done(0)
+            }
+            WM_LBUTTONUP => {
+                let pressed = self.pressed.take();
+                self.stale = true;
+                unsafe {
+                    if windows::Win32::UI::Input::KeyboardAndMouse::GetCapture() == self.hwnd {
+                        let _ = ReleaseCapture();
+                    }
+                }
+                if let Some(index) = pressed.filter(|&index| self.button_at(lparam) == Some(index)) {
+                    self.press(index);
+                }
+                Reply::Done(0)
+            }
+            WM_KEYDOWN => {
+                let count = self.found.buttons.len();
+                match windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY(wparam.0 as u16) {
+                    VK_RETURN => self.press(self.focus.min(count - 1)),
+                    VK_ESCAPE => self.cancel(),
+                    VK_TAB | VK_RIGHT | VK_DOWN => {
+                        let back = matches!(windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY(wparam.0 as u16), VK_TAB) && unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+                        self.focus = if back { (self.focus + count - 1) % count } else { (self.focus + 1) % count };
+                        self.hot = None;
+                        self.stale = true;
+                    }
+                    VK_LEFT | VK_UP => {
+                        self.focus = (self.focus + count - 1) % count;
+                        self.hot = None;
+                        self.stale = true;
+                    }
+                    _ => {}
+                }
+                Reply::Done(0)
+            }
+            WM_CLOSE => {
+                self.cancel();
+                Reply::Done(0)
+            }
+            _ => Reply::Pass,
+        }
+    }
+}
+
+impl Drop for Alert {
+    fn drop(&mut self) {
+        unsafe {
+            // never leave a program's dialog hidden for good
+            if !self.answered && IsWindow(Some(self.source)).as_bool() {
+                let _ = SetWindowPos(self.source, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            }
+            let _ = DestroyWindow(self.hwnd);
+        }
+    }
+}
