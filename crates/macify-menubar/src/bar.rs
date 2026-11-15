@@ -57,8 +57,6 @@ use macify_winshell::{
 
 const HEIGHT: f32 = 28.0;
 const ITEM: f32 = 18.0;
-/// Where the idle Dynamic Island ends, from the top of the screen (ui/island: top 8 + height 36).
-const ISLAND_BOTTOM: f32 = 44.0;
 const MENUS: [&str; 5] = ["File", "Edit", "View", "Window", "Help"];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -204,8 +202,7 @@ impl Bar {
                 move |_| PostMessageW(Some(HWND(window as _)), macify_winshell::msg::WM_STATUS, WPARAM(0), LPARAM(0)),
             ))?;
 
-            // the strip reaches down past the island (8 px from the top, 36 high), so windows start below it
-            shell::reserve(hwnd, ABE_TOP, height.max((ISLAND_BOTTOM * dpi).ceil() as i32), macify_winshell::msg::WM_APPBAR);
+            shell::reserve(hwnd, ABE_TOP, height, macify_winshell::msg::WM_APPBAR);
             let _ = RegisterShellHookWindow(hwnd);
             SetTimer(Some(hwnd), 1, 400, None);
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
