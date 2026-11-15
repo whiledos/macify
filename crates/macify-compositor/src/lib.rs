@@ -34,7 +34,7 @@ use windows::{
             WindowsAndMessaging::*,
         },
     },
-    core::{Error, HSTRING, Result, w},
+    core::{Error, Result, w},
 };
 
 use macify_core::{log, settings};
@@ -177,6 +177,8 @@ struct App {
     dialogs: Vec<macify_notify::dialog::Alert>,
     dialog_seen: Vec<isize>,
     dialog_scan: Instant,
+    /// Alerts of Macify's own that wait for an answer: the alert's window and the shutdown arguments.
+    pending_power: Vec<(isize, Vec<String>)>,
     last_volume: Option<(f32, bool)>,
     switcher_timer: usize,
     cycle: Option<(Vec<isize>, usize)>,
@@ -231,6 +233,7 @@ impl App {
             dialogs: Vec::new(),
             dialog_seen: Vec::new(),
             dialog_scan: Instant::now(),
+            pending_power: Vec::new(),
             last_volume: None,
             switcher_timer: 0,
             cycle: None,
@@ -941,7 +944,7 @@ impl App {
                 }
             }
             for alert in &mut self.dialogs {
-                if !alert.is_leaving() && !macify_notify::dialog::exists(alert.source) {
+                if !alert.is_custom() && !alert.is_leaving() && !macify_notify::dialog::exists(alert.source) {
                     alert.source_gone();
                 }
             }
@@ -949,6 +952,15 @@ impl App {
         if !self.dialogs.is_empty() {
             for alert in &mut self.dialogs {
                 backing_drew |= alert.tick(gfx, capture, dt)?;
+                if let Some(choice) = alert.take_choice()
+                    && let Some(at) = self.pending_power.iter().position(|(window, _)| *window == alert.hwnd.0 as isize)
+                {
+                    let (_, args) = self.pending_power.remove(at);
+                    // button 1 is the action ("Shut Down", "Restart", "Log Out"), button 0 is Cancel
+                    if choice == 1 {
+                        let _ = Command::new("shutdown").args(args).creation_flags(CREATE_NO_WINDOW.0).spawn();
+                    }
+                }
             }
             self.dialogs.retain(|alert| !alert.finished());
         }
@@ -1198,9 +1210,27 @@ impl App {
                     self.dock.refresh_recycle_bin(&self.gfx)?;
                 }
                 Action::Power(prompt, args) => {
-                    let style = MB_OKCANCEL | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND;
-                    if MessageBoxW(None, &HSTRING::from(prompt), w!("Macify"), style) == IDOK {
-                        Command::new("shutdown").args(args).creation_flags(CREATE_NO_WINDOW.0).spawn()?;
+                    // Macify's own alert, not a system message box: it does not block, and the answer comes
+                    // back through `take_choice` in `tick`.
+                    use macify_notify::dialog::{Alert, Button, Found};
+                    let verb = if args.contains(&"/s") { "Shut Down" } else if args.contains(&"/r") { "Restart" } else { "Log Out" };
+                    let found = Found {
+                        hwnd: HWND::default(),
+                        title: prompt.to_owned(),
+                        message: String::new(),
+                        buttons: vec![
+                            Button { hwnd: HWND::default(), id: 2, label: "Cancel".into(), default: false },
+                            Button { hwnd: HWND::default(), id: 1, label: verb.into(), default: true },
+                        ],
+                        app: std::env::current_exe().ok().map(|exe| exe.to_string_lossy().into_owned()),
+                    };
+                    match Alert::new(&self.gfx, found) {
+                        Ok(alert) => {
+                            self.pending_power.push((alert.hwnd.0 as isize, args.iter().map(|arg| (*arg).to_owned()).collect()));
+                            self.dialogs.push(alert);
+                            self.sync_backing_timer();
+                        }
+                        Err(error) => log::error(format!("could not show the power alert: {error}")),
                     }
                 }
                 Action::Sleep => {

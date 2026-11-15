@@ -181,6 +181,7 @@ pub struct Alert {
     /// capture, so it is looked for on a short timer (as the Control Center does).
     probe: bool,
     probe_ready: bool,
+    chosen: Option<usize>,
 }
 
 const BACKDROP_TIMER: usize = 7;
@@ -315,6 +316,7 @@ impl Alert {
                 drag: None,
                 probe: false,
                 probe_ready: false,
+                chosen: None,
             })
         }
     }
@@ -359,12 +361,25 @@ impl Alert {
     /// Press button `index`: the real dialog gets the click and closes as usual.
     fn press(&mut self, index: usize) {
         if let Some(button) = self.found.buttons.get(index) {
-            unsafe {
-                let _ = PostMessageW(Some(button.hwnd), BM_CLICK, WPARAM(0), LPARAM(0));
+            if !button.hwnd.is_invalid() {
+                unsafe {
+                    let _ = PostMessageW(Some(button.hwnd), BM_CLICK, WPARAM(0), LPARAM(0));
+                }
             }
         }
+        self.chosen = Some(index);
         self.answered = true;
         self.leave();
+    }
+
+    /// An alert Macify raises itself (a question of its own, not a stand-in for a program's dialog).
+    pub fn is_custom(&self) -> bool {
+        self.found.hwnd.is_invalid()
+    }
+
+    /// Which button was pressed, once (for alerts Macify raised itself).
+    pub fn take_choice(&mut self) -> Option<usize> {
+        self.chosen.take()
     }
 
     /// Escape: the dialog's Cancel (or No) button, else the last one.
