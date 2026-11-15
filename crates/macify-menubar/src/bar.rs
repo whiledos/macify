@@ -60,10 +60,13 @@ const MENU_GAP: f32 = 20.0;
 const RIGHT_MARGIN: f32 = 21.33;
 const STATUS_GAP: f32 = 19.7;
 const BEFORE_CLOCK: f32 = 18.6;
-const BASELINE: f32 = 27.14;
-const ICON_MIDDLE: f32 = 22.0;
+// The template sits its content 3 pt below the middle of a 37 pt bar (the pill's centre is 21.5 pt down), which
+// on screen left more room above than below: everything moves up by that much so the pill is centred.
+const CENTRE_SHIFT: f32 = HEIGHT / 2.0 - 21.5;
+const BASELINE: f32 = 27.14 + CENTRE_SHIFT;
+const ICON_MIDDLE: f32 = 22.0 + CENTRE_SHIFT;
 const PILL_HEIGHT: f32 = 25.0;
-const PILL_MIDDLE: f32 = 21.5;
+const PILL_MIDDLE: f32 = 21.5 + CENTRE_SHIFT;
 const PILL_PAD: f32 = 14.3;
 const LOGO_PILL_PAD: f32 = 14.1;
 const ITEM: f32 = 18.0;
@@ -543,7 +546,7 @@ unsafe fn paint(
             for slot in slots {
                 let centre = slot.ink_left + slot.ink_width / 2.0;
                 if let Some(layout) = &slot.layout {
-                    // text sits on the template's baseline, 27.1 pt below the top of the screen
+                    // text sits on the template's baseline (27.1 pt down there), moved to the bar's middle
                     let at = Vector2::new(slot.ink_left - slot.ink_offset, BASELINE * s - baseline_of(layout));
                     dc.DrawTextLayout(at, layout, ink, D2D1_DRAW_TEXT_OPTIONS_NONE);
                     if slot.kind == Kind::Language {
@@ -587,7 +590,7 @@ unsafe fn paint(
                     );
                 } else if let Some(symbol) = slot.symbol {
                     // the template's outlines at the template's height; the others centred on the icon line
-                    let middle = symbols::template_middle(symbol).map_or(ICON_MIDDLE, |middle| middle) * s;
+                    let middle = symbols::template_middle(symbol).map_or(ICON_MIDDLE, |middle| middle + CENTRE_SHIFT) * s;
                     symbols::draw(gfx, dc, symbol, Vector2::new(centre, middle), s, tone, alpha)?;
                 }
             }
