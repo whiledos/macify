@@ -248,8 +248,34 @@ thread_local! {
 }
 
 /// How long the surfaces stay hidden from the capture before a frame counts as clean (the affinity change has to
-/// reach the compositor first).
-const CLEAN_SETTLE: Duration = Duration::from_millis(150);
+/// reach the compositor first: about three display frames).
+const CLEAN_SETTLE: Duration = Duration::from_millis(50);
+/// In Recording Mode the glass is brought up to date this often at most while the desktop changes: each time the
+/// surfaces are hidden from capture for about `CLEAN_SETTLE` (a recording may lose Macify for that moment).
+const CLEAN_EVERY: Duration = Duration::from_millis(500);
+/// A hide that found no frame to take is undone after this, so Macify never stays hidden from a recording.
+const CLEAN_GIVE_UP: Duration = Duration::from_millis(300);
+
+thread_local! {
+    static LAST_CLEAN: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// Recording Mode is on and the glass is due for a fresh clean frame (the caller saw the desktop change).
+pub fn refresh_due() -> bool {
+    STATE.with_borrow(|state| matches!(state.mode, Mode::Shown { manual: true, .. }))
+        && LAST_CLEAN.get().is_none_or(|last| last.elapsed() >= CLEAN_EVERY)
+}
+
+/// Called every tick: a hide that is taking too long (no frame came) is undone.
+pub fn settle_clean() {
+    if CLEAN.get().is_some_and(|since| since.elapsed() >= CLEAN_GIVE_UP) {
+        CLEAN.set(None);
+        LAST_CLEAN.set(Some(Instant::now()));
+        if STATE.with_borrow(|state| matches!(state.mode, Mode::Shown { .. })) {
+            apply(true);
+        }
+    }
+}
 
 /// The capture has no frame while screenshot mode is on: hide the surfaces from it for a moment. Returns whether a
 /// frame arriving now is clean (taken after they were hidden long enough).
@@ -271,6 +297,7 @@ pub fn clean_frame_ready() -> bool {
 
 /// The clean frame was taken: show the surfaces to screenshots again.
 pub fn clean_frame_taken() {
+    LAST_CLEAN.set(Some(Instant::now()));
     if CLEAN.take().is_some() && STATE.with_borrow(|state| matches!(state.mode, Mode::Shown { .. })) {
         apply(true);
     }

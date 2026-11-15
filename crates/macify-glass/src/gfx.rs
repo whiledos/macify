@@ -478,7 +478,10 @@ impl Capture {
             // fullscreen program) would leave every piece of glass transparent for as long as the mode lasts.
             // Taking whatever frame came first put the Dock's own picture into its glass (a ghost Dock inside the
             // Dock): instead the surfaces hide from the capture for a moment and a frame from after that is taken.
-            let wanted = self.held.borrow().is_none() && crate::capture_mode::clean_frame_ready();
+            // ... and in Recording Mode the glass keeps up with the desktop the same way, twice a second at most
+            // (`capture_mode::refresh_due`), so it is not frozen while a recorder sees Macify.
+            let needs = self.held.borrow().is_none() || crate::capture_mode::refresh_due();
+            let wanted = needs && crate::capture_mode::clean_frame_ready();
             let mut last = None;
             while let Ok(frame) = self.pool.TryGetNextFrame() {
                 if let Some(previous) = last.replace(frame) {

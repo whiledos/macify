@@ -288,7 +288,10 @@ float4 ps(float4 sv : SV_Position) : SV_Target {
         float lod = log2(max(uR1.w * S, 1.0));
         // The recipe's 2 pt alone left the glass invisible on screen (text behind the Dock read as if there were
         // no glass): regular glass keeps the prototype's scattering, more the thicker it is.
-        if (f.variant <= 0.5) lod = max(lod, lerp(1.3, 2.6, thick) + clarity * 1.6 + log2(S));
+        // The Dock is the exception: frosted it read as "glassmorphism"; it stays as clear as the recipe and gets
+        // its depth from the lens and the rim.
+        if (f.variant <= 0.5 && f.autos <= 1.5) lod = max(lod, lerp(1.3, 2.6, thick) + clarity * 1.6 + log2(S));
+        if (f.autos > 1.5) lod += clarity * 1.6;
         if (f.variant > 0.5) lod = log2(S) * 0.5;
         if (panel > 0.5) lod = max(lod, lerp(0.35, 4.0, saturate(f.frost + clarity * 0.5)) + log2(S));
         lod = max(lod + f.bias, 0.0);
@@ -354,14 +357,16 @@ float4 ps(float4 sv : SV_Position) : SV_Target {
                 float shown = lerp(1.0 - dark, light, saturate(f.adapt));
                 float3 body = lerp(darkBody, lightBody, shown);
                 // every regular glass has the prototype's body veil (light over light content, dark over dark)
-                float baseTint = lerp(0.20, 0.13, thick);
+                // (the Dock's own body below replaces this veil: both together made it murky)
+                float baseTint = f.autos > 1.5 ? 0.0 : lerp(0.20, 0.13, thick);
                 col = lerp(col, body, baseTint + (0.62 - baseTint) * clarity);
                 if (f.autos > 1.5) {
                     // the Dock's fill in the Tahoe design files ("Desktop Templates"): a grey in luminosity
                     // mode (#454545 at 50 % dark, #4D4D4D at 30 % light), #1A1A1A at 10 % plus-darker and white
-                    // at 8 % lighten; the glass keeps a body over any backdrop instead of vanishing on flat ones
+                    // at 8 % lighten. Over a blurred backdrop the full share read as murky glassmorphism; over
+                    // the clear one it is kept at a third, enough to keep a body on flat backdrops.
                     float grey = lerp(0.302, 0.2706, dark);
-                    float share = lerp(0.30, 0.50, dark);
+                    float share = lerp(0.30, 0.50, dark) * 0.35;
                     float l0 = luma(col);
                     col = saturate(col + (lerp(l0, grey, share) - l0));
                     col = lerp(col, max(col + 0.102 - 1.0, 0.0), 0.1);       // plus-darker: dst + src - 1

@@ -934,6 +934,8 @@ impl App {
             }
         }
         let flying = self.genie.tick(&self.gfx)?;
+        // a Recording Mode refresh that got no frame must not leave Macify hidden from the recording
+        capture_mode::settle_clean();
         // the capture's health in the log, at most every 10 s, only when the glass is starved: frames arrive but
         // none is taken (a stuck screenshot mode once did that), or glass was drawn without any frame
         thread_local! { static REPORTED: std::cell::Cell<(Option<Instant>, (u64, u64, u64))> = const { std::cell::Cell::new((None, (0, 0, 0))) }; }
@@ -1359,7 +1361,7 @@ impl App {
                     macify_notify::sound::play(macify_notify::sound::Sound::Shutter);
                     if capture_mode::toggle_manual() {
                         // say what it does: people pressed it for a screenshot and then found the glass frozen
-                        notify("", "Recording Mode on", "Screen recorders now see Macify; the glass pauses until you turn it off. PrtSc and Win+Shift+S do not need it.");
+                        notify("", "Recording Mode on", "Screen recorders now see Macify. The glass refreshes twice a second; Macify can blink in a recording then. PrtSc and Win+Shift+S do not need it.");
                     }
                     self.bar.refresh(&self.gfx)?;
                 }
