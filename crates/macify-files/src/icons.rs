@@ -69,9 +69,11 @@ mod tests {
         let windows = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
         let folder = image_of(Path::new(&windows), 64, ImageKind::Icon).expect("a folder icon");
         let file = image_of(&Path::new(&windows).join("notepad.exe"), 64, ImageKind::Icon).expect("an exe icon");
-        for bytes in [&folder, &file] {
+        // an installed macOS folder (`icons\apps\folder.png`) is passed on at its own size, often 1024 px
+        let installed = macify_winshell::apps::custom_png("folder").is_some();
+        for (bytes, any_size) in [(&folder, installed), (&file, false)] {
             let decoded = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).expect("valid PNG");
-            assert!(decoded.width() >= 16 && decoded.width() <= 64 * 4, "{}", decoded.width());
+            assert!(decoded.width() >= 16 && (any_size || decoded.width() <= 64 * 4), "{}", decoded.width());
             assert!(decoded.to_rgba8().pixels().any(|px| px.0[3] > 200), "has opaque pixels");
         }
         if let Some(dir) = std::env::var_os("MACIFY_DUMP_DIR") {

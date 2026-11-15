@@ -10,12 +10,13 @@
 </head>
 <body>
   <div id="root" class="root">
-    <!-- the bar and the panel are left transparent: the compositor draws real glass under them -->
-    <div class="bar" data-glass data-adapt="0.6">
+    <!-- the bar and the panel are left transparent: the compositor draws real glass under them. They carry text,
+         so they ask for a frosted glass (data-frost); the clear macOS 27 recipe let the text behind read through -->
+    <div class="bar" data-glass data-frost="0.5" data-adapt="0.6">
       <span id="mag"></span>
       <input id="q" type="text" placeholder="Spotlight Search" autocomplete="off" spellcheck="false" autofocus>
     </div>
-    <div id="panel" class="panel" data-glass data-adapt="0.6" hidden>
+    <div id="panel" class="panel" data-glass data-frost="0.55" data-adapt="0.6" hidden>
       <div id="chips" class="chips" role="tablist"></div>
       <div id="results" class="results" role="listbox"></div>
     </div>

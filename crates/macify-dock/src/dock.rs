@@ -45,7 +45,9 @@ use macify_winshell::{
 // dock, 8 pt at the sides, corner radius 15, a divider cell of 11 pt) scaled by 1.5 to this dock's 54 px icon.
 const ICON: f32 = 54.0;
 const REST: f32 = 16.5;
-const GAP: f32 = 27.0;
+// The divider cell: in the Desktop Templates dock the icons on both sides of the 1 pt line are 65 pt apart
+// centre to centre (20 pt more than two neighbours), times 1.5.
+const GAP: f32 = 30.0;
 const EDGE: f32 = 12.0;
 const PILL: f32 = 82.5;
 const RADIUS: f32 = 22.5;
@@ -863,7 +865,8 @@ impl Dock {
             )
             // The liquid-glass prototype's look. The "Glass frost" setting moves the scattering
             // up or down from its default of 0.10 (4 mip levels over the whole range).
-            .scatter_bias((self.settings.frost - 0.10) * 4.0),
+            .scatter_bias((self.settings.frost - 0.10) * 4.0)
+            .dock_body(),
         );
         let mut caption = None;
         if let Some(item) = self.tagged.map(|index| &mut self.items[index]) {
@@ -894,11 +897,12 @@ impl Dock {
                 let dragging = dragged.as_ref().filter(|(id, _, _)| *id == item.id && !item.id.is_empty());
                 let center = dragging.map_or(item.left + item.width / 2.0, |(_, at, _)| *at);
                 if matches!(item.kind, Kind::Divider) {
-                    let reach = ICON * s * 0.4 * item.presence;
+                    // the template's divider: 1 pt, as tall as an icon, #404040 plus-lighter (white at 25 %)
+                    let reach = ICON * s * 0.5 * item.presence;
                     let middle = floor - ICON * s / 2.0;
                     dc.FillRectangle(
-                        &rect(center - 0.6 * dpi, middle - reach, center + 0.6 * dpi, middle + reach),
-                        gfx.ink(color(tone, tone, tone, if self.grip { 0.6 } else { 0.3 })),
+                        &rect(center - 0.75 * s, middle - reach, center + 0.75 * s, middle + reach),
+                        gfx.ink(color(1.0, 1.0, 1.0, if self.grip { 0.6 } else { 0.25 })),
                     );
                     continue;
                 }

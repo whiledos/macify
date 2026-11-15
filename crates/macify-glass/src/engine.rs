@@ -59,11 +59,19 @@ pub struct Shape {
     /// appearance, 0 .. 1. 1 is the prototype. Surfaces that carry text keep this at 0 so the
     /// text stays readable.
     pub adapt: f32,
+    /// The Dock's own fill from the Tahoe design files (a grey in luminosity mode under the icons). Only
+    /// for shapes without an explicit frost.
+    pub dock_body: bool,
 }
 
 impl Shape {
     pub fn new(kind: ShapeKind, center: [f32; 2], half: [f32; 2]) -> Self {
-        Self { kind, center, half, radius: 0.0, opacity: 1.0, variant: Variant::Regular, frost: None, scatter_bias: 0.0, adapt: 1.0 }
+        Self { kind, center, half, radius: 0.0, opacity: 1.0, variant: Variant::Regular, frost: None, scatter_bias: 0.0, adapt: 1.0, dock_body: false }
+    }
+
+    pub fn dock_body(mut self) -> Self {
+        self.dock_body = true;
+        self
     }
 
     pub fn rounded(center: [f32; 2], half: [f32; 2], radius: f32) -> Self {
@@ -171,7 +179,12 @@ impl Scene {
                 shape.frost.unwrap_or(0.0).clamp(0.0, 1.0),
                 shape.adapt.clamp(0.0, 1.0),
                 shape.scatter_bias.clamp(-4.0, 4.0),
-                shape.frost.is_none() as u32 as f32,
+                // 0 = explicit frost, 1 = the recipe's own scattering, 2 = that plus the Dock's body
+                match (shape.frost.is_none(), shape.dock_body) {
+                    (false, _) => 0.0,
+                    (true, false) => 1.0,
+                    (true, true) => 2.0,
+                },
             ];
         }
         u

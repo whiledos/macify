@@ -31,7 +31,7 @@ fn scene(dark: bool) -> Scene {
     let pt = |v: f32| v * S;
     let mut scene = Scene::new([W as f32, H as f32], S, Look { dark, ..Look::default() });
     // the Dock: 55 pt tall, radius 15, over text and wallpaper
-    scene.shapes.push(Shape::rounded([pt(250.0), pt(290.0)], [pt(200.0), pt(27.5)], pt(15.0)).scatter_bias(0.0));
+    scene.shapes.push(Shape::rounded([pt(250.0), pt(290.0)], [pt(200.0), pt(27.5)], pt(15.0)).scatter_bias(0.0).dock_body());
     // a menu-bar item pill, 25 pt
     scene.shapes.push(Shape::rounded([pt(60.0), pt(20.0)], [pt(40.0), pt(12.5)], pt(12.5)));
     // a menu: 244 x 160, radius 12, frost 0.6 (popup.rs)

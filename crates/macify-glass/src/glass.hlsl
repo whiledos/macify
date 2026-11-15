@@ -352,7 +352,7 @@ float4 ps(float4 sv : SV_Position) : SV_Target {
                 float3 body = lerp(darkBody, lightBody, shown);
                 float baseTint = panel * lerp(0.20, 0.13, thick);
                 col = lerp(col, body, baseTint + (0.62 - baseTint) * clarity);
-                if (panel < 0.5) {
+                if (f.autos > 1.5) {
                     // the Dock's fill in the Tahoe design files ("Desktop Templates"): a grey in luminosity
                     // mode (#454545 at 50 % dark, #4D4D4D at 30 % light), #1A1A1A at 10 % plus-darker and white
                     // at 8 % lighten; the glass keeps a body over any backdrop instead of vanishing on flat ones
