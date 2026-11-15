@@ -28,10 +28,10 @@ use windows::Win32::{
 };
 
 /// How long the shell is given to fix the work area itself before it is set by hand.
-const SETTLE: Duration = Duration::from_millis(300);
-/// Least time between two repairs; doubled (up to 32 s) while repairs keep coming, which means that
+const SETTLE: Duration = Duration::from_millis(80);
+/// Least time between two repairs; doubled (up to 1.6 s) while repairs keep coming, which means that
 /// something else keeps taking the strips back.
-const MIN_GAP: Duration = Duration::from_secs(2);
+const MIN_GAP: Duration = Duration::from_millis(400);
 
 /// One strip of the primary screen that an appbar window keeps for itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
