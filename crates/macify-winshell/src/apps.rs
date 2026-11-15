@@ -259,7 +259,17 @@ fn custom_icon(app: &str) -> Option<Pixels> {
         .iter()
         .find(|(file, _)| *file == named || *file == stem)
         .or_else(|| icons.iter().find(|(file, _)| file.len() >= 4 && (named.contains(file.as_str()) || stem.contains(file.as_str()))))?;
-    let image = image::load_from_memory_with_format(&std::fs::read(&path.1).ok()?, image::ImageFormat::Png).ok()?.to_rgba8();
+    png_pixels(&path.1)
+}
+
+/// The installed icon with exactly this name (`trash`, `trash-full`).
+fn custom_named(wanted: &str) -> Option<Pixels> {
+    custom_icons().iter().find(|(file, _)| file == wanted).and_then(|(_, path)| png_pixels(path))
+}
+
+/// A PNG file as premultiplied BGRA pixels.
+fn png_pixels(path: &std::path::Path) -> Option<Pixels> {
+    let image = image::load_from_memory_with_format(&std::fs::read(path).ok()?, image::ImageFormat::Png).ok()?.to_rgba8();
     let (width, height) = image.dimensions();
     let mut data = Vec::with_capacity(image.as_raw().len());
     for px in image.pixels() {
@@ -275,7 +285,12 @@ pub fn icon(app: &str) -> Option<Pixels> {
         return icon(&std::env::current_exe().ok()?.to_string_lossy());
     }
     if app.eq_ignore_ascii_case(TRASH) {
-        return recycle_bin_full().and_then(recycle_bin_icon);
+        let full = recycle_bin_full();
+        // a macOS-style trash can, empty or full, if the user installed one
+        if let Some(chosen) = custom_named(if full == Some(true) { "trash-full" } else { "trash" }) {
+            return Some(chosen);
+        }
+        return full.and_then(recycle_bin_icon);
     }
     if let Some(chosen) = custom_icon(app) {
         return Some(chosen);
