@@ -228,7 +228,11 @@ export const glass = (() => {
     const style = getComputedStyle(el);
     const radius = Math.min(parseFloat(style.borderTopLeftRadius) || 0, r.width / 2, r.height / 2);
     const num = (name) => (el.dataset[name] ? Number(el.dataset[name]) : undefined);
-    return { x: r.left, y: r.top, width: r.width, height: r.height, radius, variant: el.dataset.variant || "regular", frost: num("frost"), adapt: num("adapt"), opacity: Number(style.opacity) };
+    // the opacity the element is really seen with: a fading parent fades its glass too (only the element's own
+    // opacity left empty glass tiles standing while the content faded out)
+    let opacity = Number(style.opacity);
+    for (let up = el.parentElement; up && up !== document.body; up = up.parentElement) opacity *= Number(getComputedStyle(up).opacity);
+    return { x: r.left, y: r.top, width: r.width, height: r.height, radius, variant: el.dataset.variant || "regular", frost: num("frost"), adapt: num("adapt"), opacity };
   });
   // The opaque window colour is one layer (#glass-cutout) with a hole for every glass region, so the
   // real glass under the transparent WebView shows through exactly there and nowhere else.

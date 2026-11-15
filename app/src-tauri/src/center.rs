@@ -8,6 +8,8 @@ use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewU
 
 const LABEL: &str = "center";
 const WIDTH: f64 = 392.0;
+/// How long the page's exit animation runs before the window hides (center.css `center-out` is 200 ms).
+const LEAVE_MS: u64 = 220;
 
 /// A notification as the window shows it: the name of the program is looked up here (the history only
 /// knows how to draw its icon).
@@ -76,10 +78,11 @@ fn place(window: &tauri::WebviewWindow) {
     let Ok(Some(monitor)) = window.primary_monitor() else { return };
     let scale = monitor.scale_factor();
     let screen = monitor.size();
-    let height = (screen.height as f64 / scale - 36.0 - 118.0).max(320.0);
+    // below the 37 pt menu bar with a 6 pt gap, above the dock
+    let height = (screen.height as f64 / scale - 43.0 - 118.0).max(320.0);
     let _ = window.set_size(LogicalSize::new(WIDTH, height));
     let x = monitor.position().x + (screen.width as f64 - (WIDTH + 10.0) * scale) as i32;
-    let y = monitor.position().y + (36.0 * scale) as i32;
+    let y = monitor.position().y + (43.0 * scale) as i32;
     let _ = window.set_position(PhysicalPosition::new(x, y));
 }
 
@@ -92,15 +95,17 @@ pub fn toggle(app: &AppHandle) {
                 let _ = app.emit_to(LABEL, "center:leave", ());
                 let later = app.clone();
                 std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_millis(170));
+                    std::thread::sleep(Duration::from_millis(LEAVE_MS));
                     hide(&later);
                 });
                 return;
             }
             place(&window);
+            // the page resets to the start of its entrance first, so the old picture never flashes
+            let _ = app.emit_to(LABEL, "center:show", ());
+            std::thread::sleep(Duration::from_millis(30));
             let _ = window.show();
             let _ = window.set_focus();
-            let _ = app.emit_to(LABEL, "center:show", ());
             return;
         }
         let built = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("center/index.html".into()))
@@ -127,7 +132,7 @@ pub fn toggle(app: &AppHandle) {
                         let _ = handle.emit_to(LABEL, "center:leave", ());
                         let later = handle.clone();
                         std::thread::spawn(move || {
-                            std::thread::sleep(Duration::from_millis(170));
+                            std::thread::sleep(Duration::from_millis(LEAVE_MS));
                             hide(&later);
                         });
                     }

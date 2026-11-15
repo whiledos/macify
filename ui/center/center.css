@@ -4,11 +4,20 @@ body { animation: none; }
 :root { --tile: rgba(255, 255, 255, 0.04); --tile-rim: rgba(255, 255, 255, 0.12); --red: #ff453a; }
 :root[data-theme="light"] { --tile: rgba(255, 255, 255, 0.14); --tile-rim: rgba(255, 255, 255, 0.5); --red: #ff3b30; }
 
-/* no entrance animation: the glass under the tiles is drawn by the compositor and cannot follow moving DOM, so any slide made the glass and the content disagree */
+/* Entrance: the headings, cards and widgets come in from the right one after another (--i is their order, set by
+   center.js); leaving, the whole column slides back out. The glass under each tile follows them frame by frame
+   (kit.glass.follow), with their opacity. The moves are short so the glass, a frame behind, never visibly lags. */
 .root { height: 100%; padding: 2px 0 0 6px; }
-.root.leaving { opacity: 0; transition: opacity 120ms ease-in; }
-@keyframes center-in { from { opacity: 0; transform: translateX(48px); } to { opacity: 1; transform: none; } }
-@keyframes center-out { to { opacity: 0; transform: translateX(48px); } }
+.root.entering .sec-head, .root.entering .card, .root.entering .none, .root.entering .w {
+  animation: tile-in 420ms var(--spring) both; animation-delay: calc(var(--i, 0) * 28ms);
+}
+.root.leaving { animation: center-out 200ms ease-in both; }
+@keyframes tile-in { from { opacity: 0; transform: translateX(26px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes center-out { to { opacity: 0; transform: translateX(26px); } }
+:root[data-reduce-motion] .root.entering *, :root[data-reduce-motion] .root.leaving { animation: none !important; }
+:root[data-reduce-motion] .root.leaving { opacity: 0; }
+/* a new notification slides into the list */
+.card.fresh { animation: tile-in 360ms var(--spring) both; }
 
 .scroll { height: 100%; overflow-y: auto; padding: 0 8px 14px 0; }
 .scroll::-webkit-scrollbar { width: 6px; }

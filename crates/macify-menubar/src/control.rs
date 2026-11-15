@@ -33,7 +33,8 @@ use macify_winshell::shell::{self, Action, Reply};
 use crate::sys;
 
 const WIDTH: f32 = 404.0;
-const HEIGHT: f32 = 474.0;
+// (the Edit Controls button was removed: the panel ends 12 pt below the Sound piece)
+const HEIGHT: f32 = 434.0;
 /// Where the Sound piece is, and how tall the compact panel is that holds only it.
 const SOUND_TOP: f32 = 362.0;
 const SOUND_PANEL: f32 = 84.0;
@@ -67,8 +68,7 @@ enum Hit {
     Volume,
     Output,
     Brightness,
-    Edit,
-    Mission,
+   Mission,
     Capture,
     Appearance,
     DockButton,
@@ -80,9 +80,9 @@ enum Hit {
 
 impl Hit {
     /// In the order they are tried: the small things sitting on a piece come before the piece.
-    const ALL: [Self; 18] = [
+    const ALL: [Self; 17] = [
         Self::WifiToggle, Self::BluetoothToggle, Self::Previous, Self::PlayPause, Self::Next, Self::Mute,
-        Self::Volume, Self::Output, Self::Brightness, Self::Edit, Self::Mission, Self::Capture,
+        Self::Volume, Self::Output, Self::Brightness, Self::Mission, Self::Capture,
         Self::Appearance, Self::DockButton, Self::Focus, Self::Wifi, Self::Bluetooth, Self::Nearby,
     ];
 
@@ -101,8 +101,7 @@ impl Hit {
             Self::Volume => [TRACK_LEFT - 4.0, 392.0, SOUND_RIGHT + 4.0, 416.0],
             Self::Output => [350.0, 386.0, 386.0, 420.0],
             Self::Brightness => [TRACK_LEFT - 4.0, 322.0, DISPLAY_RIGHT + 4.0, 346.0],
-            Self::Edit => [141.0, 432.0, 263.0, 462.0],
-            Self::Mission => [204.0, 152.0, 264.0, 212.0],
+           Self::Mission => [204.0, 152.0, 264.0, 212.0],
             Self::Capture => [332.0, 152.0, 392.0, 212.0],
             Self::Appearance => [12.0, 222.0, 72.0, 282.0],
             Self::DockButton => [82.0, 222.0, 142.0, 282.0],
@@ -117,8 +116,7 @@ impl Hit {
     fn radius(self) -> f32 {
         match self {
             Self::Wifi | Self::Bluetooth | Self::Nearby | Self::Focus | Self::Mission | Self::Capture | Self::Appearance | Self::DockButton => 30.0,
-            Self::Edit => 15.0,
-            Self::WifiToggle | Self::BluetoothToggle => 20.0,
+           Self::WifiToggle | Self::BluetoothToggle => 20.0,
             Self::Output => 17.0,
             Self::Mute => 14.0,
             _ => 18.0,
@@ -127,7 +125,7 @@ impl Hit {
 }
 
 /// The glass pieces: rectangle, corner radius, and whether the Sound-only panel shows it.
-const GLASS: [([f32; 4], f32, bool); 12] = [
+const GLASS: [([f32; 4], f32, bool); 11] = [
     ([12.0, 12.0, 194.0, 72.0], 30.0, false),
     ([12.0, 82.0, 194.0, 142.0], 30.0, false),
     ([12.0, 152.0, 194.0, 212.0], 30.0, false),
@@ -139,7 +137,6 @@ const GLASS: [([f32; 4], f32, bool); 12] = [
     ([152.0, 222.0, 392.0, 282.0], 30.0, false),
     ([12.0, 292.0, 392.0, 352.0], 26.0, false),
     ([12.0, SOUND_TOP, 392.0, SOUND_TOP + 60.0], 26.0, true),
-    ([141.0, 432.0, 263.0, 462.0], 15.0, false),
 ];
 
 /// Glyphs of the system icon font, in the order of `ControlCenter::glyphs`.
@@ -265,7 +262,7 @@ pub struct ControlCenter {
     tall: f32,
     dy: f32,
     /// How strongly each control is lit (0 idle, 0.5 under the pointer, 1 pressed), eased frame by frame.
-    glow: [f32; 18],
+    glow: [f32; 17],
     /// The sliders as drawn: they follow the real values smoothly.
     shown: f32,
     bright_shown: f32,
@@ -375,7 +372,7 @@ impl ControlCenter {
             motion: Spring::new(), reduced_motion: false, presentation_dirty: true,
             closing: false, hot: None, keyboard_focus: false, pressed: None, pointer_down: false,
             drag: None, tracking: false,
-            tall: tall_pts, dy, glow: [0.0; 18], shown: 0.0, bright_shown: 0.5, bright_want: None, age: 0.0, lit: [0.0; 3], grips: [9.6; 2],
+            tall: tall_pts, dy, glow: [0.0; 17], shown: 0.0, bright_shown: 0.5, bright_want: None, age: 0.0, lit: [0.0; 3], grips: [9.6; 2],
         };
         center.refresh_state(gfx, false)?;
         center.shown = if center.muted { 0.0 } else { center.volume.max(0.0) };
@@ -828,9 +825,6 @@ impl ControlCenter {
                 };
                 track(333.0, DISPLAY_RIGHT, self.bright_shown, dimmed, self.grips[0]);
 
-                // ---- Edit Controls ----------------------------------------------------------------------------------
-                let edit = &self.titles[7];
-                draw_text(edit, 202.0 - edit.1.X / s / 2.0, 439.0, 0.95);
             }
 
             // ---- Sound (the compact panel shows only this) --------------------------------------------------------------
@@ -920,7 +914,7 @@ impl ControlCenter {
             Hit::Output => Reply::Act(Action::Open("ms-settings:sound")),
             Hit::Mission => Reply::Act(Action::MissionControl),
             Hit::Capture => Reply::Act(Action::ScreenshotMode),
-            Hit::DockButton | Hit::Edit => Reply::Act(Action::Settings("dock")),
+            Hit::DockButton => Reply::Act(Action::Settings("dock")),
             Hit::Appearance => {
                 // light <-> dark, for every Macify window and the glass
                 let dark = self.dark;

@@ -102,7 +102,17 @@ async function history() {
   if (key === seen) return;
   seen = key;
   const box = $("list");
-  if (list.length) box.replaceChildren(...list.map(card));
+  // cards that were not there before slide in (not on the first fill, which the entrance animates)
+  const before = new Set([...box.querySelectorAll(".card")].map((el) => el.dataset.key));
+  const first = before.size === 0 && !box.querySelector(".none");
+  if (list.length) {
+    box.replaceChildren(...list.map((entry) => {
+      const el = card(entry);
+      el.dataset.key = JSON.stringify([entry.time, entry.title]);
+      if (!first && !before.has(el.dataset.key)) el.classList.add("fresh");
+      return el;
+    }));
+  }
   else {
     const none = h("div", { className: "none", textContent: t("No notifications") });
     none.dataset.glass = "";
@@ -111,7 +121,29 @@ async function history() {
     box.replaceChildren(none);
   }
   $("clear").hidden = !list.length;
-  kit.glass.follow(450);
+  kit.glass.follow(500);
+}
+
+// ---- entrance and exit ------------------------------------------------------------------------------------------
+let entered = 0;
+function enter() {
+  const root = $("root");
+  root.classList.remove("leaving", "entering");
+  const tiles = [...root.querySelectorAll(".sec-head, .card, .none, .w")];
+  tiles.forEach((el, i) => el.style.setProperty("--i", String(i)));
+  void root.offsetWidth; // restart the animations
+  root.classList.add("entering");
+  // once everything is in, the class goes: a card made later (a new notification) must not replay the entrance
+  const done = 420 + tiles.length * 28 + 40;
+  clearTimeout(entered);
+  entered = setTimeout(() => root.classList.remove("entering"), done);
+  kit.glass.follow(done);
+}
+
+function leave() {
+  $("root").classList.remove("entering");
+  $("root").classList.add("leaving");
+  kit.glass.follow(260);
 }
 
 // ---- start ------------------------------------------------------------------------------------------------
@@ -143,16 +175,19 @@ async function start() {
   await history();
   setInterval(history, 1200);
   kit.glass.attach(invoke);
-  listen("center:show", () => {
+  // the glass follows the tiles while the list scrolls (it only caught up once a second before)
+  $("scroll").addEventListener("scroll", () => kit.glass.sync(), { passive: true });
+  enter();
+  listen("center:show", async () => {
     shown = new Date();
     calendar();
     tick();
     seen = "";
-    history();
-    $("root").classList.remove("leaving");
-    kit.glass.follow(500);
+    await history();
+    $("scroll").scrollTop = 0;
+    enter();
   });
-  listen("center:leave", () => { $("root").classList.add("leaving"); kit.glass.follow(220); });
+  listen("center:leave", leave);
   listen("settings:all", (event) => { settings = event.payload; applyTheme(); });
 }
 

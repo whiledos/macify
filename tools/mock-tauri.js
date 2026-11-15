@@ -27,7 +27,8 @@
     system_info: () => ({ device: "DESKTOP-MACIFY", os: "Windows 11 Pro 25H2 (build 26200)", cpu: "AMD Ryzen 7 7800X3D", gpu: "NVIDIA GeForce RTX 4070", memory: "32 GB", uptime: "3 h 5 min" }),
     app_info: () => ({ name: "Macify", version: "0.1.0" }),
     center_history: () => {
-      const now = Math.floor(Date.now() / 1000);
+      // a fixed moment, like the real history: the list does not change between polls
+      const now = (globalThis.__mockNow ??= Math.floor(Date.now() / 1000));
       return [
         { time: now - 20, app: "x", appName: "PingUA", title: "PingUA · Check notifications", body: "Notifications work. This is a check, not a real alarm." },
         { time: now - 600, app: "x", appName: "Discord", title: "vexar", body: "Are you coming to the call? We are waiting for you in the main channel." },
