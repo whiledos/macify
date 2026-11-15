@@ -22,7 +22,7 @@ use windows_numerics::Vector2;
 
 use macify_glass::{
     engine::{Scene, Shape},
-    gfx::{Canvas, Capture, Gfx, ICON_FONT, Lens, TEXT_FONT, color, rect, sift},
+    gfx::{Canvas, Capture, Gfx, ICON_FONT, Lens, TEXT_FONT, color, rect, live_change, sift},
     look,
 };
 use macify_winshell::shell::{self, Entry, Menu, Reply};
@@ -137,6 +137,8 @@ pub struct Popup {
     dpi: f32,
     dark: bool,
     stale: bool,
+    /// When this surface last drew its glass (see `live_change`).
+    drawn_at: std::time::Instant,
     motion: Spring,
     origin: Vector2,
     above: bool,
@@ -232,6 +234,7 @@ impl Popup {
                 dpi: s,
                 dark: look::current().dark,
                 stale: true,
+                drawn_at: std::time::Instant::now(),
                 motion: Spring::new(),
                 origin,
                 above: menu.above,
@@ -248,6 +251,7 @@ impl Popup {
     pub fn frame(&mut self, dirty: &[RECT], own: &[RECT]) {
         match sift(dirty, own, self.area) {
             (true, _) => self.stale = true,
+            (false, true) if live_change(false, true, self.drawn_at) => self.stale = true,
             (false, true) if !self.probe_armed && !self.closing => {
                 // Don't reset a pending deadline on every capture frame.
                 // A real background change can be wholly inside this menu.
@@ -351,6 +355,7 @@ impl Popup {
                 .adapt(0.0),
         );
         self.lens.draw(gfx, capture, &self.canvas, self.area, &scene)?;
+        self.drawn_at = std::time::Instant::now();
         let tone = if self.dark { 1.0 } else { 0.0 };
         self.canvas.paint(gfx, |dc| unsafe {
             dc.FillRoundedRectangle(

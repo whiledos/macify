@@ -159,6 +159,17 @@ pub fn rect(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
     D2D_RECT_F { left, top, right, bottom }
 }
 
+/// The echo of a surface's own present reaches the capture within a frame or two. A change inside the surface's
+/// area that comes later than this after its last draw is something behind the glass (a video, scrolling text):
+/// redraw at once instead of waiting for the pixel comparison, so the glass follows the desktop live.
+pub const ECHO_WINDOW: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// Whether a capture change counts as real for a surface that last drew at `drawn`: anything outside its own
+/// area, or a change inside it that arrived later than [`ECHO_WINDOW`] after that draw.
+pub fn live_change(foreign: bool, echo: bool, drawn: std::time::Instant) -> bool {
+    foreign || (echo && drawn.elapsed() > ECHO_WINDOW)
+}
+
 /// The part of `area` (frame coordinates) that lies on a frame of `frame` size, as a source box, and where it
 /// goes in a backdrop of `room` size whose top-left is the area's. `None` when nothing of it is on the frame.
 fn visible_part(area: RECT, frame: (u32, u32), room: (u32, u32)) -> Option<(D3D11_BOX, (u32, u32))> {
@@ -762,5 +773,21 @@ mod tests {
     fn the_copy_never_overflows_the_backdrop() {
         let (b, _) = visible_part(r(0, 0, 500, 500), (1920, 1080), (300, 200)).unwrap();
         assert_eq!((b.right, b.bottom), (300, 200));
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::{ECHO_WINDOW, live_change};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn our_own_echo_waits_for_the_pixel_check_but_a_later_change_redraws_at_once() {
+        let just_drawn = Instant::now();
+        assert!(!live_change(false, true, just_drawn), "the echo of the draw a moment ago");
+        let a_while_ago = Instant::now() - ECHO_WINDOW - Duration::from_millis(5);
+        assert!(live_change(false, true, a_while_ago), "something behind the glass changed");
+        assert!(live_change(true, false, just_drawn), "a change outside our area is always real");
+        assert!(!live_change(false, false, a_while_ago));
     }
 }

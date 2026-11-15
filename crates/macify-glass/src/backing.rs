@@ -227,7 +227,7 @@ impl GlassBacking {
         // the window can change there too (a video, a clock), and it must show in the glass: so a change
         // that arrives a while after our last frame counts as real. Static scenes stay at rest; a moving
         // one is followed at about 14 frames a second.
-        if foreign {
+        if crate::gfx::live_change(foreign, echo, self.drawn_at) {
             self.stale = true;
         }
         self.echo_pending |= echo;

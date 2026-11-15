@@ -33,7 +33,7 @@ use crate::tile::{self, Art};
 use macify_core::settings::{self, DockSettings};
 use macify_glass::{
     engine::{Scene, Shape},
-    gfx::{Canvas, Capture, Gfx, Lens, TEXT_FONT, color, rect, sift},
+    gfx::{Canvas, Capture, Gfx, Lens, TEXT_FONT, color, rect, live_change, sift},
     look,
 };
 use macify_winshell::{
@@ -198,6 +198,8 @@ pub struct Dock {
     reprobe: bool,
     calm: u8,
     stale: bool,
+    /// When this surface last drew its glass (see `live_change`).
+    drawn_at: std::time::Instant,
     recents: Vec<String>,
     /// 0 = shown, 1 = slid off the screen edge (autohide).
     hide: f32,
@@ -364,6 +366,7 @@ impl Dock {
                 reprobe: false,
                 calm: 0,
                 stale: true,
+                drawn_at: std::time::Instant::now(),
                 recents,
                 hide: 0.0,
                 hide_target: 0.0,
@@ -647,7 +650,7 @@ impl Dock {
             bottom: self.area.top + self.focus.bottom,
         };
         let (foreign, echo) = sift(dirty, own, focus);
-        if foreign {
+        if live_change(foreign, echo, self.drawn_at) {
             self.stale = true;
         }
         if self.probing {
@@ -888,6 +891,7 @@ impl Dock {
         }
 
         self.lens.draw(gfx, capture, &self.canvas, self.area, &scene)?;
+        self.drawn_at = std::time::Instant::now();
         let tone = if self.dark { 1.0 } else { 0.0 };
         let dragged = self.reorder.as_ref().map(|r| (r.id.clone(), self.cursor - r.grab, r.removing));
         let poof = self.poof;

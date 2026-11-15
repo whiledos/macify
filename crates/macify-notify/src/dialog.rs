@@ -6,7 +6,7 @@
 
 use macify_glass::{
     engine::{Scene, Shape},
-    gfx::{Canvas, Capture, Gfx, Lens, TEXT_FONT, color, rect, sift},
+    gfx::{Canvas, Capture, Gfx, Lens, TEXT_FONT, color, rect, live_change, sift},
     look,
 };
 use macify_winshell::{apps, shell::Reply};
@@ -208,6 +208,8 @@ pub struct Alert {
     leaving: Option<f32>,
     answered: bool,
     stale: bool,
+    /// When this surface last drew its glass (see `live_change`).
+    drawn_at: std::time::Instant,
     /// While the alert is dragged by its body: where the pointer holds it (from the window's corner).
     drag: Option<(i32, i32)>,
     /// A change behind the glass that lies wholly inside the window cannot be told from our own pixels in the
@@ -366,6 +368,7 @@ impl Alert {
                 leaving: None,
                 answered: false,
                 stale: true,
+                drawn_at: std::time::Instant::now(),
                 drag: None,
                 probe: false,
                 probe_ready: false,
@@ -381,7 +384,7 @@ impl Alert {
 
     pub fn frame(&mut self, dirty: &[RECT], own: &[RECT]) {
         let (foreign, echo) = sift(dirty, own, self.area);
-        self.stale |= foreign;
+        self.stale |= live_change(foreign, echo, self.drawn_at);
         if echo && !self.probe && self.leaving.is_none() {
             self.probe = unsafe { SetTimer(Some(self.hwnd), BACKDROP_TIMER, 16, None) } != 0;
         }
@@ -485,6 +488,7 @@ impl Alert {
             Shape::rounded([size[0] / 2.0, size[1] / 2.0], [card_w / 2.0, card_h / 2.0], 34.0 * dpi).frost(0.8).adapt(0.0),
         );
         self.lens.draw(gfx, capture, &self.canvas, self.area, &scene)?;
+        self.drawn_at = std::time::Instant::now();
         let tone = if look.dark { 1.0 } else { 0.0 };
         // the design files: #0091FF / #FF4747 dark, #0088FF / #FF383C light
         let accent = if look.dark { color(0.0, 0.569, 1.0, 1.0) } else { color(0.0, 0.533, 1.0, 1.0) };

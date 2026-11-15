@@ -23,7 +23,13 @@
 //!   prototype had it);
 //! - the shadow's blur radius (only opacity and offset were recovered);
 //! - on screen the recipe's 2 pt blur with no body left the glass invisible, so regular glass keeps the
-//!   prototype's scattering and body veil on top of it (`glass.hlsl`);
+//!   prototype's scattering and body veil on top of it (`glass.hlsl`). The later reverse
+//!   (`GLASS-CPU-PARAMETERS.md`) agrees that `campo` is unusually clear: CA's own fallback blur radius is 30;
+//! - later reverse (`GLASS-BACKGROUND-PARAMETERS.md`, `GLASS-CPU-PARAMETERS.md`): inner/outer refraction are
+//!   GlassBackground fields F2..F5 (heights packed as 1/height), and the chromatic pair belongs to the separate
+//!   foreground filter (`inputAberrationAmount/Height`, CA fallback -15 / 20 pt, with an edge fade -4.5..-3).
+//!   Those fallbacks were tried in place of [`DISPERSION`] and gave a rainbow rim, so the guess stays until the
+//!   Dock's own foreground values are known;
 //! - the numbers of the Dock's own `GlassMaterialProvider.Configuration.dock` (the selection chain is known,
 //!   its constants live in DesignLibrary and were not evaluated). The `campo` glass of the menu bar agent is
 //!   the one complete set of numbers, so every surface uses it.
