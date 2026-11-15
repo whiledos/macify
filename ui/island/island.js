@@ -39,7 +39,7 @@ const MODES = Object.fromEntries(Object.entries(BASE).map(([name, m]) => [name, 
 let dpr = 1;
 let parity = 0;
 let metricsKey = "";
-let TOP = 2;
+let TOP = 8;
 let PROGRESS_H = 30;
 let BAR_W = 3;
 let WAVE_W = 33;
@@ -278,7 +278,7 @@ function applyMetrics() {
   metricsKey = readMetricsKey();
   dpr = window.devicePixelRatio || 1;
   parity = Math.round(window.innerWidth * dpr) % 2;
-  TOP = snap(2);
+  TOP = snap(8);
   PROGRESS_H = snap(30);
   for (const [name, base] of Object.entries(BASE)) {
     MODES[name].w = snapWidth(base.w);
