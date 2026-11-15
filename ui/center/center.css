@@ -1,7 +1,8 @@
 html, body { background: transparent; }
 body { animation: none; }
-:root { --tile: rgba(255, 255, 255, 0.10); --tile-rim: rgba(255, 255, 255, 0.16); --red: #ff453a; }
-:root[data-theme="light"] { --tile: rgba(255, 255, 255, 0.46); --tile-rim: rgba(255, 255, 255, 0.7); --red: #ff3b30; }
+/* the tile fill is only a faint veil: the glass (blur, refraction, rim) is drawn by the compositor under it */
+:root { --tile: rgba(255, 255, 255, 0.04); --tile-rim: rgba(255, 255, 255, 0.12); --red: #ff453a; }
+:root[data-theme="light"] { --tile: rgba(255, 255, 255, 0.14); --tile-rim: rgba(255, 255, 255, 0.5); --red: #ff3b30; }
 
 .root { height: 100%; padding: 2px 0 0 6px; animation: center-in 340ms var(--spring) both; }
 .root.leaving { animation: center-out 170ms ease-in both; }

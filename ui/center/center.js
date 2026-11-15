@@ -90,7 +90,8 @@ function card(entry) {
       h("div", { className: "ti", textContent: entry.title }),
       entry.body ? h("div", { className: "bd", textContent: entry.body }) : null));
   el.dataset.glass = "";
-  el.dataset.adapt = "0.5";
+  el.dataset.frost = "0.3";
+  el.dataset.adapt = "0.12";
   return el;
 }
 
@@ -105,7 +106,8 @@ async function history() {
   else {
     const none = h("div", { className: "none", textContent: t("No notifications") });
     none.dataset.glass = "";
-    none.dataset.adapt = "0.5";
+    none.dataset.frost = "0.3";
+    none.dataset.adapt = "0.12";
     box.replaceChildren(none);
   }
   $("clear").hidden = !list.length;
