@@ -17,6 +17,7 @@ tauri-build = { version = "2", features = [] }
 macify-core.workspace = true
 macify-winshell.workspace = true
 macify-compositor.workspace = true
+macify-notify.workspace = true
 macify-files.workspace = true
 macify-spotlight.workspace = true
 macify-island.workspace = true

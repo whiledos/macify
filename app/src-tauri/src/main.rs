@@ -71,6 +71,7 @@ fn run() -> Result<(), String> {
     if std::env::args().any(|arg| arg == "--restore") {
         macify_winshell::shell::restore_taskbar();
         rollback::recover_stale();
+        macify_notify::system::restore_banners();
         log::info("restore requested: system put back");
         return Ok(());
     }
@@ -123,6 +124,8 @@ fn run() -> Result<(), String> {
             }
 
             macify_island::start(&handle);
+            // the notifications of other programs, shown as Macify banners
+            macify_notify::system::start();
             tray::build(&handle)?;
             let opener = handle.clone();
             macify_compositor::set_settings_opener(move |panel| tray::open_settings(&opener, Some(panel)));
@@ -205,6 +208,8 @@ fn run() -> Result<(), String> {
                 if let Some(compositor) = app.state::<Native>().0.lock().unwrap().take() {
                     compositor.quit();
                 }
+                // Windows' own banners come back with Macify gone, or notifications would go unseen
+                macify_notify::system::restore_banners();
                 settings::flush();
                 log::info("macify exited cleanly");
             }

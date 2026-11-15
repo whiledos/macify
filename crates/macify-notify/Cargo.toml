@@ -16,3 +16,6 @@ macify-winshell.workspace = true
 macify-glass.workspace = true
 windows.workspace = true
 windows-numerics.workspace = true
+rusqlite = { version = "0.32", features = ["bundled"] }
+winreg.workspace = true
+serde.workspace = true

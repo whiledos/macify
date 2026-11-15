@@ -6,6 +6,7 @@ pub mod banner;
 pub mod motion;
 pub mod dialog;
 pub mod sound;
+pub mod system;
 pub mod volume;
 
 use std::sync::Mutex;
@@ -22,9 +23,39 @@ pub struct Note {
 
 static QUEUE: Mutex<Vec<Note>> = Mutex::new(Vec::new());
 
-/// Queue a note; the compositor shows it on its next turn.
+/// A note that has been shown, for the Notification Center.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Entry {
+    /// Seconds since 1970.
+    pub time: u64,
+    pub app: String,
+    pub title: String,
+    pub body: String,
+}
+
+static HISTORY: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
+const HISTORY_LIMIT: usize = 100;
+
+/// Queue a note; the compositor shows it on its next turn. It is also kept in the history.
 pub fn push(note: Note) {
+    let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    {
+        let mut history = HISTORY.lock().unwrap();
+        history.push(Entry { time, app: note.app.clone(), title: note.title.clone(), body: note.body.clone() });
+        let extra = history.len().saturating_sub(HISTORY_LIMIT);
+        history.drain(..extra);
+    }
     QUEUE.lock().unwrap().push(note);
+}
+
+/// The notifications shown so far, newest first.
+pub fn history() -> Vec<Entry> {
+    HISTORY.lock().unwrap().iter().rev().cloned().collect()
+}
+
+pub fn clear_history() {
+    HISTORY.lock().unwrap().clear();
 }
 
 /// Everything queued since the last call.
