@@ -182,6 +182,7 @@ struct App {
     /// A fullscreen program found by looking (not told by the shell): when we last looked, and whether we hid for it.
     fullscreen_check: Instant,
     fullscreen_polled: bool,
+    reserve_count: u32,
     last_volume: Option<(f32, bool)>,
     switcher_timer: usize,
     cycle: Option<(Vec<isize>, usize)>,
@@ -239,6 +240,7 @@ impl App {
             pending_power: Vec::new(),
             fullscreen_check: Instant::now(),
             fullscreen_polled: false,
+            reserve_count: 0,
             last_volume: None,
             switcher_timer: 0,
             cycle: None,
@@ -871,6 +873,11 @@ impl App {
         // hide the dock and bar while one is in front and bring them back when it is gone.
         if self.fullscreen_check.elapsed().as_millis() >= 500 {
             self.fullscreen_check = Instant::now();
+            // the menu bar must keep its strip of the screen, or windows slide under it
+            self.reserve_count += 1;
+            if self.reserve_count % 6 == 0 && !self.fullscreen && self.capture.is_some() {
+                self.bar.keep_reserved();
+            }
             let covering = busy() || foreground_covers_monitor();
             if covering && !self.fullscreen && !capture_mode::is_active() {
                 self.fullscreen = true;
