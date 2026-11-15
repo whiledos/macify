@@ -512,11 +512,12 @@ impl Bar {
             if let Some(slot) = self.open.or(self.hot).and_then(|index| self.slots.get(index)) {
                 dc.FillRoundedRectangle(
                     &D2D1_ROUNDED_RECT {
-                        rect: rect(slot.left, 3.0 * s, slot.left + slot.width, height - 3.0 * s),
-                        radiusX: 4.5 * s,
-                        radiusY: 4.5 * s,
+                        // the kit: a 25 pt pill in the 28 pt bar, fully rounded, a faint veil of white/black
+                        rect: rect(slot.left, 1.5 * s, slot.left + slot.width, height - 1.5 * s),
+                        radiusX: (height - 3.0 * s) / 2.0,
+                        radiusY: (height - 3.0 * s) / 2.0,
                     },
-                    gfx.ink(color(tone, tone, tone, if self.open.is_some() { 0.22 } else { 0.10 })),
+                    gfx.ink(color(tone, tone, tone, if self.open.is_some() { 0.16 } else { 0.08 })),
                 );
             }
             if self.pale {

@@ -1,15 +1,8 @@
 # Dock icons
 
-The Finder and Apps icons of the dock come in a light and a dark look (macOS 27 "Golden Gate" style) and the dock
-switches between them with the theme. They are fan-made community icons downloaded from <https://macosicons.com>
-(256 px previews), used for personal, non-commercial purposes; Apple's artwork and trademarks belong to Apple.
+The Finder and Apps icons of the dock come in a light and a dark look and the dock switches between them with the theme.
+They are cut from the macOS Tahoe design kit the project owner supplied (Desktop Templates, 256 px); Apple's artwork and trademarks belong to Apple.
+Used for personal, non-commercial purposes. Other icons (calculator, terminal, settings, ...) are taken from the same kit into
+%LOCALAPPDATA%\Macify\icons\apps; third-party app icons come from <https://macosicons.com> fan-made sets.
 
-| file | icon on macosicons.com | by |
-|---|---|---|
-| `finder.png` | "Finder macOS Golden Gate" | jilou2023 |
-| `finder-dark.png` | "Finder Dark macOS 27 icon" | mrmaziz |
-| `apps.png` | "Apps macOS Golden Gate" | jilou2023 |
-| `apps-dark.png` | "Apps (Golden Gate Dark)" | itsdenji777 |
-
-Own icons: put `finder.png`, `finder-dark.png`, `apps.png`, `apps-dark.png` into `%LOCALAPPDATA%\Macify\icons`;
-they win over the bundled ones.
+Own icons: put `finder.png`, `finder-dark.png`, `apps.png`, `apps-dark.png` into `%LOCALAPPDATA%\Macify\icons`; they win over the bundled ones.
