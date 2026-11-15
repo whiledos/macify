@@ -173,6 +173,11 @@ pub fn release_later(hwnd: HWND) {
     }
 }
 
+/// How much of the screen's top edge the menu bar keeps (0 when nothing is registered).
+pub fn taken_top() -> i32 {
+    wanted(&state().strips, screen()).top
+}
+
 /// Stop keeping the strips while a fullscreen program owns the screen, and keep them again afterwards.
 pub fn pause(paused: bool) {
     PAUSED.store(paused, Ordering::Relaxed);

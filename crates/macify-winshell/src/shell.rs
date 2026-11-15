@@ -176,7 +176,7 @@ pub fn class(hwnd: HWND) -> String {
     String::from_utf16_lossy(&name[..len as usize])
 }
 
-pub use crate::reserve::{check_work_area, pause as pause_keeping, release, release_later, reserve, reserve_later, work_area};
+pub use crate::reserve::{check_work_area, pause as pause_keeping, release, release_later, reserve, reserve_later, taken_top, work_area};
 
 static HIDDEN: AtomicBool = AtomicBool::new(false);
 static ORIGINAL_TASKBAR_STATE: AtomicU32 = AtomicU32::new(0);

@@ -282,6 +282,9 @@ impl App {
             self.mru.touch_app(&apps::key(&app));
             self.mru.touch_window(front.0 as isize);
             self.bar.focus(&self.gfx, front, app, name)?;
+            if !self.fullscreen && owner != std::process::id() && self.wins.iter().any(|win| win.hwnd == front) {
+                keep_below_bar(front);
+            }
         }
         for win in &self.wins {
             self.genie.note(win.hwnd);
@@ -1300,6 +1303,55 @@ impl App {
             }
         }
         Ok(())
+    }
+}
+
+/// A window that opens, or comes to the front, with its title bar under the menu bar cannot be grabbed (apps
+/// that remember a position from before). It is moved down until its top edge is at the bar's bottom edge.
+/// Only ordinary framed windows that sit in the bar's strip on the main screen are touched, and the move is
+/// asked for without waiting: a window that does not answer must not hold up the frame loop.
+fn keep_below_bar(window: HWND) {
+    unsafe {
+        let style = GetWindowLongW(window, GWL_STYLE) as u32;
+        if style & WS_CAPTION.0 != WS_CAPTION.0 || IsZoomed(window).as_bool() || IsIconic(window).as_bool() {
+            return;
+        }
+        let mut frame = RECT::default();
+        if GetWindowRect(window, &mut frame).is_err() {
+            return;
+        }
+        let top = shell::taken_top().max(shell::work_area().top);
+        let screen = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        if under_bar(frame, top, screen) {
+            let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+            let _ = SetWindowPos(window, None, frame.left, top, 0, 0, flags);
+        }
+    }
+}
+
+/// Whether a window's top edge is in the bar's strip (`top` pixels) of the main screen. A window above the
+/// screen (on a monitor over this one, or pushed up on purpose) is left where it is.
+fn under_bar(frame: RECT, top: i32, screen: (i32, i32)) -> bool {
+    frame.top >= 0 && frame.top < top && frame.left < screen.0 && frame.right > 0 && frame.bottom <= screen.1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
+        RECT { left, top, right, bottom }
+    }
+
+    #[test]
+    fn a_window_in_the_bars_strip_is_moved_and_others_are_not() {
+        let screen = (1920, 1080);
+        assert!(under_bar(at(100, 0, 900, 600), 28, screen), "title bar under the bar");
+        assert!(under_bar(at(100, 27, 900, 600), 28, screen));
+        assert!(!under_bar(at(100, 28, 900, 600), 28, screen), "already below the bar");
+        assert!(!under_bar(at(100, -300, 900, 100), 28, screen), "above the screen: another monitor, or on purpose");
+        assert!(!under_bar(at(2000, 0, 2800, 600), 28, screen), "on the monitor to the right");
+        assert!(!under_bar(at(0, 0, 1920, 1200), 28, screen), "taller than the screen: not ours to move");
     }
 }
 
