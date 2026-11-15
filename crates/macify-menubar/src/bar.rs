@@ -129,6 +129,23 @@ fn ink_of(layout: &IDWriteTextLayout, extent: Vector2) -> (f32, f32) {
     if right > left && right - left < extent.X * 1.5 { (left, right - left) } else { (0.0, extent.X) }
 }
 
+/// The bar's timer that watches the Notification Center while the clock is highlighted.
+const CENTER_TIMER: usize = 2;
+
+fn slot_kind_is_clock(slots: &[Slot], index: usize) -> bool {
+    slots.get(index).is_some_and(|slot| slot.kind == Kind::Clock)
+}
+
+/// Whether the Notification Center window (a window of this process titled so) is on screen.
+fn center_visible() -> bool {
+    unsafe {
+        let Ok(window) = FindWindowW(PCWSTR::null(), w!("Notification Center")) else { return false };
+        let mut pid = 0;
+        GetWindowThreadProcessId(window, Some(&mut pid));
+        pid == std::process::id() && IsWindowVisible(window).as_bool()
+    }
+}
+
 /// Distance from the layout's top to its first baseline.
 fn baseline_of(layout: &IDWriteTextLayout) -> f32 {
     let mut lines = [DWRITE_LINE_METRICS::default(); 1];
@@ -153,6 +170,9 @@ pub struct Bar {
     dpi: f32,
     pale: bool,
     open: Option<usize>,
+    /// While the clock is highlighted: since when, and whether the Notification Center was seen open yet.
+    center_since: Option<Instant>,
+    center_seen: bool,
     hot: Option<usize>,
     tracking: bool,
     front: HWND,
@@ -266,6 +286,8 @@ impl Bar {
                 dpi,
                 pale: true,
                 open: None,
+                center_since: None,
+                center_seen: false,
                 hot: None,
                 tracking: false,
                 front: HWND::default(),
@@ -774,6 +796,12 @@ impl Bar {
             };
             self.open = Some(index);
             self.draw(gfx)?;
+            if slot_kind_is_clock(&self.slots, index) {
+                // watch the Notification Center, so the highlight goes when it closes
+                self.center_since = Some(Instant::now());
+                self.center_seen = false;
+                unsafe { SetTimer(Some(self.hwnd), CENTER_TIMER, 150, None) };
+            }
             return Ok(Reply::Act(action));
         }
         let menu = Menu {
@@ -798,6 +826,25 @@ impl Bar {
         let over = self.slots.iter().position(|slot| x >= slot.left && x < slot.left + slot.width);
         Ok(match msg {
             WM_MOUSEACTIVATE => Reply::Done(MA_NOACTIVATE as isize),
+            WM_TIMER if wparam.0 == CENTER_TIMER => {
+                // the clock stays highlighted while the Notification Center is open, and not a moment longer
+                // (it also closes by itself: a click elsewhere, Escape)
+                let since = self.center_since.map_or(Duration::ZERO, |since| since.elapsed());
+                let visible = center_visible();
+                if visible {
+                    self.center_seen = true;
+                }
+                let gone = if self.center_seen { !visible } else { since > Duration::from_secs(3) };
+                if gone {
+                    let _ = unsafe { KillTimer(Some(self.hwnd), CENTER_TIMER) };
+                    self.center_since = None;
+                    if self.open.and_then(|open| self.slots.get(open)).is_some_and(|slot| slot.kind == Kind::Clock) {
+                        self.open = None;
+                        self.draw(gfx)?;
+                    }
+                }
+                Reply::Done(0)
+            }
             WM_TIMER => {
                 let now = unsafe { GetLocalTime() };
                 let wait = 60_000 - (now.wSecond as u32 * 1000 + now.wMilliseconds as u32) + 50;
@@ -846,6 +893,12 @@ impl Bar {
                 if self.open == Some(index) {
                     self.open = None;
                     self.draw(gfx)?;
+                    // The Notification Center is a window of its own that keeps the focus (the bar never takes
+                    // it), so a second click on the clock has to close it too, not only drop the highlight.
+                    if self.slots[index].kind == Kind::Clock {
+                        let _ = unsafe { KillTimer(Some(self.hwnd), CENTER_TIMER) };
+                        return Ok(Reply::Act(Action::NotificationCenter));
+                    }
                     return Ok(Reply::Dismiss(true));
                 }
                 match self.slots[index].kind {
