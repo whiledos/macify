@@ -29,6 +29,9 @@
 #define MAX_SHAPES 16
 // share of the displacement spread between the red and blue taps (recipe::DISPERSION)
 #define DISPERSION 0.06
+// how much stronger the Dock's lens (displacement and its reach) and rim light are than the recipe
+#define DOCK_LENS 1.6
+#define DOCK_RIM 1.5
 
 cbuffer Scene : register(b0) {
     float4 uView;           // xy: backdrop size px, z: S (px per UI unit), w: shape count
@@ -313,7 +316,9 @@ float4 ps(float4 sv : SV_Position) : SV_Target {
             // The displaced copy is sampled 7 times along the normal with Apple's per-channel weights
             // (red leans out, blue in); the dispersion amount is not in the reverse, see recipe.rs.
             float small = max(min(f.size, 200.0), 1.0);      // tiny shapes cannot bend light from beyond them
-            float shift = refraction(uR0.x, min(uR0.y, small), inset) + refraction(uR0.z, min(uR0.w, small), inset);
+            // the Dock asks for a stronger lens (DOCK_LENS): at the recipe's strength it was barely visible
+            float lens = f.autos > 1.5 ? DOCK_LENS : 1.0;
+            float shift = lens * (refraction(uR0.x, min(uR0.y * lens, small), inset) + refraction(uR0.z, min(uR0.w * lens, small), inset));
             float2 A = g * shift * S;
             float2 B = g * abs(shift) * DISPERSION * S;
             float2 base = p + A;
@@ -366,7 +371,7 @@ float4 ps(float4 sv : SV_Position) : SV_Target {
                     // at 8 % lighten. Over a blurred backdrop the full share read as murky glassmorphism; over
                     // the clear one it is kept at a third, enough to keep a body on flat backdrops.
                     float grey = lerp(0.302, 0.2706, dark);
-                    float share = lerp(0.30, 0.50, dark) * 0.35;
+                    float share = lerp(0.30, 0.50, dark) * 0.55;
                     float l0 = luma(col);
                     col = saturate(col + (lerp(l0, grey, share) - l0));
                     col = lerp(col, max(col + 0.102 - 1.0, 0.0), 0.1);       // plus-darker: dst + src - 1
@@ -385,7 +390,7 @@ float4 ps(float4 sv : SV_Position) : SV_Target {
         float offset = abs(uR7.z);
         float bandK = pow(saturate(1.0 - abs(inset - offset) / max(uR5.w, 1e-3)), 1.0 / max(uR7.x, 1e-3));
         float bandF = pow(saturate(1.0 - abs(inset - offset) / max(uR6.w, 1e-3)), 1.0 / max(uR7.x, 1e-3));
-        float spec = uR7.y * (uR5.x * key * bandK + uR6.x * fill * bandF);
+        float spec = uR7.y * (uR5.x * key * bandK + uR6.x * fill * bandF) * (f.autos > 1.5 ? DOCK_RIM : 1.0);
         float tone = matte ? 0.18 : 1.0;
         col += tone * spec;
 
