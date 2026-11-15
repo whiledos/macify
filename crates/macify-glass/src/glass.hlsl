@@ -286,6 +286,9 @@ float4 ps(float4 sv : SV_Position) : SV_Target {
         // blur: the recipe's radius (mip level = log2 of the radius in px), the Clear variant
         // barely blurs, text panels take their frost
         float lod = log2(max(uR1.w * S, 1.0));
+        // The recipe's 2 pt alone left the glass invisible on screen (text behind the Dock read as if there were
+        // no glass): regular glass keeps the prototype's scattering, more the thicker it is.
+        if (f.variant <= 0.5) lod = max(lod, lerp(1.3, 2.6, thick) + clarity * 1.6 + log2(S));
         if (f.variant > 0.5) lod = log2(S) * 0.5;
         if (panel > 0.5) lod = max(lod, lerp(0.35, 4.0, saturate(f.frost + clarity * 0.5)) + log2(S));
         lod = max(lod + f.bias, 0.0);
@@ -350,7 +353,8 @@ float4 ps(float4 sv : SV_Position) : SV_Target {
                 float light = smoothstep(0.30, 0.62, amb);
                 float shown = lerp(1.0 - dark, light, saturate(f.adapt));
                 float3 body = lerp(darkBody, lightBody, shown);
-                float baseTint = panel * lerp(0.20, 0.13, thick);
+                // every regular glass has the prototype's body veil (light over light content, dark over dark)
+                float baseTint = lerp(0.20, 0.13, thick);
                 col = lerp(col, body, baseTint + (0.62 - baseTint) * clarity);
                 if (f.autos > 1.5) {
                     // the Dock's fill in the Tahoe design files ("Desktop Templates"): a grey in luminosity

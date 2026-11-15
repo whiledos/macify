@@ -22,6 +22,8 @@
 //! - the direction that highlight angle 0 points to (we keep the key light up and slightly left, as the
 //!   prototype had it);
 //! - the shadow's blur radius (only opacity and offset were recovered);
+//! - on screen the recipe's 2 pt blur with no body left the glass invisible, so regular glass keeps the
+//!   prototype's scattering and body veil on top of it (`glass.hlsl`);
 //! - the numbers of the Dock's own `GlassMaterialProvider.Configuration.dock` (the selection chain is known,
 //!   its constants live in DesignLibrary and were not evaluated). The `campo` glass of the menu bar agent is
 //!   the one complete set of numbers, so every surface uses it.
