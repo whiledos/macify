@@ -63,10 +63,24 @@ fn class_of(hwnd: HWND) -> String {
     String::from_utf16_lossy(&text[..len.max(0) as usize])
 }
 
+/// A window's text, asked with a short time limit: another program that is busy or hung must never
+/// stall Macify's own drawing.
 fn text_of(hwnd: HWND) -> String {
     let mut text = [0u16; 2048];
-    let len = unsafe { GetWindowTextW(hwnd, &mut text) };
-    String::from_utf16_lossy(&text[..len.max(0) as usize])
+    let mut got = 0usize;
+    let answered = unsafe {
+        SendMessageTimeoutW(hwnd, WM_GETTEXT, WPARAM(text.len()), LPARAM(text.as_mut_ptr() as isize), SMTO_ABORTIFHUNG, 40, Some(&mut got))
+    };
+    if answered.0 == 0 {
+        return String::new();
+    }
+    String::from_utf16_lossy(&text[..got.min(text.len() - 1)])
+}
+
+thread_local! {
+    /// Dialogs looked at and found not to be message boxes: how many times, and when last. They are looked
+    /// at a few times (their controls may not exist yet) and then left alone.
+    static LOOKED: std::cell::RefCell<std::collections::HashMap<isize, (u8, std::time::Instant)>> = Default::default();
 }
 
 /// What a message box looks like inside, or `None` if this dialog is something else.
@@ -135,7 +149,26 @@ pub fn scan(skip: impl Fn(HWND) -> bool) -> Vec<Found> {
                 GetWindowThreadProcessId(hwnd, Some(&mut pid));
                 pid != own
             })
-            .filter_map(inspect)
+            .filter_map(|hwnd| {
+                let key = hwnd.0 as isize;
+                let allowed = LOOKED.with(|looked| {
+                    let mut looked = looked.borrow_mut();
+                    looked.retain(|&window, _| IsWindow(Some(HWND(window as _))).as_bool());
+                    looked.get(&key).is_none_or(|(tries, last)| *tries < 3 && last.elapsed().as_millis() >= 700)
+                });
+                if !allowed {
+                    return None;
+                }
+                let found = inspect(hwnd);
+                if found.is_none() {
+                    LOOKED.with(|looked| {
+                        let mut looked = looked.borrow_mut();
+                        let tries = looked.get(&key).map_or(0, |(tries, _)| *tries);
+                        looked.insert(key, (tries + 1, std::time::Instant::now()));
+                    });
+                }
+                found
+            })
             .collect()
     }
 }

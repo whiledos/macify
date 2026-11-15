@@ -960,7 +960,7 @@ impl App {
         }
         // Message boxes of other programs: look for new ones a few times a second, show ours instead,
         // and close ours when the program closes its own.
-        if self.dialog_scan.elapsed().as_millis() >= 180 {
+        if self.dialog_scan.elapsed().as_millis() >= 300 && !self.fullscreen {
             self.dialog_scan = Instant::now();
             self.dialog_seen.retain(|&hwnd| macify_notify::dialog::exists(HWND(hwnd as _)));
             let seen = &self.dialog_seen;

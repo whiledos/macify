@@ -253,13 +253,26 @@ fn custom_icon(app: &str) -> Option<Pixels> {
     if icons.is_empty() {
         return None;
     }
-    let stem = Path::new(app).file_stem().map(|stem| slug(&stem.to_string_lossy())).unwrap_or_default();
-    let named = slug(&name(app));
-    let path = icons
-        .iter()
-        .find(|(file, _)| *file == named || *file == stem)
-        .or_else(|| icons.iter().find(|(file, _)| file.len() >= 4 && (named.contains(file.as_str()) || stem.contains(file.as_str()))))?;
-    png_pixels(&path.1)
+    // Which icon an app gets does not change while Macify runs, and finding out costs a shell call:
+    // remember it.
+    static CHOSEN: std::sync::Mutex<Option<std::collections::HashMap<String, Option<usize>>>> = std::sync::Mutex::new(None);
+    let cached = CHOSEN.lock().ok().and_then(|map| map.as_ref().and_then(|map| map.get(app).copied()));
+    let index = match cached {
+        Some(index) => index,
+        None => {
+            let stem = Path::new(app).file_stem().map(|stem| slug(&stem.to_string_lossy())).unwrap_or_default();
+            let named = slug(&name(app));
+            let found = icons
+                .iter()
+                .position(|(file, _)| *file == named || *file == stem)
+                .or_else(|| icons.iter().position(|(file, _)| file.len() >= 4 && (named.contains(file.as_str()) || stem.contains(file.as_str()))));
+            if let Ok(mut map) = CHOSEN.lock() {
+                map.get_or_insert_with(Default::default).insert(app.to_owned(), found);
+            }
+            found
+        }
+    };
+    png_pixels(&icons[index?].1)
 }
 
 /// The PNG file of the installed icon with exactly this name (`folder`), as it is.
