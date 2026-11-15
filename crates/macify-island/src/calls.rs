@@ -181,7 +181,7 @@ fn device_sessions(capture: &IMMDevice, stems: &mut Stems) -> Vec<MicSession> {
 }
 
 fn call_app(stem: &str) -> Option<(&'static str, &'static str)> {
-    CALL_APPS.iter().find(|(s, _, _)| stem.contains(s)).map(|(_, id, name)| (*id, *name))
+    CALL_APPS.iter().find(|(s, _, _)| if s.len() <= 4 { stem == *s } else { stem.contains(s) }).map(|(_, id, name)| (*id, *name))
 }
 
 fn pretty(stem: &str) -> String {
