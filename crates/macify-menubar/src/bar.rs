@@ -12,13 +12,9 @@ use windows::{
         },
         Graphics::{
             Direct2D::{
-                CLSID_D2D1Shadow, Common::D2D1_COMPOSITE_MODE_SOURCE_OVER,
-                D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_INTERPOLATION_MODE_LINEAR,
-                ID2D1Bitmap1,
-                D2D1_PROPERTY_TYPE_FLOAT, D2D1_PROPERTY_TYPE_VECTOR4, D2D1_ROUNDED_RECT,
-                D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, D2D1_SHADOW_PROP_COLOR,
+                D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_ROUNDED_RECT, ID2D1Bitmap1,
             },
-            DirectWrite::IDWriteTextLayout,
+            DirectWrite::{DWRITE_LINE_METRICS, IDWriteTextLayout},
             Gdi::{CombineRgn, CreateRectRgn, DeleteObject, RGN_OR, ScreenToClient, SetWindowRgn},
         },
         Media::Audio::{
@@ -46,7 +42,6 @@ use windows::{
 };
 use windows_numerics::Vector2;
 
-use crate::keyline;
 use crate::symbols::{self, Symbol};
 use macify_glass::gfx::{Canvas, Gfx, TEXT_FONT, color, rect};
 use macify_winshell::{
@@ -56,7 +51,21 @@ use macify_winshell::{
     tray::{self, Gesture},
 };
 
-const HEIGHT: f32 = 28.0;
+// The menu bar of the Tahoe design files ("Desktop Templates", the 1512 x 982 desktop), points. Spacing is
+// measured between inks; vertical places from the top of the screen.
+const HEIGHT: f32 = 37.0;
+const LOGO_LEFT: f32 = 20.22;
+const AFTER_LOGO: f32 = 22.5;
+const MENU_GAP: f32 = 20.0;
+const RIGHT_MARGIN: f32 = 21.33;
+const STATUS_GAP: f32 = 19.7;
+const BEFORE_CLOCK: f32 = 18.6;
+const BASELINE: f32 = 27.14;
+const ICON_MIDDLE: f32 = 22.0;
+const PILL_HEIGHT: f32 = 25.0;
+const PILL_MIDDLE: f32 = 21.5;
+const PILL_PAD: f32 = 14.3;
+const LOGO_PILL_PAD: f32 = 14.1;
 const ITEM: f32 = 18.0;
 const MENUS: [&str; 5] = ["File", "Edit", "View", "Window", "Help"];
 
@@ -80,9 +89,49 @@ struct Slot {
     kind: Kind,
     symbol: Option<Symbol>,
     layout: Option<IDWriteTextLayout>,
-    extent: Vector2,
+    /// Where the ink starts and how wide it is (pixels); `ink_offset` is the ink's start inside the text layout.
+    ink_left: f32,
+    ink_width: f32,
+    ink_offset: f32,
+    /// What a click hits.
     left: f32,
     width: f32,
+}
+
+/// Where each item's ink starts (pixels), given the ink widths: the first `leading` items (Apple, the app, its
+/// menus) from the left edge, the rest (status items, the clock last) from the right edge.
+fn arrange(inks: &[f32], leading: usize, width: f32, s: f32) -> Vec<f32> {
+    let mut lefts = vec![0.0; inks.len()];
+    let mut x = LOGO_LEFT * s;
+    for index in 0..leading.min(inks.len()) {
+        if index > 0 {
+            x += if index == 1 { AFTER_LOGO } else { MENU_GAP } * s;
+        }
+        lefts[index] = x;
+        x += inks[index];
+    }
+    let mut x = width - RIGHT_MARGIN * s;
+    for index in (leading..inks.len()).rev() {
+        x -= inks[index];
+        lefts[index] = x;
+        x -= if index == inks.len() - 1 { BEFORE_CLOCK } else { STATUS_GAP } * s;
+    }
+    lefts
+}
+
+/// The ink of a text layout: its start from the layout's origin and its width (side bearings excluded).
+fn ink_of(layout: &IDWriteTextLayout, extent: Vector2) -> (f32, f32) {
+    let Ok(overhang) = (unsafe { layout.GetOverhangMetrics() }) else { return (0.0, extent.X) };
+    let (left, right) = (-overhang.left, unsafe { layout.GetMaxWidth() } + overhang.right);
+    if right > left && right - left < extent.X * 1.5 { (left, right - left) } else { (0.0, extent.X) }
+}
+
+/// Distance from the layout's top to its first baseline.
+fn baseline_of(layout: &IDWriteTextLayout) -> f32 {
+    let mut lines = [DWRITE_LINE_METRICS::default(); 1];
+    let mut count = 0;
+    let _ = unsafe { layout.GetLineMetrics(Some(&mut lines), &mut count) };
+    lines[0].baseline
 }
 
 #[implement(IAudioEndpointVolumeCallback)]
@@ -100,8 +149,6 @@ pub struct Bar {
     slots: Vec<Slot>,
     dpi: f32,
     pale: bool,
-    /// The key line's style: the backdrop under the bar counts as dark (keyline.rs).
-    dark_backdrop: bool,
     open: Option<usize>,
     hot: Option<usize>,
     tracking: bool,
@@ -215,7 +262,6 @@ impl Bar {
                 slots: Vec::new(),
                 dpi,
                 pale: true,
-                dark_backdrop: true,
                 open: None,
                 hot: None,
                 tracking: false,
@@ -320,10 +366,11 @@ impl Bar {
             Kind::App => Some((self.name.clone(), TEXT_FONT, 700, 13.0)),
             Kind::Menu(index) => {
                 let title = self.app_menus.as_ref().and_then(|menus| menus.get(index)).map_or_else(|| MENUS[index].to_owned(), |menu| menu.title.clone());
-                // the kit sets menu titles and the clock in Semibold (590)
-                Some((title, TEXT_FONT, 600, 13.0))
+                // the template: the app's name bold, the menu titles and the clock in Medium (their ink widths
+                // match SF Pro Text 510, not 590)
+                Some((title, TEXT_FONT, 510, 13.0))
             }
-            Kind::Clock => Some((clock(), TEXT_FONT, 600, 13.0)),
+            Kind::Clock => Some((clock(), TEXT_FONT, 510, 13.0)),
             Kind::Language => Some((language(self.front).chars().take(2).collect(), TEXT_FONT, 700, 10.0)),
             _ => None,
         }
@@ -331,6 +378,7 @@ impl Bar {
 
     fn symbol(&self, kind: Kind) -> Option<Symbol> {
         Some(match kind {
+            Kind::Logo => Symbol::Apple,
             Kind::Search => Symbol::Search,
             Kind::Recording => Symbol::Record,
             Kind::Control => Symbol::Switches,
@@ -357,9 +405,7 @@ impl Bar {
         let open_kind = self.open.and_then(|index| self.slots.get(index)).map(|slot| slot.kind);
         let hot_kind = self.hot.and_then(|index| self.slots.get(index)).map(|slot| slot.kind);
         if self.sampled.is_none_or(|sampled| sampled.elapsed() > Duration::from_secs(1)) {
-            let luma = shell::luma(RECT { left: 0, top: 0, right: width, bottom: height });
-            self.pale = luma <= 165.0 / 255.0;
-            self.dark_backdrop = keyline::backdrop_is_dark(luma, self.dark_backdrop);
+            self.pale = !shell::bright(RECT { left: 0, top: 0, right: width, bottom: height });
             self.sampled = Some(Instant::now());
         }
         self.items = tray::icons();
@@ -395,38 +441,49 @@ impl Bar {
         self.slots.clear();
         for kind in kinds {
             let symbol = self.symbol(kind);
-            let (layout, extent) = match self.content(kind) {
+            let (layout, ink) = match self.content(kind) {
                 Some((text, font, weight, size)) => {
                     let (layout, extent) = gfx.layout(&text, font, weight, size * s)?;
-                    (Some(layout), extent)
+                    let ink = ink_of(&layout, extent);
+                    (Some(layout), ink)
                 }
-                None if matches!(kind, Kind::Item(_)) => (None, Vector2::new(ITEM * s, ITEM * s)),
-                None => (None, Vector2::new(symbol.map_or(15.0, Symbol::width) * s, 16.0 * s)),
+                None if matches!(kind, Kind::Item(_)) => (None, (0.0, ITEM * s)),
+                None => (None, (0.0, symbol.map_or(15.0, Symbol::width) * s)),
             };
-            let pad = match kind {
-                // paddings of the Menu Bar component: 9 pt around titles and glyph cells, a 33 pt Apple menu
-                Kind::Logo => 8.5,
-                Kind::App | Kind::Menu(_) | Kind::Clock => 9.0,
-                Kind::Language => 9.0,
-                Kind::Item(_) => 5.0,
-                _ => 9.0,
-            };
-            self.slots.push(Slot { kind, symbol, layout, extent, left: 0.0, width: extent.X + pad * s * 2.0 });
+            // the language badge is drawn 3.6 pt around its letters
+            let ink = if kind == Kind::Language { (ink.0 - 3.6 * s, ink.1 + 7.2 * s) } else { ink };
+            self.slots.push(Slot { kind, symbol, layout, ink_left: 0.0, ink_width: ink.1, ink_offset: ink.0, left: 0.0, width: 0.0 });
         }
         // System slots can appear/disappear after keyboard or power changes;
         // retain selection by identity instead of letting an index drift.
         self.open = open_kind.and_then(|kind| self.slots.iter().position(|slot| slot.kind == kind));
         self.hot = hot_kind.and_then(|kind| self.slots.iter().position(|slot| slot.kind == kind));
-        let mut near = 6.0 * s;
-        for slot in &mut self.slots[..leading] {
-            slot.left = near;
-            near += slot.width;
+
+        // The template's spacing is between the inks: the Apple 20.2 pt from the edge, 22.5 pt to the app's
+        // name, 20 pt between the menu titles; on the right 21.3 pt from the edge to the clock, 18.6 pt before
+        // it and 19.7 pt between the status items.
+        let count = self.slots.len();
+        let inks: Vec<f32> = self.slots.iter().map(|slot| slot.ink_width).collect();
+        for (slot, left) in self.slots.iter_mut().zip(arrange(&inks, leading, width as f32, s)) {
+            slot.ink_left = left;
         }
-        let mut far = width as f32 - 6.0 * s;
-        for slot in self.slots[leading..].iter_mut().rev() {
-            far -= slot.width;
-            slot.left = far;
-        }
+        // what a click hits: halfway to the neighbours, the outer ones to the screen edge
+        let hits = |slots: &mut [Slot], range: std::ops::Range<usize>, gap_after: f32, gap_before: f32| {
+            for index in range.clone() {
+                let start = if index == range.start { (slots[index].ink_left - gap_before).max(0.0) } else {
+                    (slots[index - 1].ink_left + slots[index - 1].ink_width + slots[index].ink_left) / 2.0
+                };
+                let end = if index + 1 == range.end { slots[index].ink_left + slots[index].ink_width + gap_after } else {
+                    (slots[index].ink_left + slots[index].ink_width + slots[index + 1].ink_left) / 2.0
+                };
+                slots[index].left = start;
+                slots[index].width = end - start;
+            }
+        };
+        hits(&mut self.slots, 0..leading, MENU_GAP * s / 2.0, LOGO_LEFT * s);
+        hits(&mut self.slots, leading..count, RIGHT_MARGIN * s, STATUS_GAP * s / 2.0);
+        let near = self.slots.get(leading.saturating_sub(1)).map_or(0.0, |slot| slot.left + slot.width);
+        let far = self.slots.get(leading).map_or(width as f32, |slot| slot.left);
         for slot in &self.slots {
             if let Kind::Item(index) = slot.kind {
                 let place = RECT { left: slot.left as i32, top: 0, right: (slot.left + slot.width) as i32, bottom: height };
@@ -438,10 +495,6 @@ impl Bar {
             let trailing = CreateRectRgn(far as i32, 0, width, height);
             CombineRgn(Some(shape), Some(shape), Some(trailing), RGN_OR);
             let _ = DeleteObject(trailing.into());
-            // the key line runs the whole width, along the bottom of the reserved strip
-            let line = CreateRectRgn(0, height - (keyline::THICKNESS * s).ceil().max(1.0) as i32, width, height);
-            CombineRgn(Some(shape), Some(shape), Some(line), RGN_OR);
-            let _ = DeleteObject(line.into());
             SetWindowRgn(self.hwnd, Some(shape), false);
         }
         self.draw(gfx)
@@ -449,24 +502,56 @@ impl Bar {
 
     fn draw(&self, gfx: &Gfx) -> Result<()> {
         let s = self.dpi;
-        let height = self.canvas.height as f32;
-        let tone = if self.pale { 1.0 } else { 0.08 };
         self.canvas.clear(gfx);
-        self.canvas.paint(gfx, |dc| unsafe {
-            let screen = dc.GetTarget()?;
-            let list = dc.CreateCommandList()?;
-            dc.SetTarget(&list);
-            let ink = gfx.ink(color(tone, tone, tone, 1.0));
-            for slot in &self.slots {
-                let middle = Vector2::new(slot.left + slot.width / 2.0, height / 2.0);
+        let pictures: Vec<&ID2D1Bitmap1> = self.pictures.iter().map(|(_, bitmap)| bitmap).collect();
+        self.canvas.paint(gfx, |dc| unsafe { paint(gfx, dc, &self.slots, self.open, &pictures, self.logo.as_ref(), self.pale, s) })?;
+        self.canvas.present(0)
+    }
+}
+
+/// Draw the bar's contents (pixels, top-left at the screen's top-left). Apart from Bar so the offscreen test
+/// can draw it too.
+#[allow(clippy::too_many_arguments)]
+unsafe fn paint(
+    gfx: &Gfx,
+    dc: &windows::Win32::Graphics::Direct2D::ID2D1DeviceContext,
+    slots: &[Slot],
+    open: Option<usize>,
+    pictures: &[&ID2D1Bitmap1],
+    logo: Option<&ID2D1Bitmap1>,
+    pale: bool,
+    s: f32,
+) -> Result<()> {
+    // the template: white text and symbols over a dark backdrop, black at 85 % over a light one, no shadow
+    let (tone, alpha) = if pale { (1.0, 1.0) } else { (0.0, 0.85) };
+    unsafe {
+            // an open menu's title sits on a 25 pt pill reaching 14.3 pt past its ink: black at 8 % (plus-darker)
+            // over light backdrops, white at 8 % (plus-lighter) over dark ones
+            if let Some(slot) = open.and_then(|index| slots.get(index)) {
+                let pad = if slot.kind == Kind::Logo { LOGO_PILL_PAD } else { PILL_PAD } * s;
+                let (top, bottom) = ((PILL_MIDDLE - PILL_HEIGHT / 2.0) * s, (PILL_MIDDLE + PILL_HEIGHT / 2.0) * s);
+                dc.FillRoundedRectangle(
+                    &D2D1_ROUNDED_RECT {
+                        rect: rect(slot.ink_left - pad, top, slot.ink_left + slot.ink_width + pad, bottom),
+                        radiusX: PILL_HEIGHT * s / 2.0,
+                        radiusY: PILL_HEIGHT * s / 2.0,
+                    },
+                    gfx.ink(color(tone, tone, tone, 0.08)),
+                );
+            }
+            let ink = gfx.ink(color(tone, tone, tone, alpha));
+            for slot in slots {
+                let centre = slot.ink_left + slot.ink_width / 2.0;
                 if let Some(layout) = &slot.layout {
-                    let at = Vector2::new(middle.X - slot.extent.X / 2.0, middle.Y - slot.extent.Y / 2.0);
+                    // text sits on the template's baseline, 27.1 pt below the top of the screen
+                    let at = Vector2::new(slot.ink_left - slot.ink_offset, BASELINE * s - baseline_of(layout));
                     dc.DrawTextLayout(at, layout, ink, D2D1_DRAW_TEXT_OPTIONS_NONE);
                     if slot.kind == Kind::Language {
-                        let reach = (slot.extent.X / 2.0 + 3.6 * s, 7.4 * s);
+                        let middle = (BASELINE - 3.6) * s;
+                        let reach = (slot.ink_width / 2.0, 7.4 * s);
                         dc.DrawRoundedRectangle(
                             &D2D1_ROUNDED_RECT {
-                                rect: rect(middle.X - reach.0, middle.Y - reach.1, middle.X + reach.0, middle.Y + reach.1),
+                                rect: rect(centre - reach.0, middle - reach.1, centre + reach.0, middle + reach.1),
                                 radiusX: 3.4 * s,
                                 radiusY: 3.4 * s,
                             },
@@ -477,90 +562,40 @@ impl Bar {
                     }
                 } else if let Kind::Item(index) = slot.kind {
                     let reach = ITEM * s / 2.0;
+                    let middle = ICON_MIDDLE * s;
                     dc.DrawBitmap(
-                        &self.pictures[index].1,
-                        Some(&rect(middle.X - reach, middle.Y - reach, middle.X + reach, middle.Y + reach)),
+                        pictures[index],
+                        Some(&rect(centre - reach, middle - reach, centre + reach, middle + reach)),
+                        1.0,
+                        D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+                        None,
+                        None,
+                    );
+                } else if slot.kind == Kind::Logo && let Some(logo) = logo {
+                    // a picture of the user's own (`logo.png`) wins over the Apple
+                    let shape = logo.GetSize();
+                    let fit = 16.5 * s / shape.width.max(shape.height);
+                    let (w, h) = (shape.width * fit / 2.0, shape.height * fit / 2.0);
+                    let middle = ICON_MIDDLE * s;
+                    dc.DrawBitmap(
+                        logo,
+                        Some(&rect(centre - w, middle - h, centre + w, middle + h)),
                         1.0,
                         D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
                         None,
                         None,
                     );
                 } else if let Some(symbol) = slot.symbol {
-                    symbols::draw(gfx, dc, symbol, middle, s, tone)?;
-                } else if let Some(logo) = &self.logo {
-                    let shape = logo.GetSize();
-                    let fit = 16.5 * s / shape.width.max(shape.height);
-                    let (w, h) = (shape.width * fit / 2.0, shape.height * fit / 2.0);
-                    dc.DrawBitmap(
-                        logo,
-                        Some(&rect(middle.X - w, middle.Y - h, middle.X + w, middle.Y + h)),
-                        1.0,
-                        D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
-                        None,
-                        None,
-                    );
-                } else if slot.kind == Kind::Logo {
-                    // Four crisp, upright Windows 11 panes. Keep this logo
-                    // explicitly white instead of inheriting the adaptive tone.
-                    let white = dc.CreateSolidColorBrush(&color(1.0, 1.0, 1.0, 1.0), None)?;
-                    let side = (6.0 * s).round().max(1.0);
-                    let gap = (2.0 * s).round().max(1.0);
-                    let start_x = (middle.X - side - gap / 2.0).round();
-                    let start_y = (middle.Y - side - gap / 2.0).round();
-                    for row in 0..2 {
-                        for col in 0..2 {
-                            let x = start_x + col as f32 * (side + gap);
-                            let y = start_y + row as f32 * (side + gap);
-                            dc.FillRectangle(&rect(x, y, x + side, y + side), &white);
-                        }
-                    }
+                    // the template's outlines at the template's height; the others centred on the icon line
+                    let middle = symbols::template_middle(symbol).map_or(ICON_MIDDLE, |middle| middle) * s;
+                    symbols::draw(gfx, dc, symbol, Vector2::new(centre, middle), s, tone, alpha)?;
                 }
             }
-            dc.SetTarget(&screen);
-            list.Close()?;
-
-            if let Some(slot) = self.open.or(self.hot).and_then(|index| self.slots.get(index)) {
-                dc.FillRoundedRectangle(
-                    &D2D1_ROUNDED_RECT {
-                        // the kit: a 25 pt pill in the 28 pt bar, fully rounded, a faint veil of white/black
-                        rect: rect(slot.left, 1.5 * s, slot.left + slot.width, height - 1.5 * s),
-                        radiusX: (height - 3.0 * s) / 2.0,
-                        radiusY: (height - 3.0 * s) / 2.0,
-                    },
-                    gfx.ink(color(tone, tone, tone, if self.open.is_some() { 0.16 } else { 0.08 })),
-                );
-            }
-            if self.pale {
-                let shadow = dc.CreateEffect(&CLSID_D2D1Shadow)?;
-                shadow.SetInput(0, &list, true);
-                shadow.SetValue(
-                    D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION.0 as u32,
-                    D2D1_PROPERTY_TYPE_FLOAT,
-                    &(1.6 * s).to_ne_bytes(),
-                )?;
-                let dim = [0.0f32, 0.0, 0.0, 0.5].map(f32::to_ne_bytes).concat();
-                shadow.SetValue(D2D1_SHADOW_PROP_COLOR.0 as u32, D2D1_PROPERTY_TYPE_VECTOR4, &dim)?;
-                dc.DrawImage(
-                    &shadow.GetOutput()?,
-                    Some(&Vector2::new(0.0, s)),
-                    None,
-                    D2D1_INTERPOLATION_MODE_LINEAR,
-                    D2D1_COMPOSITE_MODE_SOURCE_OVER,
-                );
-            }
-            dc.DrawImage(&list, None, None, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
-            // macOS 27's key line: 1 pt of L* 50 grey, opaque over light backdrops, 35 % over dark ones
-            let grey = keyline::grey();
-            let thickness = (keyline::THICKNESS * s).max(1.0);
-            dc.FillRectangle(
-                &rect(0.0, height - thickness, self.canvas.width as f32, height),
-                gfx.ink(color(grey, grey, grey, keyline::opacity(self.dark_backdrop))),
-            );
             Ok(())
-        })?;
-        self.canvas.present(0)
     }
+}
 
+impl Bar {
     /// The entries of a real drop-down. Sub-menus are flattened, indented under their parent.
     fn real_entries(&self, index: usize) -> Vec<Entry> {
         fn push(hwnd: HWND, items: &[MenuItem], depth: usize, out: &mut Vec<Entry>) {
@@ -787,10 +822,8 @@ impl Bar {
                     };
                     unsafe { TrackMouseEvent(&mut tracking)? };
                 }
-                if self.hot != over {
-                    self.hot = over;
-                    self.draw(gfx)?;
-                }
+                // macOS draws no hover highlight in the menu bar: only an open menu's title gets its pill
+                self.hot = over;
                 match over {
                     Some(index) if matches!(self.slots[index].kind, Kind::Volume | Kind::Control)
                         && self.open.is_some_and(|open| matches!(self.slots[open].kind, Kind::Volume | Kind::Control)) => Reply::Done(0),
@@ -868,6 +901,115 @@ impl Drop for Bar {
             let _ = NetworkInformation::RemoveNetworkStatusChanged(self.network);
             shell::release(self.hwnd);
             let _ = DestroyWindow(self.hwnd);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::arrange;
+
+    #[test]
+    fn the_bar_lands_where_the_template_puts_it() {
+        // Desktop Templates, the 1512 pt desktop: ink x and width of Apple, Finder, File, Edit, View, Go, Window,
+        // Help on the left; Wi-Fi, Search, Control Center, the clock on the right
+        let left = [(20.22, 12.78), (55.48, 41.83), (117.38, 20.75), (158.17, 23.18), (200.48, 30.1), (250.4, 26.42), (297.05, 50.05), (367.36, 27.77)];
+        let right = [(1266.35, 16.5), (1302.53, 12.64), (1334.85, 13.15), (1366.61, 124.06)];
+        let inks: Vec<f32> = left.iter().chain(&right).map(|(_, w)| *w).collect();
+        let lefts = arrange(&inks, left.len(), 1512.0, 1.0);
+        for (index, (x, _)) in left.iter().chain(&right).enumerate() {
+            // the template's text gaps vary by up to a point with the letters' side bearings
+            assert!((lefts[index] - x).abs() < 1.3, "item {index}: {} vs the template's {x}", lefts[index]);
+        }
+    }
+
+    /// Draws the bar with the real `paint` into an offscreen bitmap and writes PNGs when `MACIFY_PREVIEW_DIR` is
+    /// set (a folder): over a dark and a light backdrop, with the app's name's menu open. Not a check.
+    #[test]
+    fn menu_bar_pictures() {
+        use super::*;
+        use windows::Win32::Graphics::{
+            Direct2D::{
+                Common::{D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT},
+                D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_CPU_READ, D2D1_BITMAP_OPTIONS_TARGET,
+                D2D1_BITMAP_PROPERTIES1, D2D1_MAP_OPTIONS_READ,
+            },
+            Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+        };
+        let Ok(dir) = std::env::var("MACIFY_PREVIEW_DIR") else { return };
+        let gfx = Gfx::new().unwrap();
+        let (s, width, height) = (2.0f32, 1512u32 * 2, (HEIGHT * 2.0) as u32 + 40);
+        let texts: [(Kind, Option<Symbol>, Option<(&str, i32)>); 12] = [
+            (Kind::Logo, Some(Symbol::Apple), None),
+            (Kind::App, None, Some(("Finder", 700))),
+            (Kind::Menu(0), None, Some(("File", 510))),
+            (Kind::Menu(1), None, Some(("Edit", 510))),
+            (Kind::Menu(2), None, Some(("View", 510))),
+            (Kind::Menu(3), None, Some(("Go", 510))),
+            (Kind::Menu(4), None, Some(("Window", 510))),
+            (Kind::Menu(5), None, Some(("Help", 510))),
+            (Kind::Network, Some(Symbol::Wifi(true)), None),
+            (Kind::Search, Some(Symbol::Search), None),
+            (Kind::Control, Some(Symbol::Switches), None),
+            (Kind::Clock, None, Some(("Wed Apr 1  9:41\u{202f}AM", 510))),
+        ];
+        let mut slots = Vec::new();
+        for (kind, symbol, text) in texts {
+            let (layout, ink) = match text {
+                Some((text, weight)) => {
+                    let (layout, extent) = gfx.layout(text, TEXT_FONT, weight, 13.0 * s).unwrap();
+                    let ink = ink_of(&layout, extent);
+                    (Some(layout), ink)
+                }
+                None => (None, (0.0, symbol.unwrap().width() * s)),
+            };
+            slots.push(Slot { kind, symbol, layout, ink_left: 0.0, ink_width: ink.1, ink_offset: ink.0, left: 0.0, width: 0.0 });
+        }
+        let inks: Vec<f32> = slots.iter().map(|slot| slot.ink_width).collect();
+        for (slot, left) in slots.iter_mut().zip(arrange(&inks, 8, width as f32, s)) {
+            slot.ink_left = left;
+        }
+        let format = D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED };
+        let size = D2D_SIZE_U { width, height };
+        for (name, pale, open, backdrop) in [
+            ("menubar-dark", true, Some(1), [0.16, 0.22, 0.38]),
+            ("menubar-light", false, None, [0.86, 0.88, 0.92]),
+        ] {
+            unsafe {
+                let dc = &gfx.dc;
+                let target = dc
+                    .CreateBitmap(size, None, 0, &D2D1_BITMAP_PROPERTIES1 { pixelFormat: format, dpiX: 96.0, dpiY: 96.0, bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET, colorContext: std::mem::ManuallyDrop::new(None) })
+                    .unwrap();
+                dc.SetTarget(&target);
+                dc.BeginDraw();
+                dc.Clear(Some(&color(backdrop[0], backdrop[1], backdrop[2], 1.0)));
+                paint(&gfx, dc, &slots, open, &[], None, pale, s).unwrap();
+                dc.EndDraw(None, None).unwrap();
+                let read = dc
+                    .CreateBitmap(size, None, 0, &D2D1_BITMAP_PROPERTIES1 { pixelFormat: format, dpiX: 96.0, dpiY: 96.0, bitmapOptions: D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, colorContext: std::mem::ManuallyDrop::new(None) })
+                    .unwrap();
+                read.CopyFromBitmap(None, &target, None).unwrap();
+                let mapped = read.Map(D2D1_MAP_OPTIONS_READ).unwrap();
+                let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+                for y in 0..height as usize {
+                    let row = std::slice::from_raw_parts(mapped.bits.add(y * mapped.pitch as usize), width as usize * 4);
+                    for px in row.chunks(4) {
+                        rgba.extend_from_slice(&[px[2], px[1], px[0], 255]);
+                    }
+                }
+                read.Unmap().unwrap();
+                dc.SetTarget(None);
+                image::save_buffer(std::path::Path::new(&dir).join(format!("{name}.png")), &rgba, width, height, image::ColorType::Rgba8).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn it_scales_with_the_display() {
+        let at_one = arrange(&[12.78, 40.0, 20.0, 16.5, 120.0], 3, 1512.0, 1.0);
+        let at_two = arrange(&[25.56, 80.0, 40.0, 33.0, 240.0], 3, 3024.0, 2.0);
+        for (a, b) in at_one.iter().zip(&at_two) {
+            assert!((a * 2.0 - b).abs() < 1e-3);
         }
     }
 }

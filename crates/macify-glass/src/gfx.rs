@@ -73,7 +73,9 @@ use crate::{
 
 pub const TEXT_FONT: &str = "Segoe UI Variable Text";
 pub const ICON_FONT: &str = "Segoe Fluent Icons";
-const PROBE: u32 = 3;
+/// The mip level compared to tell a real change behind the glass from our own redraw: half resolution. At an
+/// eighth (it was 3) a blinking caret, a ticking clock or a line of new text averaged away and was missed.
+const PROBE: u32 = 1;
 
 pub struct Gfx {
     pub device: ID3D11Device,
@@ -145,6 +147,20 @@ pub fn color(r: f32, g: f32, b: f32, a: f32) -> D2D1_COLOR_F {
 
 pub fn rect(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
     D2D_RECT_F { left, top, right, bottom }
+}
+
+/// The part of `area` (frame coordinates) that lies on a frame of `frame` size, as a source box, and where it
+/// goes in a backdrop of `room` size whose top-left is the area's. `None` when nothing of it is on the frame.
+fn visible_part(area: RECT, frame: (u32, u32), room: (u32, u32)) -> Option<(D3D11_BOX, (u32, u32))> {
+    let left = area.left.max(0);
+    let top = area.top.max(0);
+    let right = area.right.min(frame.0 as i32).min(area.left + room.0 as i32);
+    let bottom = area.bottom.min(frame.1 as i32).min(area.top + room.1 as i32);
+    if right <= left || bottom <= top {
+        return None;
+    }
+    let source = D3D11_BOX { left: left as u32, top: top as u32, front: 0, right: right as u32, bottom: bottom as u32, back: 1 };
+    Some((source, ((left - area.left) as u32, (top - area.top) as u32)))
 }
 
 pub fn sift(dirty: &[RECT], own: &[RECT], focus: RECT) -> (bool, bool) {
@@ -510,23 +526,12 @@ impl Capture {
                 Some(&mut piece),
             )?;
             let piece = piece.unwrap();
-            gfx.context.CopySubresourceRegion(
-                &piece,
-                0,
-                0,
-                0,
-                0,
-                &desktop,
-                0,
-                Some(&D3D11_BOX {
-                    left: area.left as u32,
-                    top: area.top as u32,
-                    front: 0,
-                    right: area.right as u32,
-                    bottom: area.bottom as u32,
-                    back: 1,
-                }),
-            );
+            let mut size = D3D11_TEXTURE2D_DESC::default();
+            desktop.GetDesc(&mut size);
+            let room = ((area.right - area.left) as u32, (area.bottom - area.top) as u32);
+            if let Some((source, at)) = visible_part(area, (size.Width, size.Height), room) {
+                gfx.context.CopySubresourceRegion(&piece, 0, at.0, at.1, 0, &desktop, 0, Some(&source));
+            }
             let mut view = None;
             gfx.device.CreateShaderResourceView(&piece, None, Some(&mut view))?;
             let view = view.unwrap();
@@ -607,23 +612,16 @@ impl Lens {
         unsafe {
             let desktop: ID3D11Texture2D =
                 frame.Surface()?.cast::<IDirect3DDxgiInterfaceAccess>()?.GetInterface()?;
-            gfx.context.CopySubresourceRegion(
-                &self.backdrop,
-                0,
-                0,
-                0,
-                0,
-                &desktop,
-                0,
-                Some(&D3D11_BOX {
-                    left: area.left as u32,
-                    top: area.top as u32,
-                    front: 0,
-                    right: area.right as u32,
-                    bottom: area.bottom as u32,
-                    back: 1,
-                }),
-            );
+            let mut size = D3D11_TEXTURE2D_DESC::default();
+            desktop.GetDesc(&mut size);
+            let mut room = D3D11_TEXTURE2D_DESC::default();
+            self.backdrop.GetDesc(&mut room);
+            // D3D drops a copy whose source box leaves the frame, without a word: a surface partly off the
+            // monitor (a window dragged to the edge, a menu near a corner) then kept an old or empty backdrop,
+            // and its glass looked missing or frozen. Copy only the part that is on the monitor.
+            if let Some((source, at)) = visible_part(area, (size.Width, size.Height), (room.Width, room.Height)) {
+                gfx.context.CopySubresourceRegion(&self.backdrop, 0, at.0, at.1, 0, &desktop, 0, Some(&source));
+            }
             gfx.context.GenerateMips(&self.backdrop_view);
         }
         self.loaded.replace(Some(stamp.unwrap_or(-1)));
@@ -635,13 +633,15 @@ impl Lens {
     pub fn changed(&self, gfx: &Gfx, capture: &Capture, area: RECT, focus: RECT) -> Result<Option<bool>> {
         if self.probe_pending.get().is_none() {
             self.load(gfx, capture, area)?;
+            // Every block the glass touches, its edges included: the rim refracts what is right at the edge,
+            // and a change there that the probe skipped left the glass showing an old picture.
             let cell = 1 << PROBE;
             let blocks = D3D11_BOX {
-                left: (focus.left.max(0) as u32 / cell + 1).min(self.probe_size.0),
-                top: (focus.top.max(0) as u32 / cell + 1).min(self.probe_size.1),
+                left: (focus.left.max(0) as u32 / cell).min(self.probe_size.0),
+                top: (focus.top.max(0) as u32 / cell).min(self.probe_size.1),
                 front: 0,
-                right: (focus.right.max(0) as u32 / cell).min(self.probe_size.0),
-                bottom: (focus.bottom.max(0) as u32 / cell).min(self.probe_size.1),
+                right: (focus.right.max(0) as u32).div_ceil(cell).min(self.probe_size.0),
+                bottom: (focus.bottom.max(0) as u32).div_ceil(cell).min(self.probe_size.1),
                 back: 1,
             };
             if blocks.right <= blocks.left || blocks.bottom <= blocks.top {
@@ -697,5 +697,44 @@ impl Lens {
         }
         gfx.pipeline.draw(&gfx.context, &self.backdrop_view, canvas.view(), (canvas.width, canvas.height), &scene.uniforms());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::visible_part;
+    use windows::Win32::Foundation::RECT;
+
+    fn r(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
+        RECT { left, top, right, bottom }
+    }
+
+    #[test]
+    fn an_area_on_the_monitor_is_copied_whole() {
+        let (b, at) = visible_part(r(100, 50, 300, 150), (1920, 1080), (200, 100)).unwrap();
+        assert_eq!((b.left, b.top, b.right, b.bottom, at), (100, 50, 300, 150, (0, 0)));
+    }
+
+    #[test]
+    fn an_area_hanging_off_the_monitor_keeps_its_visible_part_in_place() {
+        // a window dragged past the left and bottom edges
+        let (b, at) = visible_part(r(-40, 1000, 160, 1200), (1920, 1080), (200, 200)).unwrap();
+        assert_eq!((b.left, b.top, b.right, b.bottom), (0, 1000, 160, 1080));
+        assert_eq!(at, (40, 0), "the visible part lands where it is in the surface");
+        // and past the right edge
+        let (b, at) = visible_part(r(1800, 0, 2000, 100), (1920, 1080), (200, 100)).unwrap();
+        assert_eq!((b.left, b.right, at), (1800, 1920, (0, 0)));
+    }
+
+    #[test]
+    fn an_area_wholly_off_the_monitor_copies_nothing() {
+        assert!(visible_part(r(-300, 0, -100, 100), (1920, 1080), (200, 100)).is_none());
+        assert!(visible_part(r(0, 2000, 100, 2100), (1920, 1080), (100, 100)).is_none());
+    }
+
+    #[test]
+    fn the_copy_never_overflows_the_backdrop() {
+        let (b, _) = visible_part(r(0, 0, 500, 500), (1920, 1080), (300, 200)).unwrap();
+        assert_eq!((b.right, b.bottom), (300, 200));
     }
 }

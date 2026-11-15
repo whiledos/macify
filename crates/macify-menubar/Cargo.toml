@@ -17,3 +17,6 @@ macify-glass.workspace = true
 windows.workspace = true
 windows-core.workspace = true
 windows-numerics.workspace = true
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }

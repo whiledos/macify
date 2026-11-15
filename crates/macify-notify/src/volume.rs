@@ -117,7 +117,9 @@ impl VolumeHud {
     }
 
     pub fn frame(&mut self, dirty: &[RECT], own: &[RECT]) {
-        if let (true, _) = sift(dirty, own, self.area) {
+        // short-lived surfaces: any change behind them, even one wholly inside their own area, is redrawn at
+        // once (comparing pixels is not worth it for a few seconds), so the glass follows the desktop live
+        if let (true, _) | (_, true) = sift(dirty, own, self.area) {
             self.stale = true;
         }
     }
