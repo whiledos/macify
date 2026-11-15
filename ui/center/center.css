@@ -4,8 +4,9 @@ body { animation: none; }
 :root { --tile: rgba(255, 255, 255, 0.04); --tile-rim: rgba(255, 255, 255, 0.12); --red: #ff453a; }
 :root[data-theme="light"] { --tile: rgba(255, 255, 255, 0.14); --tile-rim: rgba(255, 255, 255, 0.5); --red: #ff3b30; }
 
-.root { height: 100%; padding: 2px 0 0 6px; animation: center-in 340ms var(--spring) both; }
-.root.leaving { animation: center-out 170ms ease-in both; }
+/* no entrance animation: the glass under the tiles is drawn by the compositor and cannot follow moving DOM, so any slide made the glass and the content disagree */
+.root { height: 100%; padding: 2px 0 0 6px; }
+.root.leaving { opacity: 0; transition: opacity 120ms ease-in; }
 @keyframes center-in { from { opacity: 0; transform: translateX(48px); } to { opacity: 1; transform: none; } }
 @keyframes center-out { to { opacity: 0; transform: translateX(48px); } }
 
@@ -21,7 +22,7 @@ body { animation: none; }
 
 /* notifications */
 .list { display: flex; flex-direction: column; gap: 8px; }
-.card { display: flex; gap: 11px; align-items: flex-start; padding: 12px 14px 13px 12px; animation: row-in 280ms var(--smooth) both; }
+.card { display: flex; gap: 11px; align-items: flex-start; padding: 12px 14px 13px 12px; }
 .card:hover { background: var(--fill-strong); }
 .card .ic { width: 38px; height: 38px; border-radius: 9px; flex: none; display: grid; place-items: center; font-size: 18px; overflow: hidden; background: var(--fill-strong); }
 .card .ic img { width: 100%; height: 100%; object-fit: contain; }

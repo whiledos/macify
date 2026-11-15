@@ -116,7 +116,10 @@ pub struct Lens {
     probe: ID3D11Texture2D,
     probe_size: (u32, u32),
     probe_pending: Cell<Option<(u32, u32)>>,
-    loaded: RefCell<Option<Direct3D11CaptureFrame>>,
+    /// Which capture frame the backdrop texture holds, by its timestamp. NOT the frame object: a surface that kept
+    /// one would pin a buffer of the capture's small pool, and with several surfaces the capture ran dry and
+    /// stopped delivering frames, so the glass showed a stale picture.
+    loaded: RefCell<Option<i64>>,
     last: RefCell<Vec<u8>>,
 }
 
@@ -405,7 +408,7 @@ impl Capture {
             let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
                 &device,
                 DirectXPixelFormat::B8G8R8A8UIntNormalized,
-                2,
+                4,
                 item.Size()?,
             )?;
             let window = notify.0 as isize;
@@ -597,7 +600,8 @@ impl Lens {
         let area = capture.local(area);
         let held = capture.held.borrow();
         let Some(frame) = held.as_ref() else { return Ok(()) };
-        if self.loaded.borrow().as_ref() == Some(frame) {
+        let stamp = frame.SystemRelativeTime().ok().map(|time| time.Duration);
+        if stamp.is_some() && *self.loaded.borrow() == stamp {
             return Ok(());
         }
         unsafe {
@@ -622,7 +626,7 @@ impl Lens {
             );
             gfx.context.GenerateMips(&self.backdrop_view);
         }
-        self.loaded.replace(Some(frame.clone()));
+        self.loaded.replace(Some(stamp.unwrap_or(-1)));
         Ok(())
     }
 
