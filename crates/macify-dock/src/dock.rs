@@ -644,7 +644,7 @@ impl Dock {
             bottom: self.area.top + self.focus.bottom,
         };
         let (foreign, echo) = sift(dirty, own, focus);
-        if foreign && self.calm < CALM {
+        if foreign {
             self.stale = true;
         }
         if self.probing {
