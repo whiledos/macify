@@ -280,10 +280,6 @@ impl Bar {
         self.draw(gfx)
     }
 
-    pub fn set_output(&mut self, _device: &str) -> Result<()> {
-        Ok(())
-    }
-
     pub fn set_volume(&mut self, level: f32) -> Result<()> {
         if let Some((endpoint, _)) = &self.volume {
             unsafe {

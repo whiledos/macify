@@ -1,4 +1,8 @@
-use std::path::{Path, PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    sync::{LazyLock, Mutex, MutexGuard, PoisonError},
+};
 use windows::{
     Win32::{
         Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, HWND, LPARAM, SIZE},
@@ -116,6 +120,16 @@ unsafe extern "system" fn hosted(child: HWND, out: LPARAM) -> BOOL {
     }
 }
 
+/// What `app_of` found out, per (window, process). Finding it out costs three calls into the system (open the
+/// process, ask for its package, ask for its image path) and it was done for every window on every shell
+/// event; a window never changes its process, so the answer is kept. `windows` drops the entries of windows that
+/// are gone.
+static KNOWN: LazyLock<Mutex<HashMap<(isize, u32), String>>> = LazyLock::new(Default::default);
+
+fn known() -> MutexGuard<'static, HashMap<(isize, u32), String>> {
+    KNOWN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 pub fn app_of(hwnd: HWND) -> Option<String> {
     unsafe {
         if own_kind(hwnd) == 1 {
@@ -123,7 +137,13 @@ pub fn app_of(hwnd: HWND) -> Option<String> {
         }
         let mut pid = 0;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        if class(hwnd) == "ApplicationFrameWindow" {
+        // the app inside a UWP frame can change, so a frame is looked at every time
+        let frame = class(hwnd) == "ApplicationFrameWindow";
+        let key = (hwnd.0 as isize, pid);
+        if !frame && let Some(app) = known().get(&key) {
+            return Some(app.clone());
+        }
+        if frame {
             let _ = EnumChildWindows(Some(hwnd), Some(hosted), LPARAM(&mut pid as *mut u32 as isize));
         }
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
@@ -138,6 +158,9 @@ pub fn app_of(hwnd: HWND) -> Option<String> {
                 .map(|_| String::from_utf16_lossy(&text[..len as usize]))
         };
         let _ = CloseHandle(process);
+        if !frame && let Some(app) = &app {
+            known().insert(key, app.clone());
+        }
         app
     }
 }
@@ -186,6 +209,8 @@ pub fn windows() -> Vec<Win> {
     unsafe {
         let _ = EnumWindows(Some(collect), LPARAM(&mut wins as *mut _ as isize));
     }
+    let open: HashSet<isize> = wins.iter().map(|win| win.hwnd.0 as isize).collect();
+    known().retain(|(hwnd, _), _| open.contains(hwnd));
     wins
 }
 

@@ -52,7 +52,6 @@ pub enum Action {
     Spotlight,
     ControlCenter,
     Sound,
-    Output(String),
     ScreenshotMode,
     Volume(f32),
     Mute,

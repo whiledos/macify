@@ -20,11 +20,17 @@ pub fn com_init() {
     }
 }
 
+/// The device enumerator. It holds no state, so a worker that looks at the devices again and again creates it once.
+pub fn device_enumerator() -> Result<IMMDeviceEnumerator> {
+    unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
+}
+
+pub fn default_endpoint_in(enumerator: &IMMDeviceEnumerator, flow: EDataFlow) -> Result<IMMDevice> {
+    unsafe { enumerator.GetDefaultAudioEndpoint(flow, eMultimedia) }
+}
+
 pub fn default_endpoint(flow: EDataFlow) -> Result<IMMDevice> {
-    unsafe {
-        let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-        enumerator.GetDefaultAudioEndpoint(flow, eMultimedia)
-    }
+    default_endpoint_in(&device_enumerator()?, flow)
 }
 
 pub fn endpoint_volume(dev: &IMMDevice) -> Result<IAudioEndpointVolume> {
@@ -102,13 +108,13 @@ pub fn toggle_mute(flow: EDataFlow) {
     }
 }
 
+/// Whether this endpoint is muted (false when that cannot be read).
+pub fn muted(device: &IMMDevice) -> bool {
+    endpoint_volume(device).ok().and_then(|v| unsafe { v.GetMute().ok() }).is_some_and(|m| m.as_bool())
+}
+
 pub fn is_muted(flow: EDataFlow) -> bool {
-    default_endpoint(flow)
-        .and_then(|d| endpoint_volume(&d))
-        .ok()
-        .and_then(|v| unsafe { v.GetMute().ok() })
-        .map(|m| m.as_bool())
-        .unwrap_or(false)
+    default_endpoint(flow).is_ok_and(|device| muted(&device))
 }
 
 pub fn spawn(app: AppHandle, st: State) {
@@ -121,7 +127,8 @@ pub fn spawn(app: AppHandle, st: State) {
 fn run(app: AppHandle, st: State) {
     com_init();
     let mut tick: u64 = 0;
-    let device = default_endpoint(eRender).ok();
+    let enumerator = device_enumerator().ok();
+    let device = enumerator.as_ref().and_then(|enumerator| default_endpoint_in(enumerator, eRender).ok());
     let mut vol = device.as_ref().and_then(|d| endpoint_volume(d).ok());
     let mut meter = device.as_ref().and_then(|d| endpoint_meter(d).ok());
     let mut name = device.as_ref().and_then(friendly_name);
@@ -137,7 +144,7 @@ fn run(app: AppHandle, st: State) {
 
         // Output device changes (re-resolve the default endpoint every ~1 s).
         if tick % 30 == 0 {
-            if let Ok(dev) = default_endpoint(eRender) {
+            if let Some(dev) = enumerator.as_ref().and_then(|enumerator| default_endpoint_in(enumerator, eRender).ok()) {
                 let new_name = friendly_name(&dev);
                 if new_name != name {
                     if !first_device {

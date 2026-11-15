@@ -26,6 +26,28 @@ fn current_session() -> Option<Session> {
     manager().ok()?.GetCurrentSession().ok()
 }
 
+/// The session manager for a worker that asks again and again. It follows the media service by itself, so it is
+/// requested once (a round trip to the service) rather than every 400 ms, and now and then anew in case it ever
+/// stops answering.
+struct Sessions {
+    manager: Option<Manager>,
+    requested: Instant,
+}
+
+impl Sessions {
+    fn new() -> Self {
+        Self { manager: manager().ok(), requested: Instant::now() }
+    }
+
+    fn current(&mut self) -> Option<Session> {
+        if self.manager.is_none() || self.requested.elapsed() > Duration::from_secs(60) {
+            self.manager = manager().ok();
+            self.requested = Instant::now();
+        }
+        self.manager.as_ref()?.GetCurrentSession().ok()
+    }
+}
+
 /// "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify" / "chrome.exe" -> "Spotify" / "Chrome".
 fn pretty_app(aumid: &str) -> String {
     let id = aumid.rsplit('!').next().unwrap_or(aumid);
@@ -161,6 +183,7 @@ pub fn spawn(app: AppHandle, st: State) {
 
 fn run(app: AppHandle, st: State) {
     crate::audio::com_init();
+    let mut sessions = Sessions::new();
     let mut last = Snapshot::default();
     let mut last_emit = Instant::now() - Duration::from_secs(10);
     let mut art_key = String::new();
@@ -171,7 +194,7 @@ fn run(app: AppHandle, st: State) {
             continue;
         }
 
-        let snap = current_session().and_then(|s| snapshot(&s).ok().map(|snap| (s, snap)));
+        let snap = sessions.current().and_then(|s| snapshot(&s).ok().map(|snap| (s, snap)));
         let Some((session, snap)) = snap else {
             if last.present {
                 last = Snapshot::default();

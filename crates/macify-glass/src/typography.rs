@@ -60,16 +60,6 @@ pub fn resolve(font: &str) -> &str {
     }
 }
 
-/// Also usable by the native settings dialog's LOGFONT/CreateFontW path.
-pub fn text_family() -> &'static str {
-    families().text
-}
-
-/// Show the selected face itself; never label a fallback as SF Pro.
-pub fn description() -> &'static str {
-    text_family()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -4,7 +4,7 @@
 use std::ffi::c_void;
 use std::sync::atomic::Ordering;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
@@ -137,41 +137,55 @@ fn run(app: AppHandle, st: State) {
     let win = app.get_webview_window(crate::WINDOW).expect("main window");
 
     let mut scale = win.scale_factor().unwrap_or(1.0);
-    let mut tick: u64 = 0;
     let mut hover = false;
     let mut interactive = false;
     let mut caps = unsafe { GetKeyState(VK_CAPITAL) } & 1 != 0;
     let mut keys_prev = false;
     let mut battery_prev = String::new();
     let mut fullscreen_prev = false;
+    // The pointer is in (or the mouse is held on) the island's strip: it is followed every frame. Elsewhere there is
+    // nothing to hover, and every other frame is enough for the keys, Caps Lock and the timers below.
+    let mut near = true;
+    let started = Instant::now();
+    let (mut next_topmost, mut next_scale, mut next_battery) = (started + Duration::from_secs(1), started, started);
+    let (mut next_fullscreen, mut next_popup) = (started + Duration::from_millis(500), started);
 
     loop {
-        thread::sleep(Duration::from_millis(16));
-        tick += 1;
+        thread::sleep(Duration::from_millis(if near { 16 } else { 33 }));
         if !st.ready.load(Ordering::Relaxed) {
             continue;
         }
+        let now = Instant::now();
 
-        if tick % 60 == 0 {
+        if now >= next_topmost {
+            next_topmost = now + Duration::from_secs(1);
             keep_topmost(hwnd);
         }
 
         // --- hover / click-through -------------------------------------------------------
         // A blocking round trip to the UI thread. The scale only changes with the monitor, so
-        // ask about once a second instead of on every 16 ms tick.
-        if tick % 60 == 1 {
+        // ask about once a second instead of on every tick.
+        if now >= next_scale {
+            next_scale = now + Duration::from_secs(1);
             scale = win.scale_factor().unwrap_or(scale);
         }
         let hit = *st.hit.lock().unwrap();
         let mut pt = POINT::default();
         let mut wr = RECT::default();
-        let inside = unsafe {
-            if GetCursorPos(&mut pt).is_ok() && GetWindowRect(hwnd, &mut wr).is_ok() && hit.w > 0 && hit.h > 0 {
+        let (inside, in_strip) = unsafe {
+            if GetCursorPos(&mut pt).is_ok() && GetWindowRect(hwnd, &mut wr).is_ok() {
+                let in_strip = pt.x >= wr.left && pt.x < wr.right && pt.y >= wr.top && pt.y < wr.bottom;
                 let x = (pt.x - wr.left) as f64 / scale;
                 let y = (pt.y - wr.top) as f64 / scale;
-                x >= hit.x as f64 && x < (hit.x + hit.w) as f64 && y >= hit.y as f64 && y < (hit.y + hit.h) as f64
+                let inside = hit.w > 0
+                    && hit.h > 0
+                    && x >= hit.x as f64
+                    && x < (hit.x + hit.w) as f64
+                    && y >= hit.y as f64
+                    && y < (hit.y + hit.h) as f64;
+                (inside, in_strip)
             } else {
-                false
+                (false, false)
             }
         };
         let captured = st.capture.load(Ordering::Relaxed);
@@ -187,6 +201,7 @@ fn run(app: AppHandle, st: State) {
             hover = now_hover;
             let _ = app.emit("hover", hover);
         }
+        near = in_strip || interactive;
 
         // --- volume keys + native flyout ---------------------------------------------------
         let keys = key_down(VK_VOLUME_MUTE) || key_down(VK_VOLUME_DOWN) || key_down(VK_VOLUME_UP);
@@ -197,7 +212,8 @@ fn run(app: AppHandle, st: State) {
             }
         }
         keys_prev = keys;
-        if now_ms() < st.hide_popup_until.load(Ordering::Relaxed) && tick % 2 == 0 {
+        if now_ms() < st.hide_popup_until.load(Ordering::Relaxed) && now >= next_popup {
+            next_popup = now + Duration::from_millis(32);
             hide_native_volume_popup();
         }
 
@@ -209,7 +225,8 @@ fn run(app: AppHandle, st: State) {
         }
 
         // --- battery (every ~3 s) -------------------------------------------------------------
-        if tick % 188 == 1 {
+        if now >= next_battery {
+            next_battery = now + Duration::from_secs(3);
             let status = battery_status();
             let key = status.to_string();
             if key != battery_prev {
@@ -219,7 +236,8 @@ fn run(app: AppHandle, st: State) {
         }
 
         // --- fullscreen (every ~0.5 s) ------------------------------------------------------
-        if tick % 30 == 0 {
+        if now >= next_fullscreen {
+            next_fullscreen = now + Duration::from_millis(500);
             let fs = foreground_is_fullscreen(hwnd);
             st.fullscreen.store(fs, Ordering::Relaxed);
             if fs != fullscreen_prev {

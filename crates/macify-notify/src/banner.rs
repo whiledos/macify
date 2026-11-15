@@ -67,7 +67,6 @@ pub struct Banner {
     t: f32,
     hover: bool,
     tracking: bool,
-    clicked: bool,
     stale: bool,
     born: Instant,
 }
@@ -144,7 +143,6 @@ impl Banner {
                 t: 0.0,
                 hover: false,
                 tracking: false,
-                clicked: false,
                 stale: true,
                 born: Instant::now(),
             })
@@ -165,11 +163,6 @@ impl Banner {
             self.phase = Phase::Out;
             self.t = 0.0;
         }
-    }
-
-    /// Whether the pointer clicked the card since the last call.
-    pub fn take_click(&mut self) -> bool {
-        std::mem::take(&mut self.clicked)
     }
 
     pub fn invalidate(&mut self) {
@@ -284,7 +277,6 @@ impl Banner {
                 Reply::Done(0)
             }
             WM_LBUTTONUP => {
-                self.clicked = true;
                 self.dismiss();
                 Reply::Done(0)
             }

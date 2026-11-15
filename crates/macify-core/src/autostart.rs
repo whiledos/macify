@@ -70,10 +70,6 @@ fn remove_run_value() {
     }
 }
 
-pub fn is_enabled() -> bool {
-    task_definition().is_some() || run_value().is_some()
-}
-
 fn make_task(exe: &str) -> io::Result<()> {
     let user = format!("{}\\{}", std::env::var("USERDOMAIN").unwrap_or_default(), std::env::var("USERNAME").unwrap_or_default());
     // The scheduler reads UTF-16 with a byte-order mark.

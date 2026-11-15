@@ -1290,7 +1290,6 @@ impl App {
                 }
                 Action::ControlCenter => self.toggle_control(false)?,
                 Action::Sound => self.toggle_control(true)?,
-                Action::Output(device) => self.bar.set_output(&device)?,
                 Action::ScreenshotMode => {
                     capture_mode::toggle_manual();
                     self.bar.refresh(&self.gfx)?;

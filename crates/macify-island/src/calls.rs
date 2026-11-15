@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 use tauri::{AppHandle, Emitter};
@@ -16,7 +16,7 @@ use windows::core::{Interface, BOOL, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
 use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Media::Audio::*;
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+use windows::Win32::System::Com::CLSCTX_ALL;
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
@@ -86,12 +86,9 @@ fn exe_stem(pid: u32) -> Option<String> {
 
 /// Every active capture endpoint. Apps such as Discord open the *communications* device or a
 /// non-default microphone, so looking only at the default capture device misses them.
-fn capture_devices() -> Vec<IMMDevice> {
+fn capture_devices(enumerator: &IMMDeviceEnumerator) -> Vec<IMMDevice> {
     let mut out = Vec::new();
     unsafe {
-        let Ok(enumerator) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else {
-            return out;
-        };
         if let Ok(list) = enumerator.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) {
             for i in 0..list.GetCount().unwrap_or(0) {
                 if let Ok(dev) = list.Item(i) {
@@ -103,28 +100,53 @@ fn capture_devices() -> Vec<IMMDevice> {
     out
 }
 
+fn debug_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("ISLET_DEBUG").is_some())
+}
+
 fn debug_log(line: &str) {
-    if std::env::var_os("ISLET_DEBUG").is_some() {
-        use std::io::Write;
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("islet_calls.log")) {
-            let _ = writeln!(f, "{line}");
-        }
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("islet_calls.log")) {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+/// Which program a process id belongs to. Asking costs a process handle and a path query, and the same few
+/// sessions are looked at twice a second, so the answers are kept until the process has no session left.
+#[derive(Default)]
+struct Stems {
+    known: HashMap<u32, Option<String>>,
+    seen: Vec<u32>,
+}
+
+impl Stems {
+    fn of(&mut self, pid: u32) -> Option<String> {
+        self.seen.push(pid);
+        self.known.entry(pid).or_insert_with(|| exe_stem(pid)).clone()
+    }
+
+    /// End of one look at the sessions: forget the processes that had none (their ids may be reused).
+    fn finish(&mut self) {
+        let seen = std::mem::take(&mut self.seen);
+        self.known.retain(|pid, _| seen.contains(pid));
     }
 }
 
 /// Capture sessions of all microphones. A session counts when it is active, or — for known
 /// call apps — merely open: Discord pauses its capture stream under push-to-talk / while muted.
-fn mic_sessions(devices: &[IMMDevice]) -> Vec<MicSession> {
+fn mic_sessions(devices: &[IMMDevice], stems: &mut Stems) -> Vec<MicSession> {
     let mut out: Vec<MicSession> = Vec::new();
     for capture in devices {
-        out.extend(device_sessions(capture));
+        out.extend(device_sessions(capture, stems));
     }
+    stems.finish();
     out.sort_by_key(|s| s.pid);
     out.dedup_by_key(|s| s.pid);
     out
 }
 
-fn device_sessions(capture: &IMMDevice) -> Vec<MicSession> {
+fn device_sessions(capture: &IMMDevice, stems: &mut Stems) -> Vec<MicSession> {
     let mut out = Vec::new();
     unsafe {
         let Ok(mgr) = capture.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else { return out };
@@ -137,8 +159,10 @@ fn device_sessions(capture: &IMMDevice) -> Vec<MicSession> {
                 continue;
             }
             let Ok(pid) = ctl2.GetProcessId() else { continue };
-            let Some(stem) = exe_stem(pid) else { continue };
-            debug_log(&format!("session pid={pid} stem={stem} state={:?}", state.map(|s| s.0)));
+            let Some(stem) = stems.of(pid) else { continue };
+            if debug_enabled() {
+                debug_log(&format!("session pid={pid} stem={stem} state={:?}", state.map(|s| s.0)));
+            }
             let is_call_app = call_app(&stem).map(|(id, _)| id != "browser").unwrap_or(false);
             let open = state == Some(AudioSessionStateActive) || (is_call_app && state == Some(AudioSessionStateInactive));
             if !open {
@@ -265,32 +289,41 @@ pub fn spawn(app: AppHandle, st: State) {
 
 fn run(app: AppHandle, st: State) {
     audio::com_init();
-    let mut tick: u64 = 0;
+    let enumerator = audio::device_enumerator().ok();
+    let default = |flow| enumerator.as_ref().and_then(|enumerator| audio::default_endpoint_in(enumerator, flow).ok());
 
-    let mut capture = audio::default_endpoint(eCapture).ok();
+    let mut capture = default(eCapture);
     let mut capture_meter: Option<IAudioMeterInformation> = capture.as_ref().and_then(|d| audio::endpoint_meter(d).ok());
-    let mut render_meter: Option<IAudioMeterInformation> =
-        audio::default_endpoint(eRender).ok().and_then(|d| audio::endpoint_meter(&d).ok());
+    let mut render_meter: Option<IAudioMeterInformation> = default(eRender).and_then(|d| audio::endpoint_meter(&d).ok());
 
+    let mut stems = Stems::default();
     let mut sessions: Vec<MicSession> = Vec::new();
     let mut call_since: i64 = 0;
     let mut call_id = String::new();
     let mut last_call = String::new();
     let mut last_privacy = String::new();
+    let mut looks: u64 = 0;
+    let mut next_look = Instant::now();
+    let mut next_camera = Instant::now() + Duration::from_millis(250);
 
     loop {
-        thread::sleep(Duration::from_millis(50));
-        tick += 1;
+        // Voice levels go out every 50 ms while there is a call or a microphone user; without one the thread
+        // only has to wake for the next look.
+        thread::sleep(Duration::from_millis(if sessions.is_empty() { 250 } else { 50 }));
         if !st.ready.load(Ordering::Relaxed) {
             continue;
         }
+        let now = Instant::now();
 
         // Re-resolve the default devices and sessions every ~0.5 s.
-        if tick % 10 == 1 {
-            capture = audio::default_endpoint(eCapture).ok();
+        if now >= next_look {
+            next_look = now + Duration::from_millis(500);
+            capture = default(eCapture);
             capture_meter = capture.as_ref().and_then(|d| audio::endpoint_meter(d).ok());
-            render_meter = audio::default_endpoint(eRender).ok().and_then(|d| audio::endpoint_meter(&d).ok());
-            sessions = mic_sessions(&capture_devices());
+            render_meter = default(eRender).and_then(|d| audio::endpoint_meter(&d).ok());
+            let devices = enumerator.as_ref().map(capture_devices).unwrap_or_default();
+            sessions = mic_sessions(&devices, &mut stems);
+            let system_mic_muted = capture.as_ref().is_some_and(audio::muted);
 
             let show_calls = macify_core::settings::island().show_calls;
             let call = if show_calls { sessions.iter().find_map(|s| call_app(&s.stem).map(|a| (s, a))) } else { None };
@@ -313,9 +346,9 @@ fn run(app: AppHandle, st: State) {
                     json!({
                         "active": true, "id": id, "app": name, "since": call_since,
                         "icon": icon_for(&s.stem),
-                        "micMuted": s.muted || audio::is_muted(eCapture),
+                        "micMuted": s.muted || system_mic_muted,
                         "soundMuted": audio::is_muted(eRender),
-                        "systemMicMuted": audio::is_muted(eCapture),
+                        "systemMicMuted": system_mic_muted,
                         "micUsers": mic_users, "micSince": call_since, "canMute": true,
                     })
                 }
@@ -323,20 +356,23 @@ fn run(app: AppHandle, st: State) {
                     call_id.clear();
                     json!({
                         "active": false, "micMuted": false,
-                        "systemMicMuted": audio::is_muted(eCapture),
+                        "systemMicMuted": system_mic_muted,
                         "micUsers": mic_users, "micSince": now_ms(),
                     })
                 }
             };
             let key = payload.to_string().replace(&now_ms().to_string(), "");
-            if key != last_call || tick % 100 == 1 {
+            // changed, or every ~5 s regardless
+            if key != last_call || looks % 10 == 0 {
                 last_call = key;
                 let _ = app.emit("call", payload);
             }
+            looks += 1;
         }
 
         // Camera users (every ~2 s).
-        if tick % 40 == 5 {
+        if now >= next_camera {
+            next_camera = now + Duration::from_secs(2);
             let cams = camera_users();
             let key = cams.join("|");
             if key != last_privacy {
