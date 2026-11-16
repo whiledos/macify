@@ -223,6 +223,19 @@ pub struct Alert {
 
 const BACKDROP_TIMER: usize = 7;
 
+/// Where a real dialog waits while ours stands in for it.
+const OFF_SCREEN: i32 = -32000;
+
+/// Move a program's dialog off screen and check that it really went (UIPI silently refuses a window of a
+/// process with a higher integrity level).
+fn hide_off_screen(dialog: HWND) -> bool {
+    unsafe {
+        let _ = SetWindowPos(dialog, None, OFF_SCREEN, OFF_SCREEN, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        let mut at = RECT::default();
+        GetWindowRect(dialog, &mut at).is_ok() && at.left <= OFF_SCREEN / 2
+    }
+}
+
 /// A button that throws something away gets the alert's destructive style (red text on a red tint).
 pub fn destructive(label: &str) -> bool {
     let label = label.trim().to_lowercase().replace(['\u{2019}', '\'', '&'], "");
@@ -250,6 +263,17 @@ fn wrapped(gfx: &Gfx, text: &str, weight: i32, size: f32, width: f32, max_lines:
 impl Alert {
     pub fn new(gfx: &Gfx, found: Found) -> Result<Self> {
         unsafe {
+            // The real dialog is moved far off screen while ours stands in for it. (Hiding it is not enough:
+            // a hidden dialog may ignore the click that answers it.) If it cannot be moved - a program running
+            // as administrator does not take orders from Macify (UIPI), and would not take our answer either -
+            // ours is not shown at all: two dialogs, one of them deaf, was the worst of both.
+            let mut at = RECT::default();
+            let _ = GetWindowRect(found.hwnd, &mut at);
+            let restore = (at.left, at.top);
+            if !found.hwnd.is_invalid() && !hide_off_screen(found.hwnd) {
+                let _ = SetWindowPos(found.hwnd, None, restore.0, restore.1, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                return Err(windows::core::Error::new(windows::Win32::Foundation::E_ACCESSDENIED, "the dialog cannot be moved (another integrity level?); left as it is"));
+            }
             let dpi = macify_winshell::shell::scale();
             // The kit's alert: 260 wide, 20 above and 16 below, 16 at the sides, 14 between the parts;
             // a bold 13 pt title, an 11 pt text, 28 pt pill buttons 6 apart.
@@ -331,14 +355,6 @@ impl Alert {
             // our own pixels stay out of the capture the glass is made from
             let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
             canvas.set_presentation(gfx, 0.94, Vector2::new(0.0, 0.0), Vector2::new(win_w as f32 / 2.0, win_h as f32 / 2.0), 0.0)?;
-            // The real dialog is moved far off screen while ours stands in for it. (Hiding it is not enough:
-            // a hidden dialog may ignore the click that answers it.)
-            let mut at = RECT::default();
-            let _ = GetWindowRect(found.hwnd, &mut at);
-            let restore = (at.left, at.top);
-            if !found.hwnd.is_invalid() {
-                let _ = SetWindowPos(found.hwnd, None, -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-            }
             let _ = ShowWindow(hwnd, SW_SHOW);
             let _ = SetForegroundWindow(hwnd);
             let _ = SetFocus(Some(hwnd));
@@ -420,7 +436,16 @@ impl Alert {
         if let Some(button) = self.found.buttons.get(index)
             && !button.hwnd.is_invalid() {
                 unsafe {
-                    let _ = PostMessageW(Some(button.hwnd), BM_CLICK, WPARAM(0), LPARAM(0));
+                    // What a press of that button sends its dialog: WM_COMMAND with the button's id and
+                    // BN_CLICKED. (BM_CLICK, used before, is ignored by a dialog that is not the active window -
+                    // and the real one, parked off screen, never is: the program got no answer at all.)
+                    let command = WPARAM(((BN_CLICKED as usize) << 16) | (button.id as u16 as usize));
+                    let sent = PostMessageW(Some(self.found.hwnd), WM_COMMAND, command, LPARAM(button.hwnd.0 as isize));
+                    if sent.is_err() {
+                        // the program does not take it: give its own dialog back, where the user can answer it
+                        let _ = SetWindowPos(self.source, None, self.restore.0, self.restore.1, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                        let _ = SetForegroundWindow(self.source);
+                    }
                 }
             }
         self.chosen = Some(index);
@@ -445,6 +470,16 @@ impl Alert {
     }
 
     pub fn tick(&mut self, gfx: &Gfx, capture: &Capture, dt: f32) -> Result<bool> {
+        // Some programs put their dialog back in the middle (or re-show it): a second, real dialog then stood next
+        // to ours. Keep it off screen for as long as ours is up.
+        if !self.answered && self.leaving.is_none() && !self.source.is_invalid() {
+            let mut at = RECT::default();
+            if unsafe { GetWindowRect(self.source, &mut at) }.is_ok() && at.left > OFF_SCREEN / 2 && !hide_off_screen(self.source) {
+                // it will not go: let the user answer the real one and drop ours
+                self.answered = true;
+                self.leave();
+            }
+        }
         if self.probe_ready && self.leaving.is_none() {
             self.probe_ready = false;
             let margin = (MARGIN * self.dpi) as i32;
@@ -689,5 +724,36 @@ mod tests {
         for label in ["Save", "Cancel", "OK", "Deleted items", "Retry", "Сохранить"] {
             assert!(!destructive(label), "{label}");
         }
+    }
+}
+
+#[cfg(test)]
+mod answer_tests {
+    use super::{OFF_SCREEN, hide_off_screen};
+    use windows::{
+        Win32::{Foundation::{HWND, LPARAM, WPARAM}, UI::WindowsAndMessaging::*},
+        core::w,
+    };
+
+    /// Opens a real message box (it flashes for a moment), parks it off screen like the alert does and answers it
+    /// with the WM_COMMAND the alert sends. `cargo test -p macify-notify -- --ignored answer`
+    #[test]
+    #[ignore = "opens a real message box on the desktop"]
+    fn a_parked_message_box_takes_the_answer() {
+        let shown = std::thread::spawn(|| unsafe { MessageBoxW(None, w!("Macify test: this closes by itself."), w!("Macify answer test"), MB_YESNOCANCEL) });
+        let dialog = (0..100)
+            .find_map(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                unsafe { FindWindowW(w!("#32770"), w!("Macify answer test")) }.ok().filter(|hwnd| !hwnd.is_invalid())
+            })
+            .expect("the message box opened");
+        assert!(hide_off_screen(dialog), "parked off screen");
+        let mut at = windows::Win32::Foundation::RECT::default();
+        unsafe { GetWindowRect(dialog, &mut at).unwrap() };
+        assert!(at.left <= OFF_SCREEN / 2);
+        let no = unsafe { GetDlgItem(Some(dialog), IDNO.0) }.unwrap_or(HWND::default());
+        let command = WPARAM(((BN_CLICKED as usize) << 16) | (IDNO.0 as u16 as usize));
+        unsafe { PostMessageW(Some(dialog), WM_COMMAND, command, LPARAM(no.0 as isize)).unwrap() };
+        assert_eq!(shown.join().unwrap(), IDNO, "the program got the button that was pressed");
     }
 }
