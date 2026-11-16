@@ -46,6 +46,8 @@ pub enum Action {
     Settings(&'static str),
     /// Open (or bring forward) the Finder window.
     Finder,
+    /// Choose what the Dock's Finder icon opens: File Explorer (`true`) or Macify's Finder.
+    FinderUsesExplorer(bool),
     /// The dock's Apps button: the Apps view, or the Start menu when that is switched off.
     Apps,
     /// Open Spotlight search.

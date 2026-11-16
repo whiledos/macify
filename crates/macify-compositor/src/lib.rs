@@ -539,6 +539,8 @@ impl App {
         self.restyle();
         let preferences = settings::dock();
         self.dock.apply_settings(preferences)?;
+        // the Finder icon may now gather File Explorer's windows (or give them back)
+        self.dock.sync(&self.gfx, &self.wins)?;
         self.dock.ensure_recents(&self.gfx)?;
         self.bar.refresh(&self.gfx)?; // the clock format may have changed
         self.sync_corner_timer();
@@ -1354,6 +1356,12 @@ impl App {
                     if let Some(open) = FINDER_OPENER.get() {
                         open();
                     }
+                }
+                Action::FinderUsesExplorer(explorer) => {
+                    // saved like any setting: the Settings window follows, and `apply_settings` regroups the Dock
+                    settings::update(|all| {
+                        all.dock.finder_app = if explorer { settings::FinderApp::Explorer } else { settings::FinderApp::Macify };
+                    });
                 }
                 Action::ControlCenter => self.toggle_control(false)?,
                 Action::Sound => self.toggle_control(true)?,

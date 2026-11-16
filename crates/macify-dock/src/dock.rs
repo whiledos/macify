@@ -30,7 +30,7 @@ use windows_numerics::Vector2;
 use crate::fisheye::Fish;
 use crate::tile::{self, Art};
 
-use macify_core::settings::{self, DockSettings};
+use macify_core::settings::{self, DockSettings, FinderApp};
 use macify_glass::{
     engine::{Scene, Shape},
     gfx::{Canvas, Capture, Gfx, Lens, TEXT_FONT, color, rect, live_change, sift},
@@ -239,6 +239,23 @@ fn spring(value: &mut f32, velocity: &mut f32, target: f32, dt: f32) -> bool {
         *value != previous
     } else {
         true
+    }
+}
+
+/// Windows that the Finder icon gathers: Macify's Finder windows, and File Explorer's when the icon opens Explorer.
+fn under_finder(app: &str, explorer: bool) -> bool {
+    app == apps::FINDER_APP || (explorer && apps::is_explorer(app))
+}
+
+/// What a click on an icon with these windows does: open the app, hide its only window when it is in front,
+/// or bring its windows forward.
+fn focus(windows: &[HWND], open: Action) -> Action {
+    let front = unsafe { GetForegroundWindow() };
+    match windows {
+        [] => open,
+        [only] if *only == front => Action::Minimize(vec![front]),
+        [.., last] if windows.contains(&front) => Action::Activate(*last),
+        [first, ..] => Action::Activate(*first),
     }
 }
 
@@ -510,9 +527,10 @@ impl Dock {
 
     pub fn sync(&mut self, gfx: &Gfx, wins: &[Win]) -> Result<()> {
         let ids: Vec<String> = wins.iter().map(|win| apps::key(&win.app)).collect();
+        let explorer = self.settings.finder_app == FinderApp::Explorer;
         let mut changed = false;
         for (win, id) in wins.iter().zip(&ids) {
-            if win.app == apps::FINDER_APP {
+            if under_finder(&win.app, explorer) {
                 continue; // grouped under the Finder icon
             }
             if !self.items.iter().any(|item| item.id == *id) {
@@ -524,13 +542,19 @@ impl Dock {
         let mut moved = false;
         for item in &mut self.items {
             if matches!(item.kind, Kind::Finder) {
-                let open: Vec<HWND> = wins.iter().filter(|win| win.app == apps::FINDER_APP).map(|win| win.hwnd).collect();
+                let open: Vec<HWND> = wins.iter().filter(|win| under_finder(&win.app, explorer)).map(|win| win.hwnd).collect();
                 changed |= open != item.windows;
                 item.windows = open;
                 continue;
             }
             let Kind::App(app) = &mut item.kind else { continue };
-            let mut running = wins.iter().zip(&ids).filter(|(_, id)| **id == item.id).map(|(win, _)| win).peekable();
+            // (a pinned File Explorer keeps its place but not its windows while they belong to the Finder icon)
+            let mut running = wins
+                .iter()
+                .zip(&ids)
+                .filter(|(win, id)| **id == item.id && !under_finder(&win.app, explorer))
+                .map(|(win, _)| win)
+                .peekable();
             if let Some(first) = running.peek()
                 && first.app != *app
             {
@@ -1044,17 +1068,13 @@ impl Dock {
         let Kind::App(app) = &item.kind else {
             return match item.kind {
                 Kind::Start => Some(Action::Apps),
+                // Macify's Finder raises or opens its own window; File Explorer behaves like any app
+                Kind::Finder if self.settings.finder_app == FinderApp::Explorer => Some(focus(&item.windows, Action::Launch(apps::explorer()))),
                 Kind::Finder => Some(Action::Finder),
                 _ => None,
             };
         };
-        let front = unsafe { GetForegroundWindow() };
-        Some(match item.windows.as_slice() {
-            [] => Action::Launch(app.clone()),
-            [only] if *only == front => Action::Minimize(vec![front]),
-            [.., last] if item.windows.contains(&front) => Action::Activate(*last),
-            [first, ..] => Action::Activate(*first),
-        })
+        Some(focus(&item.windows, Action::Launch(app.clone())))
     }
 
     fn menu(&self, index: Option<usize>) -> Menu {
@@ -1088,6 +1108,27 @@ impl Dock {
                     entries.push(Entry::new("Quit", Action::Close(item.windows.clone())));
                 }
             }
+            entries.push(Entry::line());
+            entries.push(Entry::new("Dock Settings…", Action::Settings("dock")));
+        } else if let Some(item) = index.map(|index| &self.items[index])
+            && matches!(item.kind, Kind::Finder)
+        {
+            // the Finder icon: its windows, a new window, and which file manager it stands for
+            x = item.left + item.width / 2.0;
+            lift = (REST + ICON * item.scale) * s;
+            let explorer = self.settings.finder_app == FinderApp::Explorer;
+            for &hwnd in &item.windows {
+                let title: String = apps::title(hwnd).chars().take(48).collect();
+                entries.push(Entry::new(title, Action::Activate(hwnd)));
+            }
+            if !item.windows.is_empty() {
+                entries.push(Entry::line());
+            }
+            entries.push(Entry::new("New Window", if explorer { Action::Launch(apps::explorer()) } else { Action::Finder }));
+            entries.push(Entry::line());
+            entries.push(Entry { label: "Open With".into(), action: None, checked: false });
+            entries.push(Entry { label: "Finder".into(), action: Some(Action::FinderUsesExplorer(false)), checked: !explorer });
+            entries.push(Entry { label: "File Explorer".into(), action: Some(Action::FinderUsesExplorer(true)), checked: explorer });
             entries.push(Entry::line());
             entries.push(Entry::new("Dock Settings…", Action::Settings("dock")));
         } else {

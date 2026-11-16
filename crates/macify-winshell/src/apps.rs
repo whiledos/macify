@@ -240,6 +240,17 @@ pub fn stem(app: &str) -> String {
     Path::new(app).file_stem().map_or(app.into(), |stem| stem.to_string_lossy().into_owned())
 }
 
+/// Windows' File Explorer, as `app_of` names its windows' program.
+pub fn explorer() -> String {
+    let windows = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    format!(r"{windows}\explorer.exe")
+}
+
+/// Whether this program is File Explorer (by path, or by its `Microsoft.Windows.Explorer` app ID).
+pub fn is_explorer(app: &str) -> bool {
+    stem(app).eq_ignore_ascii_case("explorer")
+}
+
 pub fn name(app: &str) -> String {
     if app == FINDER_APP {
         return "Finder".into();
@@ -616,6 +627,16 @@ mod tests {
         assert_eq!(stem(r"shell:AppsFolder\SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"), "SpotifyMusic");
         assert_eq!(stem(r"C:\Program Files\Mozilla Firefox\firefox.exe"), "firefox");
         assert_eq!(stem(r"C:\Windows\explorer.exe"), "explorer");
+    }
+
+    #[test]
+    fn file_explorer_is_recognised() {
+        assert!(is_explorer(r"C:\Windows\explorer.exe"));
+        assert!(is_explorer(r"C:\WINDOWS\Explorer.EXE"));
+        assert!(is_explorer(r"shell:AppsFolder\Microsoft.Windows.Explorer"));
+        assert!(is_explorer(&explorer()));
+        assert!(!is_explorer(r"C:\Program Files\Mozilla Firefox\firefox.exe"));
+        assert!(!is_explorer(r"C:\Tools\explorer-plus.exe"));
     }
 
     // longest first, as `custom_icons` sorts them

@@ -394,6 +394,17 @@ pub enum MinimizeEffect {
     Scale,
 }
 
+/// What the Dock's Finder icon (the first one) opens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FinderApp {
+    /// Macify's own Finder.
+    #[default]
+    Macify,
+    /// Windows' File Explorer; its windows then sit under the Finder icon.
+    Explorer,
+}
+
 /// Tahoe Dock preferences (vexar). Ranges are the ones the dock was built around.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -416,6 +427,7 @@ pub struct DockSettings {
     /// Show recently used apps that are not pinned and not running.
     pub show_recents: bool,
     pub minimize_effect: MinimizeEffect,
+    pub finder_app: FinderApp,
 }
 
 impl Default for DockSettings {
@@ -436,6 +448,7 @@ impl Default for DockSettings {
             autohide: false,
             show_recents: true,
             minimize_effect: MinimizeEffect::Genie,
+            finder_app: FinderApp::Macify,
         }
     }
 }
@@ -907,6 +920,15 @@ mod tests {
         bytes.extend("{ \"dock\": { \"size\": 1.2 } }".encode_utf16().flat_map(|u| u.to_le_bytes()));
         fs::write(&path, bytes).unwrap();
         assert_eq!(Store::open(path, || unreachable!()).get().dock.size, 1.2);
+    }
+
+    #[test]
+    fn the_finder_icon_opens_macify_finder_unless_explorer_is_chosen() {
+        let path = scratch("finder-app");
+        fs::write(&path, r#"{ "dock": { "size": 1.1 } }"#).unwrap();
+        assert_eq!(Store::open(path.clone(), || unreachable!()).get().dock.finder_app, FinderApp::Macify);
+        fs::write(&path, r#"{ "dock": { "finderApp": "explorer" } }"#).unwrap();
+        assert_eq!(Store::open(path, || unreachable!()).get().dock.finder_app, FinderApp::Explorer);
     }
 
     #[test]

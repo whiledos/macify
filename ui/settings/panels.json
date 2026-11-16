@@ -118,7 +118,8 @@
           { "label": "Show indicators for open applications", "path": "dock.indicators", "control": "toggle", "keywords": "dots running" },
           { "label": "Show app names on hover", "path": "dock.labels", "control": "toggle", "keywords": "labels tooltip" },
           { "label": "Automatically hide and show the Dock", "path": "dock.autohide", "control": "toggle", "keywords": "autohide slide edge" },
-          { "label": "Show suggested and recent apps in Dock", "path": "dock.showRecents", "control": "toggle", "keywords": "recent apps" }
+          { "label": "Show suggested and recent apps in Dock", "path": "dock.showRecents", "control": "toggle", "keywords": "recent apps" },
+          { "label": "Finder icon opens", "path": "dock.finderApp", "control": "popup", "options": [["macify", "Finder"], ["explorer", "File Explorer"]], "keywords": "finder explorer file manager" }
         ] },
         { "title": "Advanced", "rows": [
           { "label": "Hover influence range", "path": "dock.hoverRange", "control": "slider", "min": 60, "max": 360, "step": 1, "format": "px", "keywords": "magnification range" },
