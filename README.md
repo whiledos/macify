@@ -1,12 +1,12 @@
 # Macify 1.0
 
-The look of macOS Tahoe on Windows 11, in one program: a Dock with magnification, a menu bar, Control Center,
+The look of macOS Golden Gate on Windows 11, in one program: a Dock with magnification, a menu bar, Control Center,
 Notification Center, Spotlight, Finder, an app switcher, Mission Control, banners and alerts, all on real Liquid
 Glass drawn over the live desktop.
 
 ## Install
 
-Run `Macify_1.0.0_x64-setup.exe`. It installs for the current user (no administrator rights) and:
+Run `Macify-1.0`. It installs for the current user (no administrator rights) and:
 
 - stops a running Macify, if any, so it can be updated in place;
 - installs the SF Pro Text fonts (Medium, Semibold, Bold) for the current user, unless they are already installed;
