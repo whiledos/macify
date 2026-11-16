@@ -403,7 +403,8 @@ impl Dock {
         }
         // Keep the last good icon if a transient Shell call fails, and retry
         // next time rather than remembering a state we have not displayed.
-        let Some(pixels) = apps::recycle_bin_icon(full) else { return Ok(()) };
+        // the installed macOS trash can (its -dark file in the dark theme), else Windows' Recycle Bin
+        let Some(pixels) = apps::recycle_bin_art(full) else { return Ok(()) };
         let icon = tile::bake(gfx, Art::Bare(&pixels))?;
         for item in &mut self.items {
             if matches!(&item.kind, Kind::App(app) if app.eq_ignore_ascii_case(TRASH)) {
@@ -858,6 +859,9 @@ impl Dock {
                     item.icon = icon;
                 }
             }
+            // the trash can has a -dark file of its own too
+            self.recycle_full = None;
+            self.refresh_recycle_bin(gfx)?;
         }
         let mut scene = Scene::new([width, height], dpi, look);
         scene.shapes.push(

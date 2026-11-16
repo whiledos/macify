@@ -222,11 +222,29 @@ unsafe fn take(text: PWSTR) -> String {
     }
 }
 
+/// The program's own name, from its path or its AppUserModelID: `C:\...\firefox.exe` -> `firefox`,
+/// `shell:AppsFolder\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App` -> `WindowsTerminal`,
+/// `shell:AppsFolder\Claude_pzs8sxrjxfjjc!Claude` -> `Claude`. (A plain file stem cut the Terminal's ID at its
+/// last dot and called it "Microsoft".)
+pub fn stem(app: &str) -> String {
+    const APPS: &str = "shell:AppsFolder\\";
+    if let Some(id) = app.get(..APPS.len()).filter(|head| head.eq_ignore_ascii_case(APPS)).map(|_| &app[APPS.len()..]) {
+        let package = id.split('!').next().unwrap_or(id);
+        // the package family name ends in `_<publisher hash>`; its last dotted part is the product
+        let family = package.split('_').next().unwrap_or(package);
+        let product = family.rsplit('.').next().unwrap_or(family);
+        if !product.is_empty() {
+            return product.to_owned();
+        }
+    }
+    Path::new(app).file_stem().map_or(app.into(), |stem| stem.to_string_lossy().into_owned())
+}
+
 pub fn name(app: &str) -> String {
     if app == FINDER_APP {
         return "Finder".into();
     }
-    let stem = || Path::new(app).file_stem().map_or(app.into(), |stem| stem.to_string_lossy().into_owned());
+    let stem = || stem(app);
     unsafe {
         let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem2>(&HSTRING::from(app), None) else {
             return stem();
@@ -272,6 +290,22 @@ fn custom_icons() -> &'static [(String, std::path::PathBuf)] {
     })
 }
 
+/// Programs whose file is not named like the icon sets name them.
+const ALIASES: &[(&str, &str)] = &[("explorer", "file-explorer"), ("windows-explorer", "file-explorer")];
+
+/// Which of the installed icon files (slugs, longest first) belongs to an app with this name and stem (slugs):
+/// an exact name, an alias, then a file name contained in the app's name. `-dark` files are variants of the
+/// others, never an icon of their own.
+fn pick(files: &[&str], named: &str, stem: &str) -> Option<usize> {
+    let base = |file: &str| !file.ends_with("-dark");
+    let alias = ALIASES.iter().find(|(from, _)| *from == named || *from == stem).map(|(_, to)| *to);
+    files
+        .iter()
+        .position(|&file| base(file) && (file == named || file == stem))
+        .or_else(|| alias.and_then(|alias| files.iter().position(|&file| file == alias)))
+        .or_else(|| files.iter().position(|&file| base(file) && file.len() >= 4 && (named.contains(file) || stem.contains(file))))
+}
+
 /// An icon the user chose for this app: by its name or its file's name, exactly or contained in it.
 fn custom_icon(app: &str) -> Option<Pixels> {
     let icons = custom_icons();
@@ -285,14 +319,8 @@ fn custom_icon(app: &str) -> Option<Pixels> {
     let index = match cached {
         Some(index) => index,
         None => {
-            let stem = Path::new(app).file_stem().map(|stem| slug(&stem.to_string_lossy())).unwrap_or_default();
-            let named = slug(&name(app));
-            // (the `-dark` files are variants of the others, never an icon of their own)
-            let base = |file: &String| !file.ends_with("-dark");
-            let found = icons
-                .iter()
-                .position(|(file, _)| base(file) && (*file == named || *file == stem))
-                .or_else(|| icons.iter().position(|(file, _)| base(file) && file.len() >= 4 && (named.contains(file.as_str()) || stem.contains(file.as_str()))));
+            let files: Vec<&str> = icons.iter().map(|(file, _)| file.as_str()).collect();
+            let found = pick(&files, &slug(&name(app)), &slug(&stem(app)));
             if let Ok(mut map) = CHOSEN.lock() {
                 map.get_or_insert_with(Default::default).insert(app.to_owned(), found);
             }
@@ -345,11 +373,7 @@ pub fn icon(app: &str) -> Option<Pixels> {
     }
     if app.eq_ignore_ascii_case(TRASH) {
         let full = recycle_bin_full();
-        // a macOS-style trash can, empty or full, if the user installed one
-        if let Some(chosen) = custom_named(if full == Some(true) { "trash-full" } else { "trash" }) {
-            return Some(chosen);
-        }
-        return full.and_then(recycle_bin_icon);
+        return custom_trash(full == Some(true)).or_else(|| full.and_then(recycle_bin_icon));
     }
     if let Some(chosen) = custom_icon(app) {
         return Some(chosen);
@@ -412,6 +436,22 @@ pub fn recycle_bin_full() -> Option<bool> {
     // A null root queries every drive. A failed query is unknown, not empty.
     unsafe { SHQueryRecycleBinW(None, &mut info).ok()?; }
     Some(info.i64NumItems > 0)
+}
+
+/// A macOS-style trash can the user installed (`trash`, `trash-full`, and their `-dark` files in the dark theme).
+fn custom_trash(full: bool) -> Option<Pixels> {
+    let base = if full { "trash-full" } else { "trash" };
+    if DARK.load(std::sync::atomic::Ordering::Relaxed)
+        && let Some(dark) = custom_named(&format!("{base}-dark"))
+    {
+        return Some(dark);
+    }
+    custom_named(base)
+}
+
+/// The Dock's trash can: the installed one if there is one, else Windows' own Recycle Bin icon.
+pub fn recycle_bin_art(full: bool) -> Option<Pixels> {
+    custom_trash(full).or_else(|| recycle_bin_icon(full))
 }
 
 pub fn recycle_bin_icon(full: bool) -> Option<Pixels> {
@@ -563,4 +603,37 @@ pub fn save_recents(recents: &[String]) -> std::io::Result<()> {
     let dir = folder();
     std::fs::create_dir_all(&dir)?;
     std::fs::write(dir.join("recents.txt"), recents.join("\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn store_apps_are_named_by_their_product_not_their_publisher() {
+        assert_eq!(stem(r"shell:AppsFolder\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"), "WindowsTerminal");
+        assert_eq!(stem(r"shell:appsfolder\Claude_pzs8sxrjxfjjc!Claude"), "Claude");
+        assert_eq!(stem(r"shell:AppsFolder\SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"), "SpotifyMusic");
+        assert_eq!(stem(r"C:\Program Files\Mozilla Firefox\firefox.exe"), "firefox");
+        assert_eq!(stem(r"C:\Windows\explorer.exe"), "explorer");
+    }
+
+    // longest first, as `custom_icons` sorts them
+    const FILES: &[&str] = &["file-explorer-dark", "file-explorer", "terminal-dark", "firefox-dark", "terminal", "firefox", "discord", "claude"];
+
+    fn picked(app: &str, name: &str) -> Option<&'static str> {
+        pick(FILES, &slug(name), &slug(&stem(app))).map(|index| FILES[index])
+    }
+
+    #[test]
+    fn the_pinned_apps_find_their_icons() {
+        assert_eq!(picked(r"shell:AppsFolder\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "Terminal"), Some("terminal"));
+        // without a display name (the shell lookup failed) the product name still finds it
+        assert_eq!(picked(r"shell:AppsFolder\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "WindowsTerminal"), Some("terminal"));
+        assert_eq!(picked(r"C:\Windows\explorer.exe", "Windows Explorer"), Some("file-explorer"));
+        assert_eq!(picked(r"C:\Windows\explorer.exe", "explorer"), Some("file-explorer"));
+        assert_eq!(picked(r"C:\Program Files\Mozilla Firefox\firefox.exe", "Firefox"), Some("firefox"));
+        assert_eq!(picked(r"shell:AppsFolder\Claude_pzs8sxrjxfjjc!Claude", "Claude"), Some("claude"));
+        assert_eq!(picked(r"C:\Tools\notes.exe", "Notes"), None);
+    }
 }
