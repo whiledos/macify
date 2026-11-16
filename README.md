@@ -1,12 +1,13 @@
-# Macify 1.0
+# Macify
 
-The look of macOS Golden Gate on Windows 11, in one program: a Dock with magnification, a menu bar, Control Center,
-Notification Center, Spotlight, Finder, an app switcher, Mission Control, banners and alerts, all on real Liquid
-Glass drawn over the live desktop.
+The look of macOS 27 Golden Gate on Windows 11, in one program: a Dock with magnification, a menu bar, Control
+Center, Notification Center, Spotlight, Finder, an app switcher, Mission Control, banners and alerts, all on real
+Liquid Glass drawn over the live desktop.
 
 ## Install
 
-Run `Macify-1.0`. It installs for the current user (no administrator rights) and:
+Download the setup from [Releases](https://git.whiledo.xyz/whileAI/macify/releases): the file is called
+`Macify-X.X` (for example `Macify-1.0.exe`). It installs for the current user (no administrator rights) and:
 
 - stops a running Macify, if any, so it can be updated in place;
 - installs the SF Pro Text fonts (Medium, Semibold, Bold) for the current user, unless they are already installed;
@@ -28,7 +29,7 @@ cargo build --profile quick -p macify -p macify-guard
 ```
 
 `scripts\build-run.bat` builds, updates the installed copy and starts it; `scripts\test-all.bat` runs the Rust and UI
-tests. The setup:
+tests. The setup (`target\release\bundle\nsis\Macify-X.X.exe`):
 
 ```bash
 cargo install tauri-cli --version "^2" --locked
@@ -38,7 +39,4 @@ cargo install tauri-cli --version "^2" --locked
 powershell -File tools\build-installer.ps1 -Fonts <folder with SF-Pro-Text-*.otf>
 ```
 
-## Notes
-
-`PLAN.md` is the plan and the honest status of every part (in Russian); `CREDITS.md` lists whose work Macify builds
-on. The SF Pro fonts and the macOS icons are Apple's: this repository is private and they are for personal use.
+See `CREDITS.md` for whose work Macify builds on.

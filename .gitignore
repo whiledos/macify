@@ -20,3 +20,6 @@ ui/**/dist/
 app/src-tauri/binaries/
 # SF Pro fonts copied in by tools/build-installer.ps1 (Apple's, not redistributed from this repository)
 app/src-tauri/fonts/
+
+# The working plan and status notes stay local
+PLAN.md

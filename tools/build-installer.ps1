@@ -29,4 +29,10 @@ try {
 } finally {
     Pop-Location
 }
-Get-ChildItem target/release/bundle/nsis/*.exe | ForEach-Object { Write-Host "Setup: $($_.FullName)" }
+# The setup is published as Macify-<major>.<minor>.exe (Macify-1.0.exe), not Tauri's Macify_1.0.0_x64-setup.exe.
+$version = (Get-Content app/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+$short = ($version -split '\.')[0..1] -join '.'
+$built = Get-ChildItem "target/release/bundle/nsis/Macify_${version}_x64-setup.exe"
+$named = Join-Path $built.DirectoryName "Macify-$short.exe"
+Move-Item $built.FullName $named -Force
+Write-Host "Setup: $named"
