@@ -4,17 +4,19 @@ Macify is built on other people's work.
 
 ## Tahoe Dock — vexar
 
-The native dock, menu bar, popup menus, Control Center, Genie minimize/restore, screenshot mode, tray host and the
-first glass shader. Moved, with changes, into `crates/macify-winshell`, `macify-glass`, `macify-dock`,
-`macify-menubar` and `macify-compositor`.
+vexar's Tahoe Dock gave Macify its base: the native dock, menu bar, popup menus, Control Center, Genie
+minimize/restore, screenshot mode, tray host and the first glass shader. That base was first modified, then reworked
+completely; what is in `crates/macify-winshell`, `macify-glass`, `macify-dock`, `macify-menubar` and
+`macify-compositor` today grew out of it.
 
 *Licence:* upstream ships an MIT licence only for `dock/companion` and says that it does not extend to the rest of
 the dock. Written permission from vexar is needed before this code is published anywhere.
 
 ## Islet — vexar
 
-The Dynamic Island. `ui/island` is the original frontend (taken from `Islet.exe`); `crates/macify-island` is the
-backend reconstructed from it. Same licence status as above.
+The base of the Dynamic Island: `ui/island` started as Islet's frontend (taken from `Islet.exe`) and
+`crates/macify-island` as a backend reconstructed from it; both were modified and later reworked. Same licence
+status as above.
 
 ## MacOS Minimize Animation 3.2.1 — Abdullah Masood
 
