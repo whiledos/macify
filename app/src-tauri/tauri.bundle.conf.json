@@ -7,6 +7,7 @@
     "publisher": "whileAI",
     "shortDescription": "Macify: macOS Tahoe look for Windows 11",
     "externalBin": ["binaries/macify-guard"],
+    "resources": { "fonts/*.otf": "fonts/" },
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper" },
       "nsis": {

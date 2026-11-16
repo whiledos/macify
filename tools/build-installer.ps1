@@ -1,14 +1,32 @@
-# Builds the NSIS installer: release guard as a sidecar next to macify.exe, then the Tauri bundle.
-# Needs the Tauri CLI:  cargo install tauri-cli --version "^2"
-# Not yet run end to end (see PLAN.md, phase 11).
+# Builds the Macify setup (NSIS): the release guard as a sidecar next to macify.exe, the SF Pro Text fonts the setup
+# installs when they are missing, then the Tauri bundle. Output: target/release/bundle/nsis/Macify_<version>_x64-setup.exe
+# Needs the Tauri CLI:  cargo install tauri-cli --version "^2" --locked
+# -Fonts: a folder with SF-Pro-Text-{Medium,Semibold,Bold}.otf (Apple's fonts are not kept in this repository).
+param(
+    [string]$Fonts = (Join-Path $env:USERPROFILE 'Desktop\projects\islet-mod\src-frontend\fonts')
+)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 
 cargo build --release -p macify-guard
+if ($LASTEXITCODE -ne 0) { throw 'guard build failed' }
 $bin = 'app/src-tauri/binaries'
 New-Item -ItemType Directory -Force $bin | Out-Null
 Copy-Item target/release/macify-guard.exe "$bin/macify-guard-x86_64-pc-windows-msvc.exe" -Force
 
-Set-Location app/src-tauri
-cargo tauri build --config tauri.bundle.conf.json
-Write-Host 'Installer: target/release/bundle/nsis'
+$dest = 'app/src-tauri/fonts'
+New-Item -ItemType Directory -Force $dest | Out-Null
+foreach ($face in 'Medium', 'Semibold', 'Bold') {
+    $file = Join-Path $Fonts "SF-Pro-Text-$face.otf"
+    if (-not (Test-Path $file)) { throw "missing font: $file (pass -Fonts <folder>)" }
+    Copy-Item $file $dest -Force
+}
+
+Push-Location app/src-tauri
+try {
+    cargo tauri build --config tauri.bundle.conf.json
+    if ($LASTEXITCODE -ne 0) { throw 'tauri build failed' }
+} finally {
+    Pop-Location
+}
+Get-ChildItem target/release/bundle/nsis/*.exe | ForEach-Object { Write-Host "Setup: $($_.FullName)" }

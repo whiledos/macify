@@ -18,3 +18,5 @@ ui/**/dist/
 .claude/
 
 app/src-tauri/binaries/
+# SF Pro fonts copied in by tools/build-installer.ps1 (Apple's, not redistributed from this repository)
+app/src-tauri/fonts/
