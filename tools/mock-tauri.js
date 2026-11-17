@@ -5,7 +5,7 @@
     general: { openAtLogin: false, language: "auto", interfaceSounds: true, replaceSystemNotifications: true },
     appearance: { mode: "dark", liquidGlass: 0, accentColor: "#7f9db9", syncWindowsTheme: false },
     accessibility: { reduceTransparency: false, increaseContrast: false },
-    dock: { size: 1, magnification: 1.7, hoverRange: 170, spacing: 14, frost: 0.1, labels: true, indicators: true, bounce: true, reducedMotion: false, windowEffects: true, windowEffectMs: 380 },
+    dock: { size: 1, magnification: 1.7, hoverRange: 170, spacing: 14, frost: 0.1, labels: true, indicators: true, bounce: true, reducedMotion: false, windowEffects: true, windowEffectMs: 380, magnificationEnabled: true, autohide: false, showRecents: true, minimizeEffect: "genie", finderApp: "macify" },
     island: { hideIdle: false, hidePopup: true, showCalls: true, showInFullscreen: false, glow: true, explicitBadge: true, compactStyle: "inline" },
     spotlight: { enabled: true, hotkey: "altSpace", searchFiles: true, clipboardHistory: false, appsView: true },
     finder: { defaultView: "list", newWindow: "home", showHidden: false, showExtensions: true, foldersOnTop: true, showPathBar: false, showStatusBar: false, showTagsInSidebar: true, iconSize: 1 },
@@ -25,7 +25,7 @@
     },
     settings_reset: ({ section }) => { settings[section] = structuredClone(defaults[section]); emit("settings:all", settings); return settings; },
     system_info: () => ({ device: "DESKTOP-MACIFY", os: "Windows 11 Pro 25H2 (build 26200)", cpu: "AMD Ryzen 7 7800X3D", gpu: "NVIDIA GeForce RTX 4070", memory: "32 GB", uptime: "3 h 5 min" }),
-    app_info: () => ({ name: "Macify", version: "0.1.0" }),
+    app_info: () => ({ name: "Macify", version: "1.0.2" }),
     center_history: () => {
       // a fixed moment, like the real history: the list does not change between polls
       const now = (globalThis.__mockNow ??= Math.floor(Date.now() / 1000));
@@ -37,6 +37,7 @@
     },
     center_clear: () => {}, center_hide: () => {}, center_notes_get: () => "Buy milk\nCall Alex", center_notes_set: () => {},
     finder_icon: () => null,
+    finder_open_terminal: () => {},
     glass_set_regions: ({ regions }) => { window.__glassRegions = regions; },
   };
   window.__TAURI_MOCK__ = { handlers, emit, settings: () => settings };
@@ -46,8 +47,9 @@
     window: { getCurrentWindow: () => ({ close() {}, minimize() {}, toggleMaximize() {}, startDragging() {}, setTitle(t) { document.title = t; return Promise.resolve(); } }) },
   };
   const style = document.createElement("style");
-  style.textContent = `html { background: linear-gradient(135deg, #2b4a6b, #6d4b8c 60%, #c07a5a); }
-    [data-glass] { backdrop-filter: blur(22px) saturate(1.5); background-color: rgba(120,120,128,0.22); }
+  // a stand-in desktop with some shapes, so the glass has something to show
+  style.textContent = `html { background: radial-gradient(circle at 12% 30%, #f0a35b 0 9%, transparent 9.5%), radial-gradient(circle at 18% 78%, #4fb3ff 0 12%, transparent 12.5%), linear-gradient(135deg, #2b4a6b, #6d4b8c 60%, #c07a5a); }
+    [data-glass] { backdrop-filter: blur(14px) saturate(1.5); }
     .slider .thumb { background-color: rgba(255,255,255,0.55); }`;
   document.head.append(style);
 })();

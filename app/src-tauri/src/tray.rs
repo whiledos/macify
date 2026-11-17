@@ -164,7 +164,7 @@ pub fn open_settings(app: &AppHandle, panel: Option<&str>) {
         match built {
             Ok(window) => {
                 if let Ok(hwnd) = window.hwnd() {
-                    macify_winshell::apps::mark_own(hwnd, false);
+                    macify_winshell::apps::mark_settings(hwnd);
                 }
             }
             Err(error) => macify_core::log::error(format!("could not open Settings: {error}")),

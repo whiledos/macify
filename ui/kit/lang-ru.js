@@ -66,3 +66,31 @@ export const ru = {
   "Dynamic Island based on Islet by vexar.": "Dynamic Island основан на Islet от vexar.",
   "Liquid Glass: own shader. Minimize animation behaviour after Abdullah Masood’s Minimize Animation.": "Liquid Glass: собственный шейдер. Поведение анимации сворачивания — по Minimize Animation Абдуллы Масуда.",
 };
+
+// Settings 1.0.3: the categories, panel descriptions and About texts of the redesigned window.
+Object.assign(ru, {
+  "Apps": "Приложения",
+  "Notifications & Sounds": "Уведомления и звуки",
+  "Windows & Tiling": "Окна и мозаика",
+  "About Macify": "О Macify",
+  "Size and Magnification": "Размер и увеличение",
+  "Behaviour": "Поведение",
+  "Minimizing": "Сворачивание",
+  "No results for": "Ничего не найдено:",
+  "Back": "Назад",
+  "Forward": "Вперёд",
+  "Startup and the language of the Macify windows.": "Запуск и язык окон Macify.",
+  "Light or dark, the accent colour and how clear Liquid Glass is.": "Светлое или тёмное оформление, цвет акцента и прозрачность Liquid Glass.",
+  "Banners for the notifications of other programs, and interface sounds.": "Баннеры для уведомлений других программ и звуки интерфейса.",
+  "Less motion, less transparency, more contrast.": "Меньше движения, меньше прозрачности, больше контраста.",
+  "The Dock: its size, magnification, how windows minimize into it, and what its icons open.": "Dock: размер, увеличение, как в него сворачиваются окна и что открывают его значки.",
+  "The clock at the right of the menu bar.": "Часы справа в строке меню.",
+  "Music, calls and volume in a living island at the top of the screen.": "Музыка, звонки и громкость в живом острове вверху экрана.",
+  "Tile windows by dragging them to the edges and corners of the screen.": "Раскладывайте окна, перетаскивая их к краям и углам экрана.",
+  "What happens when the pointer rests in a corner of the screen.": "Что происходит, когда указатель задерживается в углу экрана.",
+  "Alt+Tab through your apps, macOS style.": "Alt+Tab между приложениями в стиле macOS.",
+  "How Finder windows open, look and show your files.": "Как окна Finder открываются, выглядят и показывают файлы.",
+  "Search apps, files and actions, and open the Apps view.": "Поиск приложений, файлов и действий, и вид «Приложения».",
+  "Built on vexar’s Tahoe Dock and Islet, since reworked completely.": "Основано на Tahoe Dock и Islet от vexar, с тех пор полностью переделано.",
+  "Liquid Glass and the Dock’s magnification follow macOS 27.2.1. Design by Apple.": "Liquid Glass и увеличение Dock повторяют macOS 27.2.1. Дизайн — Apple.",
+});

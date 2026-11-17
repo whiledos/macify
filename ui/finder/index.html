@@ -6,41 +6,60 @@
   <title>Finder</title>
   <link rel="stylesheet" href="../kit/kit.css">
   <link rel="stylesheet" href="../kit/motion.css">
+  <link rel="stylesheet" href="../kit/window.css">
   <link rel="stylesheet" href="finder.css">
 </head>
 <body>
-    <div class="window">
-    <div id="lights" data-tauri-drag-region>
-      <button id="side-toggle" class="plain glass" title="Hide Sidebar"></button>
-    </div>
-    <aside class="sidebar" data-tauri-drag-region>
+  <!-- the window colour, with a hole where the sidebar's real glass is (kit.glass) -->
+  <div id="glass-cutout"></div>
+  <div class="window tahoe" id="window">
+    <!-- the sidebar floats inside the window and is the compositor's Liquid Glass: the desktop shows through it -->
+    <aside class="sidebar" id="sidebar" data-glass data-frost="0.45" data-adapt="0">
+      <div class="side-head" data-tauri-drag-region>
+        <div id="lights"></div>
+      </div>
       <nav id="side"></nav>
     </aside>
-    <main class="content">
+    <main class="content" id="content">
       <header class="toolbar" data-tauri-drag-region>
-        <div class="pill navs glass">
+        <div id="lights-slot"></div>
+        <button id="side-toggle" class="tb-btn round" data-lg title="Hide Sidebar"></button>
+        <div class="pill navs" data-lg>
           <button id="back" title="Back" disabled></button>
-          <i class="bar"></i>
           <button id="fwd" title="Forward" disabled></button>
         </div>
-        <div id="title" class="title" data-tauri-drag-region></div>
-        <div class="pill acts glass">
-          <button id="act-new" title="New Folder"></button>
-          <button id="act-trash" title="Move to Trash"></button>
-          <button id="act-dup" title="Duplicate"></button>
-          <button id="act-tag" title="Tags"></button>
+        <div class="title-wrap" data-tauri-drag-region>
+          <button id="title" class="title" title="Click to type a path (Ctrl+L)"></button>
+          <input id="path" class="path-field" data-lg type="text" spellcheck="false" autocomplete="off" hidden>
         </div>
-        <div class="pill one glass">
+        <div class="seg views" data-lg role="group" aria-label="View">
+          <button data-view="icons" title="Icons (Ctrl+1)"></button>
+          <button data-view="list" title="List (Ctrl+2)"></button>
+          <button data-view="columns" title="Columns (Ctrl+3)"></button>
+          <button data-view="gallery" title="Gallery (Ctrl+4)"></button>
+        </div>
+        <div class="pill acts" data-lg>
           <button id="act-opts" title="Sort and Group"></button>
+          <button id="act-new" title="New Folder (Ctrl+Shift+N)"></button>
+          <button id="act-tag" title="Tags"></button>
+          <button id="act-trash" title="Move to Trash (Delete)"></button>
+          <button id="act-more" title="More"></button>
         </div>
-        <label class="search glass"><input id="search" type="search" placeholder="Search" autocomplete="off" spellcheck="false"></label>
+        <button id="preview-toggle" class="tb-btn round" data-lg title="Show Preview (Ctrl+Shift+P)"></button>
+        <label class="search" data-lg><input id="search" type="search" placeholder="Search" autocomplete="off" spellcheck="false"></label>
       </header>
       <div id="tabs" class="tabs" hidden role="tablist"></div>
       <div class="pane">
         <div id="stage" class="stage" tabindex="0"></div>
-        <div id="pathbar" class="pathbar"></div>
-        <div id="status" class="status"></div>
+        <aside id="preview" class="preview" hidden></aside>
       </div>
+      <footer class="foot">
+        <div id="pathbar" class="pathbar"></div>
+        <div class="statusline">
+          <div id="status" class="status"></div>
+          <div id="zoom" class="zoom" hidden></div>
+        </div>
+      </footer>
     </main>
   </div>
   <div id="overlay"></div>

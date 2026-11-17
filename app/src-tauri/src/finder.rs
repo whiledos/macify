@@ -265,6 +265,28 @@ pub fn finder_reveal(path: String) {
     ops::reveal(Path::new(&path));
 }
 
+/// A terminal in this folder: Windows Terminal when it is installed, PowerShell in a console otherwise.
+#[tauri::command]
+pub fn finder_open_terminal(path: String) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+    let folder = Path::new(&path);
+    if !folder.is_dir() {
+        return Err(format!("“{path}” is not a folder"));
+    }
+    if Command::new("wt.exe").arg("-d").arg(folder).current_dir(folder).spawn().is_ok() {
+        return Ok(());
+    }
+    Command::new("powershell.exe")
+        .arg("-NoExit")
+        .current_dir(folder)
+        .creation_flags(CREATE_NEW_CONSOLE)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("could not open a terminal: {error}"))
+}
+
 #[tauri::command]
 pub async fn finder_rename(window: WebviewWindow, path: String, name: String) -> Result<String, String> {
     let hwnd = owner(&window);

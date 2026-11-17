@@ -66,6 +66,36 @@
 /* a menu, popover or alert: thicker frost */
 .glass.thick { background: var(--menu-fill); -webkit-backdrop-filter: blur(40px) saturate(1.8); backdrop-filter: blur(40px) saturate(1.8); }
 
+/* ---- Liquid Glass inside a window (kit/liquid.js bends what is under it) ----------------------------------
+   The body is nearly clear; the rim is the recipe's two lights: the key light from the upper left (strong) and
+   the fill light from the opposite side (weaker), a 1 px band inset by 1 px; a soft shadow lifts it off the page. */
+:root {
+  --lg-tint: rgba(255, 255, 255, 0.34);
+  --lg-key: rgba(255, 255, 255, 0.95);
+  --lg-fill: rgba(255, 255, 255, 0.5);
+  --lg-edge: rgba(0, 0, 0, 0.06);
+  --lg-shadow: 0 6px 18px rgba(0, 0, 0, 0.1), 0 1px 3px rgba(0, 0, 0, 0.06);
+  --lg-press: rgba(0, 0, 0, 0.07);
+}
+:root[data-theme="dark"] {
+  --lg-tint: rgba(120, 120, 128, 0.16);
+  --lg-key: rgba(255, 255, 255, 0.42);
+  --lg-fill: rgba(255, 255, 255, 0.16);
+  --lg-edge: rgba(0, 0, 0, 0.35);
+  --lg-shadow: 0 6px 18px rgba(0, 0, 0, 0.28), 0 1px 3px rgba(0, 0, 0, 0.25);
+  --lg-press: rgba(255, 255, 255, 0.1);
+}
+.lg { position: relative; isolation: isolate; background: var(--lg-tint); box-shadow: 0 0 0 0.5px var(--lg-edge), var(--lg-shadow); }
+.lg::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 2; padding: 1px;
+  background: linear-gradient(150deg, var(--lg-key), transparent 32%, transparent 62%, var(--lg-fill));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+.lg > * { position: relative; z-index: 1; }
+/* Reduce Transparency: a matte capsule */
+:root[data-reduce-transparency] .lg { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; background: var(--cap-fill); }
+
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; }
 button, input, select { font: inherit; color: inherit; }

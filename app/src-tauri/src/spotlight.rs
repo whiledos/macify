@@ -344,7 +344,8 @@ fn register() {
         let _ = UnregisterHotKey(None, HOTKEY_ID);
     }
     let prefs = settings::get().spotlight;
-    if !prefs.enabled {
+    // a fullscreen game (or video) in front keeps its keys: the shortcut is given back until it leaves
+    if !prefs.enabled || macify_compositor::fullscreen_in_front() {
         return;
     }
     if try_register(prefs.hotkey) {
@@ -379,13 +380,20 @@ pub fn start(app: &AppHandle) {
             let mut message = MSG::default();
             while GetMessageW(&mut message, None, 0, 0).as_bool() {
                 match message.message {
-                    WM_HOTKEY => toggle(&handle, "search"),
+                    WM_HOTKEY if !macify_compositor::fullscreen_in_front() => toggle(&handle, "search"),
                     WM_REREAD => register(),
                     _ => {}
                 }
             }
         })
         .ok();
+    // A fullscreen program came or went: let go of the shortcut, or take it again.
+    macify_compositor::on_fullscreen(|_| {
+        let thread = HOTKEY_THREAD.load(Ordering::Acquire);
+        if thread != 0 {
+            let _ = unsafe { PostThreadMessageW(thread, WM_REREAD, Default::default(), Default::default()) };
+        }
+    });
     // Settings changes: new key, on/off, clipboard recording.
     let last = Mutex::new(settings::get().spotlight);
     settings::global().subscribe(move |now| {

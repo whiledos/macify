@@ -3,20 +3,34 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Macify Settings</title>
+  <title>Settings</title>
   <link rel="stylesheet" href="../kit/kit.css">
   <link rel="stylesheet" href="../kit/motion.css">
+  <link rel="stylesheet" href="../kit/window.css">
   <link rel="stylesheet" href="settings.css">
 </head>
 <body>
-    <div class="window">
-    <aside class="sidebar" data-tauri-drag-region>
-      <div id="lights" data-tauri-drag-region></div>
-      <input id="search" type="search" placeholder="Search" autocomplete="off" spellcheck="false">
+  <!-- the window colour, with a hole where the sidebar's real glass is (kit.glass) -->
+  <div id="glass-cutout"></div>
+  <div class="window tahoe" id="window">
+    <!-- the sidebar floats inside the window and is the compositor's Liquid Glass -->
+    <aside class="sidebar" id="sidebar" data-glass data-frost="0.45" data-adapt="0">
+      <div class="side-head" data-tauri-drag-region><div id="lights"></div></div>
+      <label class="side-search">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/></svg>
+        <input id="search" type="search" placeholder="Search" autocomplete="off" spellcheck="false">
+      </label>
       <nav id="nav"></nav>
     </aside>
-    <main class="content">
-      <header class="head" data-tauri-drag-region><h1 id="title" data-tauri-drag-region></h1></header>
+    <main class="content" id="content">
+      <header class="toolbar" data-tauri-drag-region>
+        <div id="lights-slot"></div>
+        <div class="pill navs" data-lg>
+          <button id="back" title="Back" disabled></button>
+          <button id="fwd" title="Forward" disabled></button>
+        </div>
+        <h1 id="title" class="tb-title" data-tauri-drag-region></h1>
+      </header>
       <div id="panel" class="panel"></div>
     </main>
   </div>

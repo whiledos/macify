@@ -10,13 +10,15 @@ use std::{fs, io, path::PathBuf, sync::Mutex};
 use serde::{Deserialize, Serialize};
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, FILETIME, LPARAM},
+        Foundation::{CloseHandle, FILETIME, HWND, LPARAM, RECT, WPARAM},
+        Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
         System::Threading::{GetCurrentProcessId, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
         UI::{
-            Shell::{ABM_SETSTATE, APPBARDATA, SHAppBarMessage},
+            Shell::{ABM_GETTASKBARPOS, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage},
             WindowsAndMessaging::{
-                ANIMATIONINFO, FindWindowExW, FindWindowW, SPI_SETANIMATION, SW_SHOWNOACTIVATE, ShowWindow,
-                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+                ANIMATIONINFO, FindWindowExW, FindWindowW, GetWindowRect, HWND_BROADCAST, SPI_SETANIMATION, SPI_SETWORKAREA,
+                SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+                SendNotifyMessageW, SetWindowPos, ShowWindow, SystemParametersInfoW, WM_SETTINGCHANGE,
             },
         },
     },
@@ -146,6 +148,42 @@ pub fn forget_min_animate() {
     Log::system().forget(&Undo::MinAnimate { value: 0 });
 }
 
+/// Give the taskbar `appbar_state` (an `ABS_*` value) and, when that state does not auto-hide, put every
+/// taskbar back in its place. Windows 11 switches auto-hide off but leaves a bar that had slid away where it
+/// was, off the screen edge, until the pointer touches it: the taskbar looked gone after Macify quit, and a
+/// Macify started over a slid-away bar had a work area that did not match it.
+pub fn settle_taskbar(tray: HWND, appbar_state: u32) {
+    unsafe {
+        let mut data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: tray, lParam: LPARAM(appbar_state as isize), ..Default::default() };
+        SHAppBarMessage(ABM_SETSTATE, &mut data);
+        if appbar_state & ABS_AUTOHIDE != 0 {
+            return;
+        }
+        // the main bar: where the shell says it belongs
+        let mut place = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: tray, ..Default::default() };
+        if SHAppBarMessage(ABM_GETTASKBARPOS, &mut place) != 0 && !tray.is_invalid() {
+            let r = place.rc;
+            let _ = SetWindowPos(tray, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW);
+        }
+        // the bars of the other monitors: at the bottom edge of their monitor, as tall as they are
+        let mut last = None;
+        while let Ok(bar) = FindWindowExW(None, last, w!("Shell_SecondaryTrayWnd"), None) {
+            last = Some(bar);
+            let mut rect = RECT::default();
+            let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if GetWindowRect(bar, &mut rect).is_ok() && GetMonitorInfoW(MonitorFromWindow(bar, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
+                let tall = rect.bottom - rect.top;
+                let screen = info.rcMonitor;
+                if tall > 0 && rect.top > screen.bottom - tall {
+                    let _ = SetWindowPos(bar, None, screen.left, screen.bottom - tall, screen.right - screen.left, tall, SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW);
+                }
+            }
+        }
+        // every window learns the work area again (posted: a hung window must not hold this up)
+        let _ = SendNotifyMessageW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(SPI_SETWORKAREA.0 as usize), LPARAM(0));
+    }
+}
+
 /// Put the system back as described by `journal`. Safe to run more than once.
 pub fn apply(journal: &Journal) {
     for entry in &journal.entries {
@@ -164,13 +202,7 @@ fn undo(entry: &Undo) {
                         last = Some(bar);
                     }
                 }
-                let mut data = APPBARDATA {
-                    cbSize: size_of::<APPBARDATA>() as u32,
-                    hWnd: FindWindowW(w!("Shell_TrayWnd"), None).unwrap_or_default(),
-                    lParam: LPARAM(appbar_state as isize),
-                    ..Default::default()
-                };
-                SHAppBarMessage(ABM_SETSTATE, &mut data);
+                settle_taskbar(FindWindowW(w!("Shell_TrayWnd"), None).unwrap_or_default(), appbar_state);
             }
             Undo::MinAnimate { value } => {
                 let mut info = ANIMATIONINFO { cbSize: size_of::<ANIMATIONINFO>() as u32, iMinAnimate: value };

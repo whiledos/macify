@@ -405,7 +405,7 @@ impl Genie {
                 let _ = DwmUnregisterThumbnail(thumbnail);
             }
             if flight.hide && !matches!(flight.stage, Stage::Flying) {
-                let _ = ShowWindow(flight.window, SW_MINIMIZE);
+                let _ = ShowWindowAsync(flight.window, SW_MINIMIZE);
             }
         }
         if let (false, Stage::Flying, Some(image)) = (flight.opening, &flight.stage, flight.image) {
@@ -441,7 +441,7 @@ impl Genie {
                             let _ = DwmUnregisterThumbnail(thumbnail);
                         }
                         if flight.hide {
-                            let _ = ShowWindow(flight.window, SW_MINIMIZE);
+                            let _ = ShowWindowAsync(flight.window, SW_MINIMIZE);
                         }
                     }
                     flight.began = Instant::now();
@@ -484,7 +484,7 @@ impl Drop for Genie {
                     let _ = DwmUnregisterThumbnail(thumbnail);
                 }
                 if flight.hide && !matches!(flight.stage, Stage::Flying) {
-                    let _ = ShowWindow(flight.window, SW_MINIMIZE);
+                    let _ = ShowWindowAsync(flight.window, SW_MINIMIZE);
                 }
             }
             let _ = SystemParametersInfoW(

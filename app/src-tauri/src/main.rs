@@ -186,6 +186,7 @@ fn run() -> Result<(), String> {
             finder::finder_info,
             finder::finder_open,
             finder::finder_reveal,
+            finder::finder_open_terminal,
             finder::finder_rename,
             finder::finder_new_folder,
             finder::finder_copy,

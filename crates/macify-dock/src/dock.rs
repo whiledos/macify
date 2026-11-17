@@ -1070,11 +1070,13 @@ impl Dock {
                 Kind::Start => Some(Action::Apps),
                 // Macify's Finder raises or opens its own window; File Explorer behaves like any app
                 Kind::Finder if self.settings.finder_app == FinderApp::Explorer => Some(focus(&item.windows, Action::Launch(apps::explorer()))),
-                Kind::Finder => Some(Action::Finder),
+                // like any app: a click shows the windows, or hides the only one when it is in front
+                Kind::Finder => Some(focus(&item.windows, Action::Finder)),
                 _ => None,
             };
         };
-        Some(focus(&item.windows, Action::Launch(app.clone())))
+        let open = if app == apps::SETTINGS_APP { Action::Settings("general") } else { Action::Launch(app.clone()) };
+        Some(focus(&item.windows, open))
     }
 
     fn menu(&self, index: Option<usize>) -> Menu {
@@ -1099,7 +1101,11 @@ impl Dock {
                 entries.push(Entry::new("Empty Recycle Bin", Action::EmptyTrash));
             } else {
                 let kept = self.pins.iter().any(|pin| apps::key(pin) == item.id);
-                entries.push(Entry::new("New Window", Action::Launch(app.clone())));
+                if app == apps::SETTINGS_APP {
+                    entries.push(Entry::new("Open Settings", Action::Settings("general")));
+                } else {
+                    entries.push(Entry::new("New Window", Action::Launch(app.clone())));
+                }
                 entries.push(Entry::new(
                     if kept { "Remove from Dock" } else { "Keep in Dock" },
                     Action::Keep(app.clone(), !kept),

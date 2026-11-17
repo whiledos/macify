@@ -1,6 +1,7 @@
 // Finder window: state, navigation, selection, file operations, keyboard, drag and drop.
 // The disk and the shell are reached through the `finder_*` commands (macify-files).
 import * as kit from "../kit/kit.js";
+import { liquidAll } from "../kit/liquid.js";
 import { History } from "./history.js";
 import { baseName, fmtDate, fmtSize, joinPath, plural, samePath, shownName, stemLength } from "./format.js";
 import { attach, glyph, setInvoke } from "./icons.js";
@@ -40,8 +41,47 @@ const S = {
   galleryToken: 0,
   folded: new Set(),
   sideHidden: false,
+  // kept between windows (localStorage, see `remember`): the preview pane, folders pinned to the sidebar,
+  // recently visited folders, and the view each folder was last shown in
+  previewOn: false,
+  pins: [],
+  recents: [],
+  views: {},
+  editingPath: false,
 };
 let seq = 0;
+
+// ---- what this Finder remembers -----------------------------------------------------------------------
+const STORE = "macify.finder.v1";
+function recall() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORE) || "{}");
+    S.previewOn = !!saved.previewOn;
+    S.sideHidden = !!saved.sideHidden;
+    S.pins = Array.isArray(saved.pins) ? saved.pins.filter((p) => typeof p === "string") : [];
+    S.recents = Array.isArray(saved.recents) ? saved.recents.filter((p) => typeof p === "string") : [];
+    S.views = saved.views && typeof saved.views === "object" ? saved.views : {};
+    S.folded = new Set(Array.isArray(saved.folded) ? saved.folded : []);
+  } catch (_) { /* a private or broken store: start fresh */ }
+}
+function remember() {
+  try {
+    localStorage.setItem(STORE, JSON.stringify({ previewOn: S.previewOn, sideHidden: S.sideHidden, pins: S.pins, recents: S.recents, views: S.views, folded: [...S.folded] }));
+  } catch (_) { /* not kept: fine */ }
+}
+const folderKey = (path) => (path || "").replace(/[\\/]+$/, "").toLowerCase();
+function noteVisit(path) {
+  if (!path || path.startsWith("shell:")) return;
+  S.recents = [path, ...S.recents.filter((p) => folderKey(p) !== folderKey(path))].slice(0, 6);
+  remember();
+}
+function noteView(t) {
+  if (t.mode !== "folder" || !t.path) return;
+  S.views[folderKey(t.path)] = t.view;
+  const keys = Object.keys(S.views);
+  if (keys.length > 400) for (const key of keys.slice(0, keys.length - 400)) delete S.views[key];
+  remember();
+}
 const ql = new QuickLook(invoke);
 
 const tab = () => S.tabs[S.at];
@@ -138,8 +178,12 @@ async function go(path, { record = true } = {}) {
   if (record) t.history.visit(path);
   t.fresh = true;
   Object.assign(t, { path, root: path, mode: "folder", tag: null, query: "", trail: [], colPreview: null, scroll: 0, focus: null, anchor: null, open: new Set(), kids: new Map() });
+  // a folder opens in the view it was last seen in
+  const known = S.views[folderKey(path)];
+  if (known && renderers[known]) t.view = known;
   t.selection = new Set();
   $("search").value = "";
+  noteVisit(path);
   await load(t);
 }
 
@@ -246,6 +290,8 @@ function selectionChanged() {
   else {
     for (const el of $("stage").querySelectorAll(".item")) el.classList.toggle("sel", t.selection.has(el.dataset.path));
     renderFooter(t);
+    renderToolbar(t);
+    renderPreview(t);
   }
   const entry = focused();
   if (ql.isOpen && entry) ql.show(entry);
@@ -567,12 +613,33 @@ function viewMenu() {
 
 const shellMenu = (paths) => invoke("finder_shell_menu", { items: paths }).catch(toast);
 
+async function copyPaths(paths) {
+  if (!paths.length) return;
+  try { await navigator.clipboard.writeText(paths.join("\r\n")); toast(paths.length === 1 ? "Path copied" : `${paths.length} paths copied`); } catch (error) { toast(`Could not copy: ${error}`); }
+}
+const openTerminal = (path) => path && invoke("finder_open_terminal", { path }).catch(toast);
+const pinned = (path) => S.pins.some((p) => folderKey(p) === folderKey(path));
+function pin(path) {
+  if (!path || pinned(path) || S.places.favorites.some((p) => folderKey(p.path) === folderKey(path))) return;
+  S.pins.push(path);
+  remember();
+  renderSide();
+  toast(`\u201c${baseName(path) || path}\u201d added to the sidebar`);
+}
+function unpin(path) {
+  S.pins = S.pins.filter((p) => folderKey(p) !== folderKey(path));
+  remember();
+  renderSide();
+}
+
 function itemMenu() {
   const items = selected();
   const one = items.length === 1 ? items[0] : null;
   const folder = inFolder();
   return [
     one ? { label: "Open", action: () => open(one) } : { label: `Open ${plural(items.length, "item")}`, action: () => items.filter((e) => !e.isDir).forEach(open) },
+    one?.isDir ? { label: "Open in New Tab", shortcut: "Middle-click", action: () => newTab(one.path) } : null,
+    one?.isDir ? { label: "Open in New Window", action: () => invoke("finder_open_window", { path: one.path }) } : null,
     { label: one ? `Quick Look \u201c${one.name}\u201d` : `Quick Look ${plural(items.length, "item")}`, shortcut: "Space", action: toggleQuickLook },
     { separator: true },
     { label: "Get Info", shortcut: "Ctrl+I", action: () => items.slice(0, 1).forEach(showInfo) },
@@ -585,9 +652,12 @@ function itemMenu() {
     { separator: true },
     tagDots(items),
     { separator: true },
+    { label: items.length > 1 ? "Copy Paths" : "Copy Path", shortcut: "Ctrl+Alt+C", action: () => copyPaths(items.map((e) => e.path)) },
+    one?.isDir ? { label: "Open in Terminal", shortcut: "Ctrl+Alt+T", action: () => openTerminal(one.path) } : null,
+    one?.isDir && !pinned(one.path) ? { label: "Add to Sidebar", action: () => pin(one.path) } : null,
     { label: "Show in Explorer", action: () => invoke("finder_reveal", { path: items[0].path }) },
     { label: "Show more options", action: () => shellMenu(items.map((e) => e.path)) },
-  ];
+  ].filter(Boolean);
 }
 
 function backgroundMenu() {
@@ -599,8 +669,28 @@ function backgroundMenu() {
     ...viewMenu(),
     { separator: true },
     { label: "Get Info", shortcut: "Ctrl+I", disabled: !folder, action: () => folder && showInfo({ path: folder, name: baseName(folder), isDir: true }) },
+    { label: "Copy Path", shortcut: "Ctrl+Alt+C", disabled: !folder, action: () => copyPaths([folder]) },
+    { label: "Open in Terminal", shortcut: "Ctrl+Alt+T", disabled: !folder, action: () => openTerminal(folder) },
+    { label: S.previewOn ? "Hide Preview" : "Show Preview", shortcut: "Ctrl+Shift+P", action: togglePreview },
+    { separator: true },
     { label: "Show more options", disabled: !folder, action: () => folder && shellMenu([folder]) },
   ];
+}
+
+// the menu of a sidebar row
+function placeMenu(path, custom) {
+  const real = path && !path.startsWith("shell:");
+  return [
+    { label: "Open", action: () => (path.startsWith("shell:") ? invoke("finder_open", { path }) : go(path)) },
+    real ? { label: "Open in New Tab", action: () => newTab(path) } : null,
+    real ? { label: "Open in New Window", action: () => invoke("finder_open_window", { path }) } : null,
+    { separator: true },
+    real ? { label: "Copy Path", action: () => copyPaths([path]) } : null,
+    real ? { label: "Open in Terminal", action: () => openTerminal(path) } : null,
+    real ? { label: "Show in Explorer", action: () => invoke("finder_reveal", { path }) } : null,
+    custom ? { separator: true } : null,
+    custom ? { label: "Remove from Sidebar", action: () => unpin(path) } : null,
+  ].filter(Boolean);
 }
 
 // ---- stage events (delegated) -----------------------------------------------------------------------
@@ -622,7 +712,14 @@ function wireStage() {
   });
   stage.addEventListener("dblclick", (e) => {
     const entry = entryOf(itemOf(e));
-    if (entry && !S.renaming) open(entry);
+    if (!entry || S.renaming) return;
+    if (entry.isDir && (e.ctrlKey || e.metaKey)) newTab(entry.path); // Ctrl+double-click: a new tab
+    else open(entry);
+  });
+  // the middle button opens a folder in a new tab, as in a browser
+  stage.addEventListener("auxclick", (e) => {
+    const entry = entryOf(itemOf(e));
+    if (e.button === 1 && entry?.isDir) { e.preventDefault(); newTab(entry.path); }
   });
   stage.addEventListener("contextmenu", (e) => {
     e.preventDefault();
@@ -708,19 +805,109 @@ function titleOf(t) {
 function renderToolbar(t) {
   $("back").disabled = !t.history.canBack;
   $("fwd").disabled = !t.history.canForward;
-  $("title").replaceChildren(h("span", { textContent: titleOf(t) }));
-  document.body.classList.toggle("no-side", S.sideHidden);
+  if (!S.editingPath) $("title").replaceChildren(h("span", { textContent: titleOf(t) }), t.mode === "folder" && t.path ? h("span", { className: "chev" }, glyph("chevron", 10)) : null);
+  setSidebar(S.sideHidden);
+  for (const b of document.querySelectorAll(".seg.views button")) b.setAttribute("aria-pressed", String(b.dataset.view === t.view));
+  $("preview-toggle").setAttribute("aria-pressed", String(S.previewOn));
+  $("preview-toggle").dataset.tip = S.previewOn ? "Hide Preview (Ctrl+Shift+P)" : "Show Preview (Ctrl+Shift+P)";
   $("act-trash").disabled = !t.selection.size;
-  $("act-dup").disabled = !t.selection.size;
   $("act-tag").disabled = !t.selection.size;
   $("act-new").disabled = !(t.mode === "folder" && t.path);
   $("search").disabled = !t.path && t.mode === "folder";
-  $("search").placeholder = t.mode === "search" || t.path ? "Search" : "";
+  $("search").placeholder = t.mode === "search" || t.path ? `Search ${t.path ? `“${titleOf({ ...t, mode: "folder" })}”` : ""}`.trim() : "";
+}
+
+// The sidebar slides away and back; the traffic lights move into the toolbar while it is hidden, and the
+// sidebar's glass follows it frame by frame.
+let sideShown = null;
+function setSidebar(hidden) {
+  if (sideShown === !hidden) return;
+  sideShown = !hidden;
+  $("window").classList.toggle("no-side", hidden);
+  const lights = document.querySelector(".lights");
+  if (lights) (hidden ? $("lights-slot") : $("lights")).append(lights);
+  $("side-toggle").dataset.tip = hidden ? "Show Sidebar" : "Hide Sidebar";
+  kit.glass.follow(460);
+}
+
+// The title is the folder's name; a click (or Ctrl+L) turns it into a field for typing a path.
+function editPath() {
+  const t = tab();
+  if (S.editingPath) return;
+  S.editingPath = true;
+  const field = $("path");
+  $("title").hidden = true;
+  field.hidden = false;
+  field.value = t.mode === "folder" ? t.path : t.root || "";
+  field.focus();
+  field.select();
+  kit.glass.sync();
+}
+function endPathEdit() {
+  S.editingPath = false;
+  $("path").hidden = true;
+  $("title").hidden = false;
+  renderToolbar(tab());
+}
+async function submitPath() {
+  const path = $("path").value.trim().replace(/^["']|["']$/g, "");
+  endPathEdit();
+  if (path && !samePath(path, tab().path)) await go(path);
+  $("stage").focus();
+}
+
+function togglePreview() {
+  S.previewOn = !S.previewOn;
+  remember();
+  renderToolbar(tab());
+  renderPreview(tab());
+}
+
+// The preview pane (View > Show Preview): what is selected, bigger, with its details and the usual actions.
+let previewToken = 0;
+async function renderPreview(t) {
+  const pane = $("preview");
+  pane.hidden = !S.previewOn;
+  if (pane.hidden) { pane.replaceChildren(); return; }
+  const chosen = selected();
+  const token = ++previewToken;
+  if (chosen.length !== 1) {
+    const entries = t.listing?.entries ?? [];
+    const bytes = chosen.filter((e) => !e.isDir).reduce((sum, e) => sum + e.size, 0);
+    pane.replaceChildren(h("div", { className: "pv-empty", textContent: chosen.length > 1 ? `${plural(chosen.length, "item")} selected${bytes ? `\n${fmtSize(bytes)}` : ""}` : entries.length ? "Select an item to see it here" : "" }));
+    return;
+  }
+  const e = chosen[0];
+  const pic = h("div", { className: "pv-pic" });
+  const fallback = h("img", { className: "ql-icon", alt: "", draggable: false });
+  attach(fallback, e, 256, true);
+  pic.append(fallback);
+  const info = h("dl", { className: "pv-info" });
+  const rows = [["Kind", e.kind], e.isDir ? null : ["Size", fmtSize(e.size)], ["Modified", fmtDate(e.modified)], e.created ? ["Created", fmtDate(e.created)] : null, ["Where", parentOf(e.path)]].filter(Boolean);
+  info.append(...rows.flatMap(([k, v]) => [h("dt", { textContent: k }), h("dd", { textContent: v })]));
+  const actions = h("div", { className: "pv-actions" },
+    h("button", { className: "push", textContent: "Open", onclick: () => open(e) }),
+    h("button", { className: "push", textContent: e.isDir ? "New Tab" : "Quick Look", onclick: () => (e.isDir ? newTab(e.path) : toggleQuickLook()) }));
+  pane.replaceChildren(pic, h("div", { className: "pv-name", textContent: e.name }), h("div", { className: "pv-kind", textContent: e.kind }), info, actions);
+  // the real preview, when there is one: a picture, or the first lines of a text
+  if (e.isDir) {
+    invoke("finder_info", { path: e.path }).then((more) => {
+      if (token !== previewToken || more?.items == null) return;
+      info.prepend(h("dt", { textContent: "Contains" }), h("dd", { textContent: plural(more.items, "item") }));
+    }).catch(() => {});
+    return;
+  }
+  let preview = null;
+  try { preview = await invoke("finder_preview", { path: e.path }); } catch (_) {}
+  if (token !== previewToken || !preview) return;
+  if (preview.kind === "text") pic.replaceChildren(h("pre", { className: "ql-text", textContent: (preview.text || "").split("\n").slice(0, 30).join("\n") }));
+  else if (preview.kind === "image" && preview.url) pic.replaceChildren(h("img", { src: preview.url, alt: "", draggable: false }));
 }
 
 function renderTabs() {
   const bar = $("tabs");
   bar.hidden = S.tabs.length < 2;
+  $("content").classList.toggle("has-tabs", !bar.hidden);
   if (bar.hidden) { bar.replaceChildren(); return; }
   bar.replaceChildren(
     ...S.tabs.map((t, i) => {
@@ -737,8 +924,9 @@ function renderSide() {
   const nav = $("side");
   const row = (place, extra = {}) => {
     const active = t.mode === "folder" && samePath(t.path, place.path);
-    const button = h("button", { className: `side-item ${active ? "on" : ""}`, onclick: () => (place.path === TRASH ? invoke("finder_open", { path: TRASH }) : go(place.path)) },
+    const button = h("button", { className: `side-item ${active ? "on" : ""}`, onclick: (e) => (place.path === TRASH ? invoke("finder_open", { path: TRASH }) : e.ctrlKey ? newTab(place.path) : go(place.path)) },
       glyph(place.icon, 16), h("span", { className: "label", textContent: place.name }));
+    button.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); showMenu(e.clientX, e.clientY, placeMenu(place.path, !!extra.pinned)); });
     if (place.total) {
       const used = Math.max(0, Math.min(1, 1 - place.free / place.total));
       const bar = h("i", { className: "bar" }, h("b"));
@@ -751,16 +939,34 @@ function renderSide() {
     return button;
   };
   // a section header with a chevron that folds the section, as in the macOS sidebar
-  const section = (title, rows) => {
-    if (!rows.length) return [];
+  const section = (title, rows, onHead) => {
+    if (!rows.length && !onHead) return [];
     const folded = S.folded.has(title);
-    const head = h("button", { className: `side-title ${folded ? "folded" : ""}`, onclick: () => { if (S.folded.has(title)) S.folded.delete(title); else S.folded.add(title); renderSide(); kit.glass.sync(); } },
+    const head = h("button", { className: `side-title ${folded ? "folded" : ""}`, onclick: () => { if (S.folded.has(title)) S.folded.delete(title); else S.folded.add(title); remember(); renderSide(); kit.glass.sync(); } },
       h("span", { textContent: title }), h("span", { className: "fold" }, glyph("chevron", 10)));
+    onHead?.(head);
     return folded ? [head] : [head, ...rows];
   };
+  // a folder dragged onto "Favorites" is pinned there
+  const pinTarget = (head) => {
+    head.addEventListener("dragover", (e) => { if (S.dragging?.length) { e.preventDefault(); e.dataTransfer.dropEffect = "link"; head.classList.add("drop"); } });
+    head.addEventListener("dragleave", () => head.classList.remove("drop"));
+    head.addEventListener("drop", (e) => {
+      head.classList.remove("drop");
+      if (!S.dragging) return;
+      e.preventDefault();
+      for (const path of S.dragging) if (find(path)?.isDir) pin(path);
+    });
+  };
   const thisPc = { name: "This PC", path: "", icon: "desktop" };
+  const pins = S.pins.map((path) => row({ name: baseName(path) || path, path, icon: "folder" }, { pinned: "1" }));
+  const recents = S.recents
+    .filter((path) => !S.places.favorites.some((p) => samePath(p.path, path)) && !pinned(path))
+    .slice(0, 5)
+    .map((path) => row({ name: baseName(path) || driveName(path) || path, path, icon: "clock" }));
   nav.replaceChildren(
-    ...section("Favorites", S.places.favorites.map((p) => row(p))),
+    ...section("Favorites", [...S.places.favorites.map((p) => row(p)), ...pins], pinTarget),
+    ...section("Recents", recents),
     ...section("Locations", [row(thisPc), ...S.places.locations.map((p) => row(p))]),
     ...(S.settings.finder.showTagsInSidebar
       ? section("Tags", S.tags.map((tag) => {
@@ -805,8 +1011,22 @@ function renderFooter(t) {
     }));
   }
   bar.scrollLeft = bar.scrollWidth; // a long path shows its end
+  // the icon size, right where the icons are (Icons and Gallery)
+  const zoom = $("zoom");
+  zoom.hidden = t.view !== "icons" && t.view !== "gallery";
+  if (!zoom.hidden && !zoom.firstChild) {
+    const slider = h("input", { type: "range", min: 0.6, max: 1.8, step: 0.05, title: "Icon size" });
+    slider.addEventListener("input", () => {
+      const host = $("stage");
+      host.style.setProperty("--tile", `${Math.round(64 * Number(slider.value))}px`);
+    });
+    slider.addEventListener("change", () => invoke("settings_set", { path: "finder.iconSize", value: Number(slider.value) }));
+    zoom.append(glyph("icons", 11), slider, glyph("icons", 15));
+  }
+  if (!zoom.hidden) zoom.querySelector("input").value = S.settings.finder.iconSize;
   const status = $("status");
   status.hidden = !S.settings.finder.showStatusBar;
+  $("content").querySelector(".statusline").hidden = status.hidden && zoom.hidden;
   if (status.hidden) return;
   if (chosen.length) {
     const bytes = chosen.filter((e) => !e.isDir).reduce((sum, e) => sum + e.size, 0);
@@ -826,6 +1046,7 @@ function render() {
   renderSide();
   renderStage(t);
   renderFooter(t);
+  renderPreview(t);
   win.setTitle(`${titleOf(t)}`).catch(() => {});
   kit.glass.sync();
 }
@@ -862,6 +1083,7 @@ async function setView(view) {
   closeQuickLook();
   t.view = view;
   t.fresh = true;
+  noteView(t);
   if (view === "columns") {
     const entry = focused();
     t.trail = entry && t.listing?.entries.some((e) => e.path === entry.path) ? [entry.path] : [];
@@ -918,13 +1140,28 @@ function onKey(e) {
       else if (e.key === "Enter") { e.preventDefault(); clearTimeout(searchTimer); runSearch(); }
       else if (e.key === "ArrowDown") { e.preventDefault(); $("stage").focus(); }
     }
+    if (e.target.id === "path") {
+      if (e.key === "Escape") { e.preventDefault(); endPathEdit(); $("stage").focus(); }
+      else if (e.key === "Enter") { e.preventDefault(); submitPath(); }
+    }
     return;
   }
   const key = e.key;
   const t = tab();
   const handled = (fn) => { e.preventDefault(); fn(); };
+  // the places of the Go menu: Desktop, Documents, Downloads, Home
+  const goPlace = (icon) => { const place = S.places.favorites.find((p) => p.icon === icon); if (place) go(place.path); };
+  if (ctrl && e.shiftKey && key.toLowerCase() === "d") return handled(() => goPlace("desktop"));
+  if (ctrl && e.shiftKey && key.toLowerCase() === "o") return handled(() => goPlace("documents"));
+  if (ctrl && e.shiftKey && key.toLowerCase() === "l") return handled(() => goPlace("downloads"));
+  if (ctrl && e.shiftKey && key.toLowerCase() === "h") return handled(() => goPlace("home"));
+  if (ctrl && e.shiftKey && key.toLowerCase() === "p") return handled(togglePreview);
+  if (ctrl && e.shiftKey && key.toLowerCase() === "s") return handled(() => { S.sideHidden = !S.sideHidden; remember(); renderToolbar(t); });
+  if (ctrl && e.altKey && key.toLowerCase() === "c") return handled(() => copyPaths(selected().length ? selectedPaths() : [inFolder()].filter(Boolean)));
+  if (ctrl && e.altKey && key.toLowerCase() === "t") return handled(() => openTerminal(selected().length === 1 && focused()?.isDir ? focused().path : inFolder()));
+  if (ctrl && !e.shiftKey && key.toLowerCase() === "l") return handled(editPath);
   if (ctrl && e.shiftKey && key.toLowerCase() === "n") return handled(newFolder);
-  if (ctrl && e.shiftKey && key.toLowerCase() === "g") return handled(goToSheet);
+  if (ctrl && e.shiftKey && key.toLowerCase() === "g") return handled(editPath);
   if (ctrl && e.shiftKey && key === ".") return handled(() => invoke("settings_set", { path: "finder.showHidden", value: !S.settings.finder.showHidden }));
   if (ctrl && key.toLowerCase() === "n") return handled(() => invoke("finder_open_window", { path: t.path || null }));
   if (ctrl && key.toLowerCase() === "t") return handled(() => newTab());
@@ -975,6 +1212,7 @@ function applyTheme() {
   document.documentElement.dataset.theme = mode === "dark" || (mode === "auto" && dark.matches) ? "dark" : "light";
   document.documentElement.style.setProperty("--accent", S.settings.appearance.accentColor);
   document.documentElement.toggleAttribute("data-reduce-motion", !!S.settings.dock.reducedMotion);
+  document.documentElement.toggleAttribute("data-reduce-transparency", !!S.settings.accessibility?.reduceTransparency);
 }
 
 let listingPrefs = "";
@@ -991,39 +1229,52 @@ function onSettings(next) {
 
 function buildChrome() {
   $("lights").prepend(kit.trafficLights({ close: () => kit.closeWindow(win), minimize: () => win.minimize(), zoom: () => win.toggleMaximize() }));
-  $("back").append(glyph("back", 16));
-  $("fwd").append(glyph("forward", 16));
+  $("back").append(glyph("back", 17));
+  $("fwd").append(glyph("forward", 17));
   $("back").onclick = back;
   $("fwd").onclick = forward;
+  // the views, always in reach
+  for (const b of document.querySelectorAll(".seg.views button")) {
+    b.append(glyph(b.dataset.view, 16));
+    b.onclick = () => setView(b.dataset.view);
+  }
   // the actions capsule, as in the macOS toolbar
-  $("act-new").append(glyph("folderplus", 18));
-  $("act-trash").append(glyph("trashcan", 18));
-  $("act-dup").append(glyph("archive", 18));
-  $("act-tag").append(glyph("tag", 18));
-  $("act-opts").append(glyph("sliders", 18));
+  $("act-opts").append(glyph("sliders", 17));
+  $("act-new").append(glyph("folderplus", 17));
+  $("act-tag").append(glyph("tag", 17));
+  $("act-trash").append(glyph("trashcan", 17));
+  $("act-more").append(glyph("ellipsis", 17));
   $("act-new").onclick = newFolder;
   $("act-trash").onclick = trash;
-  $("act-dup").onclick = duplicate;
-  $("act-tag").onclick = () => {
-    const items = selected();
-    const r = $("act-tag").getBoundingClientRect();
-    if (items.length) showMenu(r.left, r.bottom + 6, [tagDots(items)]);
-  };
-  $("act-opts").onclick = () => { const r = $("act-opts").getBoundingClientRect(); showMenu(Math.min(r.left, innerWidth - 240), r.bottom + 6, viewMenu()); };
-  $("side-toggle").append(glyph("sidebar", 18));
-  $("side-toggle").onclick = () => { S.sideHidden = !S.sideHidden; render(); };
+  const below = (id) => { const r = $(id).getBoundingClientRect(); return [Math.min(r.left, innerWidth - 250), r.bottom + 8]; };
+  $("act-tag").onclick = () => { const items = selected(); if (items.length) showMenu(...below("act-tag"), [tagDots(items)]); };
+  $("act-opts").onclick = () => showMenu(...below("act-opts"), viewMenu());
+  $("act-more").onclick = () => showMenu(...below("act-more"), selected().length ? itemMenu() : backgroundMenu());
+  $("preview-toggle").append(glyph("inspector", 17));
+  $("preview-toggle").onclick = togglePreview;
+  $("side-toggle").append(glyph("sidebar", 17));
+  $("side-toggle").onclick = () => { S.sideHidden = !S.sideHidden; remember(); renderToolbar(tab()); };
+  $("title").onclick = editPath;
+  $("path").addEventListener("blur", () => { if (S.editingPath) endPathEdit(); });
   $("search").addEventListener("input", onSearchInput);
   $("search").before(glyph("search", 14));
+  // the toolbar's capsules are Liquid Glass that bends the list scrolling under them
+  liquidAll(document);
 }
 
 async function start() {
+  recall();
   S.settings = await invoke("settings_get");
   listingPrefs = prefsOf(S.settings);
   applyTheme();
   const [places, tags, path] = await Promise.all([invoke("finder_places"), invoke("finder_tags"), invoke("finder_start")]);
   S.places = places;
   S.tags = tags;
-  S.tabs.push(makeTab(path));
+  const first = makeTab(path);
+  const known = S.views[folderKey(path)];
+  if (known && renderers[known]) first.view = known;
+  S.tabs.push(first);
+  noteVisit(path);
   buildChrome();
   wireStage();
   addEventListener("keydown", onKey);

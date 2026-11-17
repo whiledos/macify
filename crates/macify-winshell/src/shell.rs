@@ -248,9 +248,8 @@ pub fn restore_taskbar() {
     crate::reserve::stop(std::time::Duration::from_millis(1500));
     show_taskbar(true);
     if RESTORE_TASKBAR_STATE.swap(false, Ordering::AcqRel) {
-        let mut data = tray();
-        data.lParam = LPARAM(ORIGINAL_TASKBAR_STATE.load(Ordering::Acquire) as isize);
-        unsafe { SHAppBarMessage(ABM_SETSTATE, &mut data) };
+        // the original state, and the bar back in its place if it does not auto-hide
+        macify_core::rollback::settle_taskbar(taskbar().unwrap_or_default(), ORIGINAL_TASKBAR_STATE.load(Ordering::Acquire));
         macify_core::rollback::forget_taskbar();
     }
 }
@@ -268,6 +267,12 @@ impl Taskbar {
         unsafe {
             let mut data = tray();
             let state = SHAppBarMessage(ABM_GETSTATE, &mut data) as u32;
+            // A bar that does not auto-hide but sits off the screen edge (left there by an earlier exit) is put
+            // back first, so the work area Macify starts from is the real one; no need to hover over it first.
+            if state & ABS_AUTOHIDE == 0 {
+                show_taskbar(true);
+                macify_core::rollback::settle_taskbar(data.hWnd, state);
+            }
             let hook = SetWinEventHook(
                 EVENT_OBJECT_SHOW,
                 EVENT_OBJECT_SHOW,

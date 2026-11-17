@@ -12,7 +12,7 @@ use std::{
     process::Command,
     sync::{
         Mutex,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc,
     },
     thread::{self, JoinHandle},
@@ -146,6 +146,28 @@ static FINDER_OPENER: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sy
 /// Register what the dock's Finder icon does: the app opens (or raises) its Finder window.
 pub fn set_finder_opener(open: impl Fn() + Send + Sync + 'static) {
     let _ = FINDER_OPENER.set(Box::new(open));
+}
+
+static FULLSCREEN: AtomicBool = AtomicBool::new(false);
+static FULLSCREEN_LISTENER: std::sync::OnceLock<Box<dyn Fn(bool) + Send + Sync>> = std::sync::OnceLock::new();
+
+/// Whether a fullscreen program (a game, a video, a presentation) is in front: the dock and the menu bar are
+/// away then, and global shortcuts should leave the keys to that program.
+pub fn fullscreen_in_front() -> bool {
+    FULLSCREEN.load(Ordering::Relaxed)
+}
+
+/// Be told when a fullscreen program comes to the front or goes (Spotlight lets go of its shortcut then).
+pub fn on_fullscreen(listener: impl Fn(bool) + Send + Sync + 'static) {
+    let _ = FULLSCREEN_LISTENER.set(Box::new(listener));
+}
+
+fn announce_fullscreen(fullscreen: bool) {
+    if FULLSCREEN.swap(fullscreen, Ordering::Relaxed) != fullscreen
+        && let Some(listener) = FULLSCREEN_LISTENER.get()
+    {
+        listener(fullscreen);
+    }
 }
 
 /// The compositor thread, for messages from other threads. 0 while it is not running.
@@ -909,10 +931,12 @@ impl App {
             if covering && !self.fullscreen && (!capture_mode::is_active() || capture_mode::manual_active()) {
                 self.fullscreen = true;
                 self.fullscreen_polled = true;
+                announce_fullscreen(true);
                 log::info(format!("dock and bar hidden: a fullscreen program is in front (notification state busy: {})", busy()));
                 self.set_visible(false)?;
             } else if !covering && self.fullscreen_polled {
                 self.fullscreen_polled = false;
+                announce_fullscreen(false);
                 if self.fullscreen {
                     self.fullscreen = false;
                     log::info("dock and bar back: no fullscreen program any more".to_string());
@@ -1145,6 +1169,7 @@ impl App {
             WM_APPBAR if wparam.0 as u32 == ABN_FULLSCREENAPP => {
                 let visible = lparam.0 == 0;
                 self.fullscreen = !visible;
+                announce_fullscreen(!visible);
                 // A snipping overlay can be fullscreen too. Keep the dock in
                 // the screenshot, then reconcile the last shell state on resume.
                 if visible || !capture_mode::is_active() || capture_mode::manual_active() {
@@ -1271,6 +1296,8 @@ impl App {
                         apps::activate(hwnd);
                     }
                 }
+                Action::Launch(app) if app == apps::SETTINGS_APP => self.run(Action::Settings("general"))?,
+                Action::Launch(app) if app == apps::FINDER_APP => self.run(Action::Finder)?,
                 Action::Launch(app) => {
                     apps::open(&app);
                     self.dock.bounce(&app);
@@ -1285,12 +1312,12 @@ impl App {
                 Action::Minimize(wins) => {
                     for hwnd in wins {
                         if self.capture.is_none() || !self.genie.minimize(&self.dock, hwnd)? {
-                            let _ = ShowWindow(hwnd, SW_MINIMIZE);
+                            apps::minimize(hwnd);
                         }
                     }
                 }
                 Action::Zoom(hwnd) => {
-                    let _ = ShowWindow(hwnd, if IsZoomed(hwnd).as_bool() { SW_RESTORE } else { SW_MAXIMIZE });
+                    let _ = ShowWindowAsync(hwnd, if IsZoomed(hwnd).as_bool() { SW_RESTORE } else { SW_MAXIMIZE });
                 }
                 Action::Keys(keys) => shell::press(keys),
                 Action::MissionControl => self.open_mission(None),

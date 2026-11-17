@@ -46,6 +46,10 @@ pub const TRASH: &str = "shell:RecycleBinFolder";
 /// The "app" of Finder windows: the dock groups them under its Finder icon.
 pub const FINDER_APP: &str = "macify:finder";
 
+/// The "app" of the Settings window: an app of its own in the Dock and the App Switcher (the settings icon,
+/// "Settings"), like System Settings on a Mac, instead of a second Macify.
+pub const SETTINGS_APP: &str = "macify:settings";
+
 /// Marks a window of this process as a real document window: the dock, Alt+Tab, Mission Control and
 /// the minimize effect see it like any other app window. `finder` windows go under the Finder icon.
 pub fn mark_own(hwnd: HWND, finder: bool) {
@@ -54,7 +58,14 @@ pub fn mark_own(hwnd: HWND, finder: bool) {
     }
 }
 
-/// 0 = not one of ours, 1 = Finder window, 2 = other document window (Settings, ...).
+/// Marks the Settings window: a document window of the `SETTINGS_APP`.
+pub fn mark_settings(hwnd: HWND) {
+    unsafe {
+        let _ = SetPropW(hwnd, w!("Macify.Window"), Some(HANDLE(3 as *mut _)));
+    }
+}
+
+/// 0 = not one of ours, 1 = Finder window, 2 = other document window, 3 = Settings.
 /// Reading a property sends no message, so it is safe across our own threads.
 fn own_kind(hwnd: HWND) -> usize {
     unsafe { GetPropW(hwnd, w!("Macify.Window")).0 as usize }
@@ -132,8 +143,10 @@ fn known() -> MutexGuard<'static, HashMap<(isize, u32), String>> {
 
 pub fn app_of(hwnd: HWND) -> Option<String> {
     unsafe {
-        if own_kind(hwnd) == 1 {
-            return Some(FINDER_APP.to_owned());
+        match own_kind(hwnd) {
+            1 => return Some(FINDER_APP.to_owned()),
+            3 => return Some(SETTINGS_APP.to_owned()),
+            _ => {}
         }
         let mut pid = 0;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
@@ -254,6 +267,9 @@ pub fn is_explorer(app: &str) -> bool {
 pub fn name(app: &str) -> String {
     if app == FINDER_APP {
         return "Finder".into();
+    }
+    if app == SETTINGS_APP {
+        return "Settings".into();
     }
     let stem = || stem(app);
     unsafe {
@@ -381,6 +397,10 @@ fn png_pixels(path: &std::path::Path) -> Option<Pixels> {
 pub fn icon(app: &str) -> Option<Pixels> {
     if app == FINDER_APP {
         return icon(&std::env::current_exe().ok()?.to_string_lossy());
+    }
+    if app == SETTINGS_APP {
+        // the installed settings icon (it is named "Settings"), else Macify's own
+        return custom_icon(app).or_else(|| icon(&std::env::current_exe().ok()?.to_string_lossy()));
     }
     if app.eq_ignore_ascii_case(TRASH) {
         let full = recycle_bin_full();
@@ -560,10 +580,17 @@ unsafe fn bitmap_raw(bitmap: HBITMAP) -> Option<Pixels> {
 pub fn activate(hwnd: HWND) {
     unsafe {
         if IsIconic(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
+            // posted, not sent: Macify's own windows (Finder, Settings) live on another thread of this process,
+            // and a sent ShowWindow waits for that thread, which may be waiting for us
+            let _ = ShowWindowAsync(hwnd, SW_RESTORE);
         }
         let _ = SetForegroundWindow(hwnd);
     }
+}
+
+/// Minimise a window without waiting for its thread (see `activate`).
+pub fn minimize(hwnd: HWND) {
+    let _ = unsafe { ShowWindowAsync(hwnd, SW_MINIMIZE) };
 }
 
 pub fn open(target: &str) {

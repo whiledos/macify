@@ -1,180 +1,193 @@
 {
+  "sections": [
+    {"id": "system", "title": "System"},
+    {"id": "desktop", "title": "Desktop"},
+    {"id": "windows", "title": "Windows"},
+    {"id": "apps", "title": "Apps"}
+  ],
   "panels": [
     {
-      "id": "general", "title": "General", "icon": "⚙", "color": "#8e8e93",
+      "id": "general", "title": "General", "section": "system", "blurb": "Startup and the language of the Macify windows.",
       "groups": [
         { "title": "Startup", "rows": [
-          { "label": "Open at login", "help": "Start Macify when you sign in to Windows.", "path": "general.openAtLogin", "control": "toggle", "keywords": "startup autostart boot" },
-          { "label": "Language", "help": "Language of the Macify windows.", "path": "general.language", "control": "popup", "options": [["auto", "Automatic"], ["en", "English"], ["ru", "\u0420\u0443\u0441\u0441\u043a\u0438\u0439"], ["uk", "\u0423\u043a\u0440\u0430\u0457\u043d\u0441\u044c\u043a\u0430"]], "keywords": "russian ukrainian english locale" }
-        ] },
-        { "title": "Notifications and sounds", "rows": [
-          { "label": "Macify notifications", "help": "Show the notifications of other programs as Macify banners instead of Windows' own.", "path": "general.replaceSystemNotifications", "control": "toggle", "keywords": "toast banner notification center replace" },
-          { "label": "Interface sounds", "help": "Short sounds for the Trash, screenshots and notifications.", "path": "general.interfaceSounds", "control": "toggle", "keywords": "sound audio click trash screenshot" }
+          {"label": "Open at login", "help": "Start Macify when you sign in to Windows.", "path": "general.openAtLogin", "control": "toggle", "keywords": "startup autostart boot"},
+          {"label": "Language", "help": "Language of the Macify windows.", "path": "general.language", "control": "popup", "options": [["auto", "Automatic"], ["en", "English"], ["ru", "Русский"], ["uk", "Українська"]], "keywords": "russian ukrainian english locale"}
         ] }
       ]
     },
     {
-      "id": "appearance", "title": "Appearance", "icon": "◐", "color": "#5e5ce6",
+      "id": "appearance", "title": "Appearance", "section": "system", "blurb": "Light or dark, the accent colour and how clear Liquid Glass is.",
       "groups": [
         { "rows": [
-          { "label": "Appearance", "path": "appearance.mode", "control": "segmented", "options": [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]], "keywords": "theme dark light mode" },
-          { "label": "Liquid Glass", "help": "Clear is see-through; Tinted is more opaque.", "path": "appearance.liquidGlass", "control": "slider", "min": 0, "max": 1, "step": 0.01, "ends": ["Clear", "Tinted"], "keywords": "glass transparency tint clear" },
-          { "label": "Theme color", "path": "appearance.accentColor", "control": "color", "keywords": "accent colour highlight" },
-          { "label": "Switch the Windows theme too", "help": "Light and Dark also change the Windows apps and system theme. Auto leaves it alone.", "path": "appearance.syncWindowsTheme", "control": "toggle", "keywords": "windows dark mode sync" }
+          {"label": "Appearance", "path": "appearance.mode", "control": "segmented", "options": [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]], "keywords": "theme dark light mode"},
+          {"label": "Liquid Glass", "help": "Clear is see-through; Tinted is more opaque.", "path": "appearance.liquidGlass", "control": "slider", "min": 0, "max": 1, "step": 0.01, "ends": ["Clear", "Tinted"], "keywords": "glass transparency tint clear"},
+          {"label": "Theme color", "path": "appearance.accentColor", "control": "color", "keywords": "accent colour highlight"},
+          {"label": "Switch the Windows theme too", "help": "Light and Dark also change the Windows apps and system theme. Auto leaves it alone.", "path": "appearance.syncWindowsTheme", "control": "toggle", "keywords": "windows dark mode sync"}
         ] }
       ]
     },
     {
-      "id": "menubar", "title": "Menu Bar", "icon": "\u2594", "color": "#5ac8fa",
+      "id": "notifications", "title": "Notifications & Sounds", "section": "system", "blurb": "Banners for the notifications of other programs, and interface sounds.",
+      "groups": [
+        { "rows": [
+          {"label": "Macify notifications", "help": "Show the notifications of other programs as Macify banners instead of Windows' own.", "path": "general.replaceSystemNotifications", "control": "toggle", "keywords": "toast banner notification center replace"},
+          {"label": "Interface sounds", "help": "Short sounds for the Trash, screenshots and notifications.", "path": "general.interfaceSounds", "control": "toggle", "keywords": "sound audio click trash screenshot"}
+        ] }
+      ]
+    },
+    {
+      "id": "accessibility", "title": "Accessibility", "section": "system", "blurb": "Less motion, less transparency, more contrast.",
+      "groups": [
+        { "rows": [
+          {"label": "Reduce Motion", "help": "Dock and menus skip their spring animations.", "path": "dock.reducedMotion", "control": "toggle", "keywords": "animation"},
+          {"label": "Reduce Transparency", "help": "Glass becomes a matte fill.", "path": "accessibility.reduceTransparency", "control": "toggle", "keywords": "glass blur"},
+          {"label": "Increase Contrast", "help": "Glass gets an outline and a stronger tint.", "path": "accessibility.increaseContrast", "control": "toggle", "keywords": "outline"}
+        ] }
+      ]
+    },
+    {
+      "id": "dock", "title": "Desktop & Dock", "section": "desktop", "blurb": "The Dock: its size, magnification, how windows minimize into it, and what its icons open.",
+      "groups": [
+        { "title": "Size and Magnification", "rows": [
+          {"label": "Size", "path": "dock.size", "control": "slider", "min": 0.6, "max": 1.6, "step": 0.01, "format": "percent", "keywords": "dock size"},
+          {"label": "Magnification", "path": "dock.magnificationEnabled", "control": "toggle", "keywords": "zoom magnify"},
+          {"label": "Magnification strength", "path": "dock.magnification", "control": "slider", "min": 1, "max": 2.2, "step": 0.01, "format": "times", "keywords": "zoom magnify"}
+        ] },
+        { "title": "Behaviour", "rows": [
+          {"label": "Automatically hide and show the Dock", "path": "dock.autohide", "control": "toggle", "keywords": "autohide slide edge"},
+          {"label": "Show indicators for open applications", "path": "dock.indicators", "control": "toggle", "keywords": "dots running"},
+          {"label": "Show app names on hover", "path": "dock.labels", "control": "toggle", "keywords": "labels tooltip"},
+          {"label": "Show suggested and recent apps in Dock", "path": "dock.showRecents", "control": "toggle", "keywords": "recent apps"},
+          {"label": "Animate opening applications", "path": "dock.bounce", "control": "toggle", "keywords": "bounce launch"},
+          {"label": "Finder icon opens", "path": "dock.finderApp", "control": "popup", "options": [["macify", "Finder"], ["explorer", "File Explorer"]], "keywords": "finder explorer file manager"}
+        ] },
+        { "title": "Minimizing", "rows": [
+          {"label": "Animate minimizing windows", "path": "dock.windowEffects", "control": "toggle", "keywords": "genie minimize animation"},
+          {"label": "Minimize windows using", "path": "dock.minimizeEffect", "control": "popup", "options": [["genie", "Genie effect"], ["scale", "Scale effect"]], "keywords": "genie scale minimize"},
+          {"label": "Window animation duration", "path": "dock.windowEffectMs", "control": "stepper", "min": 180, "max": 800, "step": 20, "format": "ms", "keywords": "genie speed"}
+        ] },
+        { "title": "Advanced", "rows": [
+          {"label": "Hover influence range", "path": "dock.hoverRange", "control": "slider", "min": 60, "max": 360, "step": 1, "format": "px", "keywords": "magnification range"},
+          {"label": "Icon spacing", "path": "dock.spacing", "control": "slider", "min": 4, "max": 28, "step": 1, "format": "px", "keywords": "gap"},
+          {"label": "Glass frost", "path": "dock.frost", "control": "slider", "min": 0, "max": 1, "step": 0.01, "format": "percent", "keywords": "blur scatter"}
+        ] },
+        { "rows": [
+          {"label": "Reset Dock Settings…", "control": "reset", "section": "dock", "confirm": "Reset all Dock settings to their defaults?", "keywords": "defaults"}
+        ] }
+      ]
+    },
+    {
+      "id": "menubar", "title": "Menu Bar", "section": "desktop", "blurb": "The clock at the right of the menu bar.",
       "groups": [
         { "title": "Clock", "rows": [
-          { "label": "Show the date", "path": "menuBar.showDate", "control": "toggle", "keywords": "clock day" },
-          { "label": "Show seconds", "path": "menuBar.showSeconds", "control": "toggle", "keywords": "clock time" },
-          { "label": "Use a 24-hour clock", "path": "menuBar.clock24h", "control": "toggle", "keywords": "clock hours am pm" }
+          {"label": "Show the date", "path": "menuBar.showDate", "control": "toggle", "keywords": "clock day"},
+          {"label": "Show seconds", "path": "menuBar.showSeconds", "control": "toggle", "keywords": "clock time"},
+          {"label": "Use a 24-hour clock", "path": "menuBar.clock24h", "control": "toggle", "keywords": "clock hours am pm"}
         ] },
         { "rows": [
-          { "label": "Reset Menu Bar Settings\u2026", "control": "reset", "section": "menuBar", "confirm": "Reset all Menu Bar settings to their defaults?", "keywords": "defaults" }
+          {"label": "Reset Menu Bar Settings…", "control": "reset", "section": "menuBar", "confirm": "Reset all Menu Bar settings to their defaults?", "keywords": "defaults"}
         ] }
       ]
     },
     {
-      "id": "windows", "title": "Windows", "icon": "\u25eb", "color": "#bf5af2",
+      "id": "island", "title": "Dynamic Island", "section": "desktop", "blurb": "Music, calls and volume in a living island at the top of the screen.",
+      "groups": [
+        { "rows": [
+          {"label": "Hide when idle", "path": "island.hideIdle", "control": "toggle", "keywords": "island"},
+          {"label": "Hide Windows volume popup", "path": "island.hidePopup", "control": "toggle", "keywords": "flyout"},
+          {"label": "Show calls", "help": "Discord, Telegram, Teams and others.", "path": "island.showCalls", "control": "toggle", "keywords": "microphone call"},
+          {"label": "Show over fullscreen apps", "path": "island.showInFullscreen", "control": "toggle"},
+          {"label": "Artwork glow", "path": "island.glow", "control": "toggle"},
+          {"label": "Explicit badge", "help": "Looks songs up online to show the E badge.", "path": "island.explicitBadge", "control": "toggle", "keywords": "lyrics"},
+          {"label": "Compact style", "path": "island.compactStyle", "control": "segmented", "options": [["inline", "Inline"], ["stacked", "Stacked"], ["minimal", "Minimal"]]}
+        ] },
+        { "rows": [
+          {"label": "Reset Dynamic Island Settings…", "control": "reset", "section": "island", "confirm": "Reset all Dynamic Island settings to their defaults?", "keywords": "defaults"}
+        ] }
+      ]
+    },
+    {
+      "id": "windows", "title": "Windows & Tiling", "section": "windows", "blurb": "Tile windows by dragging them to the edges and corners of the screen.",
       "groups": [
         { "title": "Tiling", "rows": [
-          { "label": "Tile windows by dragging them to screen edges", "help": "Left and right edges tile a half, corners a quarter, the top edge fills the screen.", "path": "tiling.enabled", "control": "toggle", "keywords": "snap tile edges" },
-          { "label": "Hold Alt to tile", "path": "tiling.requireAlt", "control": "toggle", "keywords": "snap modifier" },
-          { "label": "Margin around tiled windows", "path": "tiling.padding", "control": "slider", "min": 0, "max": 40, "step": 1, "format": "px", "keywords": "gap padding" }
+          {"label": "Tile windows by dragging them to screen edges", "help": "Left and right edges tile a half, corners a quarter, the top edge fills the screen.", "path": "tiling.enabled", "control": "toggle", "keywords": "snap tile edges"},
+          {"label": "Hold Alt to tile", "path": "tiling.requireAlt", "control": "toggle", "keywords": "snap modifier"},
+          {"label": "Margin around tiled windows", "path": "tiling.padding", "control": "slider", "min": 0, "max": 40, "step": 1, "format": "px", "keywords": "gap padding"}
         ] },
         { "rows": [
-          { "label": "Reset Tiling Settings\u2026", "control": "reset", "section": "tiling", "confirm": "Reset all Tiling settings to their defaults?", "keywords": "defaults" }
+          {"label": "Reset Tiling Settings…", "control": "reset", "section": "tiling", "confirm": "Reset all Tiling settings to their defaults?", "keywords": "defaults"}
         ] }
       ]
     },
     {
-      "id": "missioncontrol", "title": "Mission Control & Hot Corners", "icon": "\u25a6", "color": "#ff375f",
+      "id": "missioncontrol", "title": "Mission Control & Hot Corners", "section": "windows", "blurb": "What happens when the pointer rests in a corner of the screen.",
       "groups": [
         { "title": "Hot Corners", "rows": [
-          { "label": "Top left", "path": "hotCorners.topLeft", "control": "popup", "options": [["none", "\u2014"], ["missionControl", "Mission Control"], ["showDesktop", "Show Desktop"], ["notificationCenter", "Notification Center"], ["startMenu", "Start / Apps"]], "keywords": "corner" },
-          { "label": "Top right", "path": "hotCorners.topRight", "control": "popup", "options": [["none", "\u2014"], ["missionControl", "Mission Control"], ["showDesktop", "Show Desktop"], ["notificationCenter", "Notification Center"], ["startMenu", "Start / Apps"]], "keywords": "corner" },
-          { "label": "Bottom left", "path": "hotCorners.bottomLeft", "control": "popup", "options": [["none", "\u2014"], ["missionControl", "Mission Control"], ["showDesktop", "Show Desktop"], ["notificationCenter", "Notification Center"], ["startMenu", "Start / Apps"]], "keywords": "corner" },
-          { "label": "Bottom right", "path": "hotCorners.bottomRight", "control": "popup", "options": [["none", "\u2014"], ["missionControl", "Mission Control"], ["showDesktop", "Show Desktop"], ["notificationCenter", "Notification Center"], ["startMenu", "Start / Apps"]], "keywords": "corner" },
-          { "label": "Delay", "help": "How long the pointer rests in a corner.", "path": "hotCorners.dwellMs", "control": "stepper", "min": 0, "max": 2000, "step": 50, "format": "ms", "keywords": "dwell" },
-          { "label": "Require holding", "path": "hotCorners.modifier", "control": "popup", "options": [["none", "Nothing"], ["alt", "Alt"], ["ctrl", "Ctrl"], ["shift", "Shift"], ["win", "Windows key"]], "keywords": "modifier" }
+          {"label": "Top left", "path": "hotCorners.topLeft", "control": "popup", "options": [["none", "—"], ["missionControl", "Mission Control"], ["showDesktop", "Show Desktop"], ["notificationCenter", "Notification Center"], ["startMenu", "Start / Apps"]], "keywords": "corner"},
+          {"label": "Top right", "path": "hotCorners.topRight", "control": "popup", "options": [["none", "—"], ["missionControl", "Mission Control"], ["showDesktop", "Show Desktop"], ["notificationCenter", "Notification Center"], ["startMenu", "Start / Apps"]], "keywords": "corner"},
+          {"label": "Bottom left", "path": "hotCorners.bottomLeft", "control": "popup", "options": [["none", "—"], ["missionControl", "Mission Control"], ["showDesktop", "Show Desktop"], ["notificationCenter", "Notification Center"], ["startMenu", "Start / Apps"]], "keywords": "corner"},
+          {"label": "Bottom right", "path": "hotCorners.bottomRight", "control": "popup", "options": [["none", "—"], ["missionControl", "Mission Control"], ["showDesktop", "Show Desktop"], ["notificationCenter", "Notification Center"], ["startMenu", "Start / Apps"]], "keywords": "corner"},
+          {"label": "Delay", "help": "How long the pointer rests in a corner.", "path": "hotCorners.dwellMs", "control": "stepper", "min": 0, "max": 2000, "step": 50, "format": "ms", "keywords": "dwell"},
+          {"label": "Require holding", "path": "hotCorners.modifier", "control": "popup", "options": [["none", "Nothing"], ["alt", "Alt"], ["ctrl", "Ctrl"], ["shift", "Shift"], ["win", "Windows key"]], "keywords": "modifier"}
         ] },
         { "rows": [
-          { "label": "Reset Hot Corners\u2026", "control": "reset", "section": "hotCorners", "confirm": "Reset all Hot Corner settings to their defaults?", "keywords": "defaults" }
+          {"label": "Reset Hot Corners…", "control": "reset", "section": "hotCorners", "confirm": "Reset all Hot Corner settings to their defaults?", "keywords": "defaults"}
         ] }
       ]
     },
     {
-      "id": "finder", "title": "Finder", "icon": "▣", "color": "#32ade6",
+      "id": "switcher", "title": "App Switcher", "section": "windows", "blurb": "Alt+Tab through your apps, macOS style.",
+      "groups": [
+        { "rows": [
+          {"label": "Replace Alt+Tab with the App Switcher", "help": "Off by default: it installs a keyboard hook. It does not see windows running as administrator.", "path": "switcher.enabled", "control": "toggle", "keywords": "alt tab cmd switcher hook"},
+          {"label": "HUD delay", "help": "A quick Alt+Tab switches without showing the HUD.", "path": "switcher.hudDelayMs", "control": "stepper", "min": 0, "max": 1000, "step": 50, "format": "ms", "keywords": "delay hud"},
+          {"label": "Icon size", "path": "switcher.iconSize", "control": "slider", "min": 0.75, "max": 1.5, "step": 0.01, "format": "percent", "keywords": "size tiles"},
+          {"label": "Bring all windows of an app forward", "path": "switcher.allWindowsForward", "control": "toggle", "keywords": "raise windows"},
+          {"label": "Alt+` switches windows of the current app", "path": "switcher.altBacktick", "control": "toggle", "keywords": "backtick grave windows"}
+        ] },
+        { "rows": [
+          {"label": "Reset App Switcher Settings…", "control": "reset", "section": "switcher", "confirm": "Reset all App Switcher settings to their defaults?", "keywords": "defaults"}
+        ] }
+      ]
+    },
+    {
+      "id": "finder", "title": "Finder", "section": "apps", "blurb": "How Finder windows open, look and show your files.",
       "groups": [
         { "title": "General", "rows": [
-          { "label": "New Finder windows show", "path": "finder.newWindow", "control": "popup", "options": [["home", "Home"], ["desktop", "Desktop"], ["documents", "Documents"], ["downloads", "Downloads"]], "keywords": "start folder open" },
-          { "label": "Open folders as", "path": "finder.defaultView", "control": "segmented", "options": [["icons", "Icons"], ["list", "List"], ["columns", "Columns"], ["gallery", "Gallery"]], "keywords": "view default list icons columns gallery" },
-          { "label": "Icon size", "path": "finder.iconSize", "control": "slider", "min": 0.6, "max": 1.8, "step": 0.01, "format": "percent", "keywords": "size icons gallery" }
+          {"label": "New Finder windows show", "path": "finder.newWindow", "control": "popup", "options": [["home", "Home"], ["desktop", "Desktop"], ["documents", "Documents"], ["downloads", "Downloads"]], "keywords": "start folder open"},
+          {"label": "Open folders as", "path": "finder.defaultView", "control": "segmented", "options": [["icons", "Icons"], ["list", "List"], ["columns", "Columns"], ["gallery", "Gallery"]], "keywords": "view default list icons columns gallery"},
+          {"label": "Icon size", "path": "finder.iconSize", "control": "slider", "min": 0.6, "max": 1.8, "step": 0.01, "format": "percent", "keywords": "size icons gallery"}
         ] },
         { "title": "Advanced", "rows": [
-          { "label": "Show hidden files", "path": "finder.showHidden", "control": "toggle", "keywords": "dotfiles hidden system" },
-          { "label": "Show all filename extensions", "path": "finder.showExtensions", "control": "toggle", "keywords": "extension suffix txt" },
-          { "label": "Keep folders on top when sorting by name", "path": "finder.foldersOnTop", "control": "toggle", "keywords": "sort folders" }
+          {"label": "Show hidden files", "path": "finder.showHidden", "control": "toggle", "keywords": "dotfiles hidden system"},
+          {"label": "Show all filename extensions", "path": "finder.showExtensions", "control": "toggle", "keywords": "extension suffix txt"},
+          {"label": "Keep folders on top when sorting by name", "path": "finder.foldersOnTop", "control": "toggle", "keywords": "sort folders"}
         ] },
         { "title": "Window", "rows": [
-          { "label": "Show Tags in the sidebar", "path": "finder.showTagsInSidebar", "control": "toggle", "keywords": "sidebar tags colours" },
-          { "label": "Show Path Bar", "path": "finder.showPathBar", "control": "toggle", "keywords": "breadcrumbs" },
-          { "label": "Show Status Bar", "path": "finder.showStatusBar", "control": "toggle", "keywords": "items available" }
+          {"label": "Show Tags in the sidebar", "path": "finder.showTagsInSidebar", "control": "toggle", "keywords": "sidebar tags colours"},
+          {"label": "Show Path Bar", "path": "finder.showPathBar", "control": "toggle", "keywords": "breadcrumbs"},
+          {"label": "Show Status Bar", "path": "finder.showStatusBar", "control": "toggle", "keywords": "items available"}
         ] },
         { "rows": [
-          { "label": "Reset Finder Settings…", "control": "reset", "section": "finder", "confirm": "Reset all Finder settings to their defaults?", "keywords": "defaults" }
+          {"label": "Reset Finder Settings…", "control": "reset", "section": "finder", "confirm": "Reset all Finder settings to their defaults?", "keywords": "defaults"}
         ] }
       ]
     },
     {
-      "id": "spotlight", "title": "Spotlight", "icon": "\u2315", "color": "#8e8e93",
+      "id": "spotlight", "title": "Spotlight", "section": "apps", "blurb": "Search apps, files and actions, and open the Apps view.",
       "groups": [
         { "rows": [
-          { "label": "Enable Spotlight", "path": "spotlight.enabled", "control": "toggle", "keywords": "search launcher" },
-          { "label": "Keyboard shortcut", "path": "spotlight.hotkey", "control": "popup", "options": [["altSpace", "Alt+Space"], ["ctrlSpace", "Ctrl+Space"], ["ctrlAltSpace", "Ctrl+Alt+Space"]], "keywords": "hotkey key" },
-          { "label": "Search files", "help": "Desktop, Documents and Downloads.", "path": "spotlight.searchFiles", "control": "toggle", "keywords": "documents" },
-          { "label": "Clipboard history", "help": "Keeps recently copied text in memory only. Off by default.", "path": "spotlight.clipboardHistory", "control": "toggle", "keywords": "copy paste" },
-          { "label": "Apps button opens the Apps view", "help": "The first button of the Dock; off opens the Start menu.", "path": "spotlight.appsView", "control": "toggle", "keywords": "launchpad start dock" }
+          {"label": "Enable Spotlight", "path": "spotlight.enabled", "control": "toggle", "keywords": "search launcher"},
+          {"label": "Keyboard shortcut", "path": "spotlight.hotkey", "control": "popup", "options": [["altSpace", "Alt+Space"], ["ctrlSpace", "Ctrl+Space"], ["ctrlAltSpace", "Ctrl+Alt+Space"]], "keywords": "hotkey key"},
+          {"label": "Search files", "help": "Desktop, Documents and Downloads.", "path": "spotlight.searchFiles", "control": "toggle", "keywords": "documents"},
+          {"label": "Clipboard history", "help": "Keeps recently copied text in memory only. Off by default.", "path": "spotlight.clipboardHistory", "control": "toggle", "keywords": "copy paste"},
+          {"label": "Apps button opens the Apps view", "help": "The first button of the Dock; off opens the Start menu.", "path": "spotlight.appsView", "control": "toggle", "keywords": "launchpad start dock"}
         ] },
         { "rows": [
-          { "label": "Reset Spotlight Settings\u2026", "control": "reset", "section": "spotlight", "confirm": "Reset all Spotlight settings to their defaults?", "keywords": "defaults" }
+          {"label": "Reset Spotlight Settings…", "control": "reset", "section": "spotlight", "confirm": "Reset all Spotlight settings to their defaults?", "keywords": "defaults"}
         ] }
       ]
     },
-    {
-      "id": "dock", "title": "Desktop & Dock", "icon": "▭", "color": "#0a84ff",
-      "groups": [
-        { "title": "Dock", "rows": [
-          { "label": "Size", "path": "dock.size", "control": "slider", "min": 0.6, "max": 1.6, "step": 0.01, "format": "percent", "keywords": "dock size" },
-          { "label": "Magnification", "path": "dock.magnificationEnabled", "control": "toggle", "keywords": "zoom magnify" },
-          { "label": "Magnification strength", "path": "dock.magnification", "control": "slider", "min": 1, "max": 2.2, "step": 0.01, "format": "times", "keywords": "zoom magnify" },
-          { "label": "Animate minimizing windows", "path": "dock.windowEffects", "control": "toggle", "keywords": "genie minimize animation" },
-          { "label": "Minimize windows using", "path": "dock.minimizeEffect", "control": "popup", "options": [["genie", "Genie effect"], ["scale", "Scale effect"]], "keywords": "genie scale minimize" },
-          { "label": "Window animation duration", "path": "dock.windowEffectMs", "control": "stepper", "min": 180, "max": 800, "step": 20, "format": "ms", "keywords": "genie speed" },
-          { "label": "Animate opening applications", "path": "dock.bounce", "control": "toggle", "keywords": "bounce launch" },
-          { "label": "Show indicators for open applications", "path": "dock.indicators", "control": "toggle", "keywords": "dots running" },
-          { "label": "Show app names on hover", "path": "dock.labels", "control": "toggle", "keywords": "labels tooltip" },
-          { "label": "Automatically hide and show the Dock", "path": "dock.autohide", "control": "toggle", "keywords": "autohide slide edge" },
-          { "label": "Show suggested and recent apps in Dock", "path": "dock.showRecents", "control": "toggle", "keywords": "recent apps" },
-          { "label": "Finder icon opens", "path": "dock.finderApp", "control": "popup", "options": [["macify", "Finder"], ["explorer", "File Explorer"]], "keywords": "finder explorer file manager" }
-        ] },
-        { "title": "Advanced", "rows": [
-          { "label": "Hover influence range", "path": "dock.hoverRange", "control": "slider", "min": 60, "max": 360, "step": 1, "format": "px", "keywords": "magnification range" },
-          { "label": "Icon spacing", "path": "dock.spacing", "control": "slider", "min": 4, "max": 28, "step": 1, "format": "px", "keywords": "gap" },
-          { "label": "Glass frost", "path": "dock.frost", "control": "slider", "min": 0, "max": 1, "step": 0.01, "format": "percent", "keywords": "blur scatter" }
-        ] },
-        { "rows": [
-          { "label": "Reset Dock Settings…", "control": "reset", "section": "dock", "confirm": "Reset all Dock settings to their defaults?", "keywords": "defaults" }
-        ] }
-      ]
-    },
-    {
-      "id": "switcher", "title": "App Switcher", "icon": "\u2318", "color": "#ff9f0a",
-      "groups": [
-        { "rows": [
-          { "label": "Replace Alt+Tab with the App Switcher", "help": "Off by default: it installs a keyboard hook. It does not see windows running as administrator.", "path": "switcher.enabled", "control": "toggle", "keywords": "alt tab cmd switcher hook" },
-          { "label": "HUD delay", "help": "A quick Alt+Tab switches without showing the HUD.", "path": "switcher.hudDelayMs", "control": "stepper", "min": 0, "max": 1000, "step": 50, "format": "ms", "keywords": "delay hud" },
-          { "label": "Icon size", "path": "switcher.iconSize", "control": "slider", "min": 0.75, "max": 1.5, "step": 0.01, "format": "percent", "keywords": "size tiles" },
-          { "label": "Bring all windows of an app forward", "path": "switcher.allWindowsForward", "control": "toggle", "keywords": "raise windows" },
-          { "label": "Alt+` switches windows of the current app", "path": "switcher.altBacktick", "control": "toggle", "keywords": "backtick grave windows" }
-        ] },
-        { "rows": [
-          { "label": "Reset App Switcher Settings\u2026", "control": "reset", "section": "switcher", "confirm": "Reset all App Switcher settings to their defaults?", "keywords": "defaults" }
-        ] }
-      ]
-    },
-    {
-      "id": "island", "title": "Dynamic Island", "icon": "◎", "color": "#30d158",
-      "groups": [
-        { "rows": [
-          { "label": "Hide when idle", "path": "island.hideIdle", "control": "toggle", "keywords": "island" },
-          { "label": "Hide Windows volume popup", "path": "island.hidePopup", "control": "toggle", "keywords": "flyout" },
-          { "label": "Show calls", "help": "Discord, Telegram, Teams and others.", "path": "island.showCalls", "control": "toggle", "keywords": "microphone call" },
-          { "label": "Show over fullscreen apps", "path": "island.showInFullscreen", "control": "toggle" },
-          { "label": "Artwork glow", "path": "island.glow", "control": "toggle" },
-          { "label": "Explicit badge", "help": "Looks songs up online to show the E badge.", "path": "island.explicitBadge", "control": "toggle", "keywords": "lyrics" },
-          { "label": "Compact style", "path": "island.compactStyle", "control": "segmented", "options": [["inline", "Inline"], ["stacked", "Stacked"], ["minimal", "Minimal"]] }
-        ] },
-        { "rows": [
-          { "label": "Reset Dynamic Island Settings…", "control": "reset", "section": "island", "confirm": "Reset all Dynamic Island settings to their defaults?", "keywords": "defaults" }
-        ] }
-      ]
-    },
-    {
-      "id": "accessibility", "title": "Accessibility", "icon": "♿", "color": "#0a84ff",
-      "groups": [
-        { "rows": [
-          { "label": "Reduce Motion", "help": "Dock and menus skip their spring animations.", "path": "dock.reducedMotion", "control": "toggle", "keywords": "animation" },
-          { "label": "Reduce Transparency", "help": "Glass becomes a matte fill.", "path": "accessibility.reduceTransparency", "control": "toggle", "keywords": "glass blur" },
-          { "label": "Increase Contrast", "help": "Glass gets an outline and a stronger tint.", "path": "accessibility.increaseContrast", "control": "toggle", "keywords": "outline" }
-        ] }
-      ]
-    },
-    {
-      "id": "about", "title": "About", "icon": "ⓘ", "color": "#8e8e93", "about": true
-    }
+    {"id": "about", "title": "About Macify", "section": "macify", "blurb": "", "about": true}
   ]
 }

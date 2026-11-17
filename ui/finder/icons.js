@@ -111,6 +111,10 @@ const G = {
   sidebar: "M3 5h18v14H3zM9 5v14",
   sliders: "M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M6 14v6",
   trashcan: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6",
+  clock: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 7.5V12l3 2",
+  ellipsis: "M6 12h.01M12 12h.01M18 12h.01",
+  inspector: "M3 5h18v14H3zM15 5v14",
+  terminal: "M3 5h18v14H3zM7 10l3 2-3 2M12 15h5",
 };
 
 export function glyph(name, size = 16) {
