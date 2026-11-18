@@ -117,4 +117,8 @@ Object.assign(uk, {
   "No app is playing sound.": "Жоден застосунок не відтворює звук.",
   "All": "Усі",
   "Fewer": "Менше",
+  "Light": "Світлий",
+  "Clear (Liquid Glass)": "Прозорі (Liquid Glass)",
+  "See-through tiles, each a lens in the Dock's glass.": "Прозорі плитки, кожна — лінза в склі Dock.",
+  "The symbols in one colour.": "Символи в одному кольорі.",
 });

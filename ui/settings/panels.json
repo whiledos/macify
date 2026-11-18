@@ -54,9 +54,11 @@
           {"label": "Magnification strength", "path": "dock.magnification", "control": "slider", "min": 1, "max": 2.2, "step": 0.01, "format": "times", "keywords": "zoom magnify"}
         ] },
         { "title": "Icons", "rows": [
-          {"label": "Icon style", "path": "dock.iconStyle", "control": "iconstyle", "options": [["default", "Default"], ["dark", "Dark"], ["clear", "Clear"], ["tinted", "Tinted"]], "keywords": "icons colour color tint dark clear liquid glass ios 18 customize"},
-          {"label": "Tint colour", "path": "dock.iconTintHue", "control": "slider", "min": 0, "max": 360, "step": 1, "format": "deg", "track": "hue", "when": ["dock.iconStyle", "tinted"], "keywords": "icons tint hue colour color"},
-          {"label": "Tint strength", "path": "dock.iconTintSaturation", "control": "slider", "min": 0, "max": 1, "step": 0.01, "format": "percent", "track": "saturation", "when": ["dock.iconStyle", "tinted"], "keywords": "icons tint saturation"}
+          {"label": "Icon style", "path": "dock.iconStyle", "control": "iconstyle", "options": [["default", "Default"], ["light", "Light"], ["dark", "Dark"]], "keywords": "icons colour color tone light dark ios 18 customize"},
+          {"label": "Clear (Liquid Glass)", "help": "See-through tiles, each a lens in the Dock's glass.", "path": "dock.iconGlass", "control": "toggle", "keywords": "icons clear liquid glass transparent ios 26"},
+          {"label": "Tinted", "help": "The symbols in one colour.", "path": "dock.iconTinted", "control": "toggle", "keywords": "icons tint tinted colour color monochrome"},
+          {"label": "Tint colour", "path": "dock.iconTintHue", "control": "slider", "min": 0, "max": 360, "step": 1, "format": "deg", "track": "hue", "when": ["dock.iconTinted", true], "keywords": "icons tint hue colour color"},
+          {"label": "Tint strength", "path": "dock.iconTintSaturation", "control": "slider", "min": 0, "max": 1, "step": 0.01, "format": "percent", "track": "saturation", "when": ["dock.iconTinted", true], "keywords": "icons tint saturation"}
         ] },
         { "title": "Behaviour", "rows": [
           {"label": "Automatically hide and show the Dock", "path": "dock.autohide", "control": "toggle", "keywords": "autohide slide edge"},

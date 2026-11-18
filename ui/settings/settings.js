@@ -71,8 +71,8 @@ const SAMPLES = [
   ["#ff375f", '<path d="M10 17.5V7.2l8-1.7v9.8" /><circle cx="8" cy="17.5" r="2" fill="currentColor"/><circle cx="16" cy="15.3" r="2" fill="currentColor"/>'],
 ];
 
-function sampleIcon(style, [color, glyph]) {
-  const tile = h("span", { className: `sample ${style}` });
+function sampleIcon(tone, [color, glyph]) {
+  const tile = h("span", { className: `sample tone-${tone}` });
   tile.style.setProperty("--c", color);
   tile.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${glyph}</svg>`;
   return tile;
@@ -87,8 +87,11 @@ function iconStyle(row, onChange) {
     return card;
   });
   const el = h("div", { className: "style-cards", role: "radiogroup" }, cards);
+  // every card shows its tone with the Clear and Tinted switches as they are now
   const set = (value) => {
     el.style.setProperty("--tint", tintColor());
+    el.classList.toggle("glass", !!get("dock.iconGlass"));
+    el.classList.toggle("tinted", !!get("dock.iconTinted"));
     for (const card of cards) card.setAttribute("aria-checked", String(card.dataset.value === value));
   };
   return { el, set, wide: true };

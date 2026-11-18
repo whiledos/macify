@@ -118,4 +118,8 @@ Object.assign(ru, {
   "No app is playing sound.": "Ни одно приложение не воспроизводит звук.",
   "All": "Все",
   "Fewer": "Меньше",
+  "Light": "Светлый",
+  "Clear (Liquid Glass)": "Прозрачные (Liquid Glass)",
+  "See-through tiles, each a lens in the Dock's glass.": "Прозрачные плитки, каждая — линза в стекле Dock.",
+  "The symbols in one colour.": "Символы в одном цвете.",
 });

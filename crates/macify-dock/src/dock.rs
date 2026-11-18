@@ -125,15 +125,19 @@ const APPS_DARK_PNG: &[u8] = include_bytes!("../assets/apps-dark.png");
 /// `<name>.png` (any theme) wins if the user put one there, e.g. the real macOS 26 icons of both looks;
 /// otherwise the bundled icon of the theme is used (see assets/CREDITS.md). `name` is `finder` or `apps`.
 fn themed_icon(gfx: &Gfx, name: &str, dark: bool) -> Option<ID2D1Bitmap1> {
-    // the restyled looks start from the dark artwork; Dark is that artwork as it is
     let style = tile::style();
-    // Clear and Tinted need a symbol to show: the drawn Finder face and Apps grid have one (their pictures are
+    // Glass and Tinted need a symbol to show: the drawn Finder face and Apps grid have one (their pictures are
     // full artwork the restyle cannot tell apart from their plates), so the caller falls back to those
-    if matches!(style.kind, IconStyle::Clear | IconStyle::Tinted) {
+    if style.symbolic() {
         return None;
     }
-    let dark = dark || style.kind != IconStyle::Default;
-    let style = if style.kind == IconStyle::Dark { tile::Style { kind: IconStyle::Default, ..style } } else { style };
+    // the Dark and Light tones are the artwork of that look, as it is
+    let dark = match style.tone {
+        IconStyle::Dark => true,
+        IconStyle::Light => false,
+        IconStyle::Default => dark,
+    };
+    let style = tile::Style::default();
     let folder = macify_core::paths::state_dir().join("icons");
     let mut files = Vec::new();
     if dark {
@@ -931,7 +935,7 @@ impl Dock {
         );
         // Clear icons: every tile is a lens set into the Dock's glass (an inlay), at the same place and size as
         // the icon drawn over it below
-        if style.kind == IconStyle::Clear && !look.reduce_transparency {
+        if style.glass && !look.reduce_transparency {
             let held = self.reorder.as_ref().map(|r| (r.id.clone(), self.cursor - r.grab));
             for item in &self.items {
                 if matches!(item.kind, Kind::Divider) || item.icon.is_none() || item.presence < 0.02 {

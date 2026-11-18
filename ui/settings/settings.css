@@ -45,7 +45,7 @@
 .row .slider { width: 240px; }
 /* ---- the Dock's icon style: four cards with sample icons (iOS 18's Customize sheet) --------------------------- */
 .row.wide { flex-direction: column; align-items: stretch; gap: 12px; padding-bottom: 14px; }
-.style-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.style-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .style-card { display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 0; border-radius: 14px; }
 .style-shot {
   width: 100%; height: 64px; border-radius: 12px; display: flex; align-items: center; justify-content: center; gap: 7px;
@@ -58,13 +58,22 @@
 .style-card[aria-checked="true"] .style-name { color: var(--ink); font-weight: 650; }
 .sample { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; flex: none; }
 .sample svg { width: 19px; height: 19px; }
-.sample.default { color: #fff; background: linear-gradient(180deg, color-mix(in srgb, var(--c) 70%, #fff), var(--c)); box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.4), 0 1px 3px rgba(0, 0, 0, 0.3); }
-.sample.dark { color: var(--c); background: linear-gradient(180deg, #343437, #141416); box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.18), 0 1px 3px rgba(0, 0, 0, 0.35); }
-.sample.clear {
-  color: rgba(255, 255, 255, 0.95); background: rgba(255, 255, 255, 0.1); -webkit-backdrop-filter: blur(3px) saturate(1.3); backdrop-filter: blur(3px) saturate(1.3);
+/* the tones */
+.sample.tone-default { color: #fff; background: linear-gradient(180deg, color-mix(in srgb, var(--c) 70%, #fff), var(--c)); box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.4), 0 1px 3px rgba(0, 0, 0, 0.3); }
+.sample.tone-light { color: var(--c); background: linear-gradient(180deg, #fff, #e4e4e8); box-shadow: inset 0 0.5px 0 #fff, 0 1px 3px rgba(0, 0, 0, 0.25); }
+.sample.tone-dark { color: var(--c); background: linear-gradient(180deg, #343437, #141416); box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.18), 0 1px 3px rgba(0, 0, 0, 0.35); }
+/* Tinted: the symbol in the tint, on a tile of the tone (the apps' own tone is dark) */
+.tinted .sample.tone-default, .tinted .sample.tone-dark { color: var(--tint); background: linear-gradient(180deg, color-mix(in srgb, var(--tint) 18%, #19191b), #0c0c0d); box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.14), 0 1px 3px rgba(0, 0, 0, 0.35); }
+.tinted .sample.tone-light { color: color-mix(in srgb, var(--tint) 75%, #000); background: linear-gradient(180deg, color-mix(in srgb, var(--tint) 8%, #fff), color-mix(in srgb, var(--tint) 8%, #e4e4e8)); }
+/* Clear: a see-through tile with a rim, tinted by the tone */
+.glass .sample {
+  color: rgba(255, 255, 255, 0.96); background: rgba(255, 255, 255, 0.1); -webkit-backdrop-filter: blur(3px) saturate(1.3); backdrop-filter: blur(3px) saturate(1.3);
   box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.45), inset 1.2px 1.2px 1px -0.4px rgba(255, 255, 255, 0.85), inset -1px -1px 1px -0.4px rgba(255, 255, 255, 0.35);
 }
-.sample.tinted { color: var(--tint); background: linear-gradient(180deg, color-mix(in srgb, var(--tint) 18%, #19191b), #0c0c0d); box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.14), 0 1px 3px rgba(0, 0, 0, 0.35); }
+.glass .sample.tone-dark { background: rgba(0, 0, 0, 0.3); }
+.glass .sample.tone-light { background: rgba(255, 255, 255, 0.4); color: #1f1f1f; }
+.glass.tinted .sample { color: color-mix(in srgb, var(--tint) 90%, #fff); }
+.glass.tinted .sample.tone-light { color: color-mix(in srgb, var(--tint) 70%, #000); }
 
 /* colour tracks for the tint: the hue's rainbow and its saturation, a thicker track and no accent fill */
 .slider.track-hue .track, .slider.track-saturation .track { top: 10px; height: 8px; border-radius: 4px; }

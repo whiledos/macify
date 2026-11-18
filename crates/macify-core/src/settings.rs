@@ -405,19 +405,20 @@ pub enum FinderApp {
     Explorer,
 }
 
-/// How the Dock's icons look, as in iOS 18's Customize sheet (and iOS 26's Clear icons).
+/// The tone of the Dock's icon tiles, as in iOS 18's Customize sheet. It combines with `icon_glass` (iOS 26's
+/// Clear icons) and `icon_tinted` (one colour): Dark + Clear, Clear + Tinted, Light + Tinted and so on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IconStyle {
-    /// The apps' own icons.
+    /// The apps' own icons (with Glass: a clear tile; with Tinted: a dark one).
     #[default]
+    #[serde(alias = "clear")]
     Default,
-    /// Dark backgrounds; the artwork keeps its colours.
+    /// Light tiles; a white symbol on a coloured plate takes the plate's colour.
+    Light,
+    /// Dark tiles; the artwork keeps its colours.
+    #[serde(alias = "tinted")]
     Dark,
-    /// Liquid Glass: a clear tile and a white symbol, the Dock's glass shows through.
-    Clear,
-    /// One colour: the symbol in the tint on a dark tile.
-    Tinted,
 }
 
 /// Tahoe Dock preferences (vexar). Ranges are the ones the dock was built around.
@@ -444,6 +445,10 @@ pub struct DockSettings {
     pub minimize_effect: MinimizeEffect,
     pub finder_app: FinderApp,
     pub icon_style: IconStyle,
+    /// Liquid Glass tiles: every icon a lens in the Dock's glass, the plate see-through.
+    pub icon_glass: bool,
+    /// The symbols in one colour (`icon_tint_hue`, `icon_tint_saturation`).
+    pub icon_tinted: bool,
     /// The colour of Tinted icons: hue in degrees and saturation 0..1 (iOS 18's two sliders).
     pub icon_tint_hue: f32,
     pub icon_tint_saturation: f32,
@@ -469,6 +474,8 @@ impl Default for DockSettings {
             minimize_effect: MinimizeEffect::Genie,
             finder_app: FinderApp::Macify,
             icon_style: IconStyle::Default,
+            icon_glass: false,
+            icon_tinted: false,
             icon_tint_hue: 210.0,
             icon_tint_saturation: 0.55,
         }

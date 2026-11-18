@@ -27,24 +27,46 @@ pub const BLEED: f32 = 0.14;
 const SIDE: f32 = 256.0;
 
 /// The look every baked tile gets (Settings > Desktop & Dock > Icon style), as iOS 18 restyles icons.
+/// The three choices combine: a tone, glass or not, tinted or not.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Style {
-    pub kind: IconStyle,
+    /// The tiles' tone: their own, light or dark.
+    pub tone: IconStyle,
+    /// Liquid Glass: a see-through tile (a lens in the Dock's glass, see dock.rs).
+    pub glass: bool,
+    /// The symbol in one colour.
+    pub tinted: bool,
     /// Tinted: the colour at full value, straight RGB.
     pub tint: [f32; 3],
-    /// The appearance: Clear tiles are a little more opaque over a light Dock.
+    /// The appearance: clear tiles are a little more opaque over a light Dock.
     pub dark: bool,
 }
 
 impl Default for Style {
     fn default() -> Self {
-        Self { kind: IconStyle::Default, tint: [0.4, 0.6, 1.0], dark: true }
+        Self { tone: IconStyle::Default, glass: false, tinted: false, tint: [0.4, 0.6, 1.0], dark: true }
     }
 }
 
 impl Style {
     pub fn of(settings: &DockSettings, dark: bool) -> Self {
-        Self { kind: settings.icon_style, tint: hue(settings.icon_tint_hue, settings.icon_tint_saturation), dark }
+        Self {
+            tone: settings.icon_style,
+            glass: settings.icon_glass,
+            tinted: settings.icon_tinted,
+            tint: hue(settings.icon_tint_hue, settings.icon_tint_saturation),
+            dark,
+        }
+    }
+
+    /// The apps' own icons, untouched.
+    pub fn plain(&self) -> bool {
+        self.tone == IconStyle::Default && !self.glass && !self.tinted
+    }
+
+    /// Needs a symbol it can tell from its plate (glass and tint repaint everything but the symbol).
+    pub fn symbolic(&self) -> bool {
+        self.glass || self.tinted
     }
 }
 
@@ -103,7 +125,7 @@ mod tests {
     #[test]
     fn dark_turns_the_plate_dark_and_the_symbol_light() {
         let mut data = tile();
-        restyle(&mut data, 48, 4, 40, Style { kind: IconStyle::Dark, ..Style::default() });
+        restyle(&mut data, 48, 4, 40, Style { tone: IconStyle::Dark, ..Style::default() });
         assert!(at(&data, 8, 24)[1] < 70, "plate {:?}", at(&data, 8, 24));
         assert!(at(&data, 24, 24)[1] > 180, "symbol {:?}", at(&data, 24, 24));
         assert_eq!(at(&data, 0, 0), [0, 0, 0, 0], "the margin stays clear");
@@ -111,15 +133,36 @@ mod tests {
 
     #[test]
     fn tinted_paints_the_symbol_in_the_tint_and_clear_makes_the_plate_see_through() {
-        let red = Style { kind: IconStyle::Tinted, tint: hue(0.0, 1.0), dark: true };
+        let red = Style { tinted: true, tint: hue(0.0, 1.0), ..Style::default() };
         let mut data = tile();
         restyle(&mut data, 48, 4, 40, red);
         let [b, g, r, _] = at(&data, 24, 24);
         assert!(r > 200 && g < 80 && b < 80, "symbol {:?}", [r, g, b]);
+        // Clear + Tinted: a see-through plate, the symbol opaque and red
         let mut data = tile();
-        restyle(&mut data, 48, 4, 40, Style { kind: IconStyle::Clear, ..red });
+        restyle(&mut data, 48, 4, 40, Style { glass: true, ..red });
         assert!(at(&data, 8, 24)[3] < 40, "plate alpha {}", at(&data, 8, 24)[3]);
-        assert!(at(&data, 24, 24)[3] > 200, "symbol alpha {}", at(&data, 24, 24)[3]);
+        let [b, g, r, a] = at(&data, 24, 24);
+        assert!(a > 200 && r > 200 && g < 90 && b < 90, "symbol {:?}", [r, g, b, a]);
+    }
+
+    #[test]
+    fn the_tones_combine_with_glass_and_tint() {
+        // Light + Tinted: a light plate, the symbol a deep red
+        let red = Style { tone: IconStyle::Light, tinted: true, tint: hue(0.0, 1.0), ..Style::default() };
+        let mut data = tile();
+        restyle(&mut data, 48, 4, 40, red);
+        assert!(at(&data, 8, 24)[1] > 200, "plate {:?}", at(&data, 8, 24));
+        let [b, g, r, _] = at(&data, 24, 24);
+        assert!(r > 120 && g < 60 && b < 60, "symbol {:?}", [r, g, b]);
+        // Dark + Clear: a darker see-through plate than plain Clear, the symbol white
+        let mut dark = tile();
+        restyle(&mut dark, 48, 4, 40, Style { tone: IconStyle::Dark, glass: true, ..Style::default() });
+        let mut clear = tile();
+        restyle(&mut clear, 48, 4, 40, Style { glass: true, ..Style::default() });
+        assert!(at(&dark, 8, 24)[3] > at(&clear, 8, 24)[3], "the dark glass is denser");
+        assert!(at(&dark, 8, 24)[1] < 10, "and black: {:?}", at(&dark, 8, 24));
+        assert!(at(&dark, 24, 24)[1] > 200, "symbol {:?}", at(&dark, 24, 24));
     }
 
     #[test]
@@ -145,11 +188,15 @@ fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
 
 /// Restyle a tile drawn without its sheen: premultiplied BGRA, `width` pixels square, the tile itself from `margin`
 /// to `margin + side`. The tile's plate is found along its edges; what is near a plate colour is background, the
-/// rest is the symbol. Dark: the background turns near-black and the symbol keeps its colours (a white symbol on a
-/// coloured plate takes the plate's colour, a dark one on a light plate turns light). Tinted: the same, in one
-/// colour. Clear: a clear tile with a white symbol, for the Dock's glass to show through.
+/// rest is the symbol. The choices combine:
+/// - the tone: Dark turns the background near-black and the symbol keeps its colours (a white symbol on a coloured
+///   plate takes the plate's colour, a dark one on a light plate turns light); Light is its mirror (a near-white
+///   background, a dark symbol on a dark plate turns dark);
+/// - Tinted: the symbol in one colour, on a tile of that tone (a tinted icon with the apps' own tone is dark);
+/// - Glass: the tile is see-through (a lens in the Dock's glass, see dock.rs), lightly tinted by the tone, and the
+///   symbol white (dark on a Light tile, or in the tint).
 pub fn restyle(data: &mut [u8], width: usize, margin: usize, side: usize, style: Style) {
-    if style.kind == IconStyle::Default || side < 8 {
+    if style.plain() || side < 8 {
         return;
     }
     let straight = |at: usize| -> Option<[f32; 3]> {
@@ -189,16 +236,19 @@ pub fn restyle(data: &mut [u8], width: usize, margin: usize, side: usize, style:
     let spread = |c: [f32; 3]| c.iter().cloned().fold(0.0, f32::max) - c.iter().cloned().fold(1.0, f32::min);
     let colourful_plate = spread(plate) > 0.22;
     let light_plate = luma(plate) > 0.55;
-    // the plate's colour, brightened, for a white symbol on it
-    let bright = {
+    // the plate's colour for a white symbol on it: brightened on a dark tile, deepened on a light one
+    let tinted_as = |lightness: f32| {
         let l = luma(plate).max(0.05);
-        plate.map(|c| (c * (0.78 / l)).min(1.0))
+        plate.map(|c| (c * (lightness / l)).min(1.0))
     };
+    let (bright, deep) = (tinted_as(0.78), tinted_as(0.42));
+    let light = style.tone == IconStyle::Light;
     let rows = data.len() / 4 / width.max(1);
     for y in 0..rows {
-        // the dark tiles have the plates' soft top light: 0.20 at the top to 0.08 at the bottom
+        // the tiles have the plates' soft top light: dark 0.20 at the top to 0.08 at the bottom, light 0.99 to 0.89
         let down = ((y as f32 - margin as f32) / side as f32).clamp(0.0, 1.0);
         let gray = 0.2 - 0.12 * down;
+        let pale = 0.99 - 0.1 * down;
         for x in 0..width {
             let at = y * width + x;
             let p = &mut data[at * 4..at * 4 + 4];
@@ -209,9 +259,11 @@ pub fn restyle(data: &mut [u8], width: usize, margin: usize, side: usize, style:
             let c = [p[2], p[1], p[0]].map(|v| (v as f32 / 255.0 / a).min(1.0));
             let near = plates.iter().map(|q| ((0..3).map(|i| (c[i] - q[i]).powi(2)).sum::<f32>() / 3.0).sqrt()).fold(1.0, f32::min);
             let background = if shaped { 0.0 } else { 1.0 - smooth(0.06, 0.22, near) };
+            let ink = 1.0 - background;
             let l = luma(c);
             let neutral = spread(c) < 0.18;
-            let symbol = if colourful_plate && neutral && l > 0.6 {
+            // the symbol on a dark tile, and on a light one
+            let on_dark = if colourful_plate && neutral && l > 0.6 {
                 mix(bright, [1.0; 3], (l - 0.6) * 0.4)
             } else if light_plate && neutral {
                 let v = 0.06 + 0.9 * (1.0 - l);
@@ -219,22 +271,48 @@ pub fn restyle(data: &mut [u8], width: usize, margin: usize, side: usize, style:
             } else {
                 c
             };
-            let base = mix([gray; 3], plate.map(|ch| ch * gray * 2.0), 0.08);
-            let (out, alpha) = match style.kind {
-                IconStyle::Dark => (mix(symbol, base, background), a),
-                IconStyle::Tinted => {
-                    let strength = (1.0 - background) * (0.55 + 0.45 * luma(symbol).max(l).powf(0.8));
+            let on_light = if colourful_plate && neutral && l > 0.6 {
+                deep
+            } else if !light_plate && neutral {
+                let v = 0.08 + 0.85 * (1.0 - l);
+                c.map(|ch| (ch + v - l).clamp(0.0, 1.0))
+            } else {
+                c
+            };
+            let (out, alpha) = if style.glass {
+                // a see-through tile tinted by the tone; the symbol white, dark on a Light tile, or in the tint
+                let (tile, tile_alpha) = match style.tone {
+                    IconStyle::Dark => ([0.0; 3], 0.28),
+                    IconStyle::Light => ([1.0; 3], 0.34),
+                    IconStyle::Default => ([1.0; 3], if style.dark { 0.06 } else { 0.1 }),
+                };
+                let symbol = match (style.tinted, light) {
+                    (true, false) => mix(style.tint, [1.0; 3], 0.1),
+                    (true, true) => mix(style.tint, [0.0; 3], 0.3),
+                    (false, false) => [1.0; 3],
+                    (false, true) => [0.12; 3],
+                };
+                let ink = smooth(0.15, 0.55, ink);
+                let alpha = tile_alpha + (0.97 - tile_alpha) * ink;
+                // straight colour of the tile and the symbol laid over each other
+                let out = mix(tile, symbol, ink * 0.97 / alpha.max(1e-3));
+                (out, a * alpha)
+            } else if style.tinted {
+                if light {
+                    let strength = ink * (0.6 + 0.4 * (1.0 - luma(on_light)).powf(0.8));
+                    let low = mix([pale; 3], style.tint, 0.08);
+                    let high = mix(style.tint, [0.0; 3], 0.25);
+                    (mix(low, high, strength.clamp(0.0, 1.0)), a)
+                } else {
+                    let strength = ink * (0.55 + 0.45 * luma(on_dark).max(l).powf(0.8));
                     let low = mix([gray * 0.6; 3], style.tint.map(|t| t * gray), 0.35);
-                    let high = mix(style.tint, [1.0; 3], 0.12 * luma(symbol));
+                    let high = mix(style.tint, [1.0; 3], 0.12 * luma(on_dark));
                     (mix(low, high, strength.clamp(0.0, 1.0)), a)
                 }
-                _ => {
-                    // Clear: the tile is a lens in the Dock's glass (an inlay, dock.rs); the bitmap adds only a faint
-                    // white to it and the symbol, white and nearly opaque
-                    let tile = if style.dark { 0.06 } else { 0.1 };
-                    let ink = smooth(0.15, 0.55, 1.0 - background);
-                    ([1.0; 3], a * (tile + (0.97 - tile) * ink))
-                }
+            } else if light {
+                (mix(on_light, mix([pale; 3], plate, 0.06), background), a)
+            } else {
+                (mix(on_dark, mix([gray; 3], plate.map(|ch| ch * gray * 2.0), 0.08), background), a)
             };
             p[3] = (alpha * 255.0).round() as u8;
             for (i, ch) in [2, 1, 0].into_iter().enumerate() {
@@ -466,7 +544,7 @@ pub fn bake_as(gfx: &Gfx, art: Art, style: Style) -> Result<ID2D1Bitmap1> {
     let dc = &gfx.dc;
     let margin = SIDE * BLEED;
     let whole = (SIDE + margin * 2.0) as u32;
-    let styled = style.kind != IconStyle::Default;
+    let styled = !style.plain();
     unsafe {
         let canvas = || {
             dc.CreateBitmap(
@@ -590,7 +668,7 @@ pub fn bake_as(gfx: &Gfx, art: Art, style: Style) -> Result<ID2D1Bitmap1> {
         } else {
             list.cast()?
         };
-        let clear = style.kind == IconStyle::Clear;
+        let clear = style.glass;
 
         dc.SetTarget(&target);
         dc.BeginDraw();
