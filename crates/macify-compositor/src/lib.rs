@@ -941,7 +941,8 @@ impl App {
                     }
                 }
             }
-            let covering = busy() || foreground_covers_monitor();
+            // Macify's own fullscreen window (Mission Control) is no game: the shell reports it as one too
+            let covering = !own_window_in_front() && (busy() || foreground_covers_monitor());
             if covering && !self.fullscreen && (!capture_mode::is_active() || capture_mode::manual_active()) {
                 self.fullscreen = true;
                 self.fullscreen_polled = true;
@@ -1180,6 +1181,9 @@ impl App {
                 }
                 Reply::Done(0)
             }
+            // Mission Control is a fullscreen window in front, and the shell tells the appbars so: hiding everything
+            // for it closed Mission Control again a moment after it opened. Macify's own windows do not count.
+            WM_APPBAR if wparam.0 as u32 == ABN_FULLSCREENAPP && lparam.0 != 0 && (self.mission.is_some() || own_window_in_front()) => Reply::Done(0),
             WM_APPBAR if wparam.0 as u32 == ABN_FULLSCREENAPP => {
                 let visible = lparam.0 == 0;
                 self.fullscreen = !visible;
@@ -1483,6 +1487,16 @@ fn under_bar(frame: RECT, top: i32, screen: (i32, i32)) -> bool {
 }
 
 /// Whether the window in front is not ours and covers its whole monitor (a fullscreen game or video).
+/// Whether the window in front is one of Macify's own (Mission Control, a menu, Spotlight...).
+fn own_window_in_front() -> bool {
+    unsafe {
+        let front = GetForegroundWindow();
+        let mut pid = 0;
+        GetWindowThreadProcessId(front, Some(&mut pid));
+        !front.0.is_null() && pid == windows::Win32::System::Threading::GetCurrentProcessId()
+    }
+}
+
 fn foreground_covers_monitor() -> bool {
     use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
     unsafe {
