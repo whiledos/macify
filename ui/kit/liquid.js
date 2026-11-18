@@ -32,7 +32,9 @@ function container() {
 
 // The displacement map of a w x h capsule/rounded rectangle with corner radius r: red and green carry the
 // sample offset along x and y (0.5 = none), scaled so that `scale` reaches the largest offset.
-function displacement(w, h, r, strength) {
+// `zoom` adds a magnifying lens (0 = none): every point samples that share closer to the middle, as the knob of a
+// switch or slider does in iOS 26 while it is held.
+function displacement(w, h, r, strength, zoom = 0) {
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
@@ -61,8 +63,8 @@ function displacement(w, h, r, strength) {
       if (d > 0) continue;
       const s = shift(-d);
       const i = (y * w + x) * 2;
-      field[i] = nx * s;
-      field[i + 1] = ny * s;
+      field[i] = nx * s - px * zoom;
+      field[i + 1] = ny * s - py * zoom;
       most = Math.max(most, Math.abs(field[i]), Math.abs(field[i + 1]));
     }
   }
@@ -77,11 +79,11 @@ function displacement(w, h, r, strength) {
   return { url: canvas.toDataURL(), scale };
 }
 
-function filterFor(w, h, r, strength, blur) {
-  const key = `${w}x${h}r${r}s${strength}b${blur}`;
+function filterFor(w, h, r, strength, blur, zoom) {
+  const key = `${w}x${h}r${r}s${strength}b${blur}z${zoom}`;
   if (filters.has(key)) return filters.get(key);
   const id = `lg-${++seq}`;
-  const { url, scale } = displacement(w, h, r, strength);
+  const { url, scale } = displacement(w, h, r, strength, zoom);
   const filter = document.createElementNS(NS, "filter");
   filter.id = id;
   for (const [k, v] of Object.entries({ x: 0, y: 0, width: w, height: h, filterUnits: "userSpaceOnUse", primitiveUnits: "userSpaceOnUse", "color-interpolation-filters": "sRGB" })) filter.setAttribute(k, v);
@@ -108,15 +110,16 @@ function update(el) {
   if (w < 2 || h < 2) return;
   if (!svgBackdrop) { el.style.backdropFilter = el.style.webkitBackdropFilter = `blur(${options.blur * 3 + 4}px) saturate(1.2)`; return; }
   const r = Math.round(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0);
-  const id = filterFor(w, h, r, options.strength, options.blur);
+  const id = filterFor(w, h, r, options.strength, options.blur, options.zoom);
   el.style.backdropFilter = el.style.webkitBackdropFilter = `url(#${id})`;
 }
 
-/** Make `el` a piece of in-window Liquid Glass. `strength` scales the bend (1 = the shader's), `blur` is in px. */
-export function liquid(el, { strength = 0.55, blur = 0.6 } = {}) {
+/** Make `el` a piece of in-window Liquid Glass. `strength` scales the bend (1 = the shader's), `blur` is in px,
+ *  `zoom` magnifies (a lens knob). `rim: false` leaves out the capsule's own tint and rim (a knob draws its own). */
+export function liquid(el, { strength = 0.55, blur = 0.6, zoom = 0, rim = true } = {}) {
   if (!el) return el;
-  el.classList.add("lg");
-  watched.set(el, { strength, blur });
+  if (rim) el.classList.add("lg");
+  watched.set(el, { strength, blur, zoom });
   observer?.observe(el);
   update(el);
   return el;

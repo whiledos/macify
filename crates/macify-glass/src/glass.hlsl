@@ -26,7 +26,7 @@
 // Distances in the cbuffer are physical pixels; the recipe is in points and multiplied by
 // S (= uView.z, physical pixels per point), so the look is the same at any DPI and dock size.
 
-#define MAX_SHAPES 16
+#define MAX_SHAPES 32
 // share of the displacement spread between the red and blue taps (recipe::DISPERSION)
 #define DISPERSION 0.06
 // how much stronger the Dock's lens (displacement and its reach) and rim light are than the recipe
@@ -49,7 +49,7 @@ cbuffer Scene : register(b0) {
     float4 uR7;             // specular curvature, gain, effectOffset, -
     float4 uR8;             // glassShadowOpacity, shadow effectOffset, faceColorMatrixWhite, faceColorMatrixBlack
     float4 uA[MAX_SHAPES];  // cx, cy, half width, half height (px)
-    float4 uB[MAX_SHAPES];  // kind, corner radius px (0 = automatic), opacity 0..1, variant (0 regular, 1 clear)
+    float4 uB[MAX_SHAPES];  // kind (+16: an inlay, see `inlays`), corner radius px (0 = automatic), opacity 0..1, variant (0 regular, 1 clear)
     float4 uC[MAX_SHAPES];  // x: frost 0..1 (explicit), y: adapt 0..1, z: scatter bias (mip levels), w: 1 = scatter like the liquid-glass prototype
 };
 
@@ -108,7 +108,7 @@ float sdHex(float2 p, float r) {
 float shapeDistance(float2 p, int i) {
     float4 A = uA[i];
     float4 B = uB[i];
-    int kind = (int)B.x;
+    int kind = ((int)B.x) % 16;
     float2 q = p - A.xy;
     float2 hs = A.zw;
     float r = min(hs.x, hs.y);
@@ -244,6 +244,48 @@ float lobe(float delta, float spread) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Inlays (kind + 16): pieces set into the glass, the Dock's Clear icons. Where one leaves the surface it is part
+// of it (the union); inside it, it bends the backdrop once more with the recipe's two refractions measured from
+// its own edge, and lights its own rim, so every icon is a lens of its own in the Dock.
+// ---------------------------------------------------------------------------------------------
+
+struct Inlay {
+    float2 shift;   // extra displacement, px
+    float inside;   // 0 .. 1, coverage of the nearest inlay
+    float rim;      // its key and fill light
+};
+
+Inlay inlays(float2 p, float S) {
+    Inlay o;
+    o.shift = float2(0, 0); o.inside = 0.0; o.rim = 0.0;
+    int n = (int)uView.w;
+    float ca = cos(uLight.w), sa = sin(uLight.w);
+    float2 L0 = normalize(float2(-0.55, -0.83));
+    float2 Lk = float2(L0.x * ca - L0.y * sa, L0.x * sa + L0.y * ca);
+    [loop] for (int i = 0; i < MAX_SHAPES; i++) {
+        if (i >= n) break;
+        if ((int)uB[i].x < 16) continue;
+        float di = shapeDistance(p, i);
+        if (di > 1.0) continue;
+        float2 g = float2(shapeDistance(p + float2(1, 0), i) - shapeDistance(p - float2(1, 0), i),
+                          shapeDistance(p + float2(0, 1), i) - shapeDistance(p - float2(0, 1), i));
+        float gl = length(g);
+        g = gl > 1e-4 ? g / gl : float2(0, 0);
+        float inset = max(-di / S, 0.0);
+        float small = max(min(uA[i].z, uA[i].w) / S, 1.0);
+        float shift = refraction(uR0.x, min(uR0.y, small * 0.6), inset) + refraction(uR0.z, min(uR0.w, small), inset);
+        float inside = saturate(0.5 - di) * saturate(uB[i].z);
+        o.shift += g * shift * S * inside;
+        o.inside = max(o.inside, inside);
+        float theta = atan2(g.y, g.x) - atan2(Lk.y, Lk.x);
+        float band = pow(saturate(1.0 - abs(inset - abs(uR7.z)) / max(uR5.w, 1e-3)), 1.0 / max(uR7.x, 1e-3));
+        // only the key light's side and, weaker, the fill light's: not a line all the way round
+        o.rim += inside * band * uR7.y * 0.75 * (uR5.x * lobe(theta - uR5.y, uR5.z) + 0.6 * uR6.x * lobe(theta - uR6.y, uR6.z));
+    }
+    return o;
+}
+
+// ---------------------------------------------------------------------------------------------
 // The glass
 // ---------------------------------------------------------------------------------------------
 
@@ -298,6 +340,9 @@ float4 ps(float4 sv : SV_Position) : SV_Target {
         if (f.variant > 0.5) lod = log2(S) * 0.5;
         if (panel > 0.5) lod = max(lod, lerp(0.35, 4.0, saturate(f.frost + clarity * 0.5)) + log2(S));
         lod = max(lod + f.bias, 0.0);
+        Inlay il = inlays(p, S);
+        // an inlay is clear glass that scatters a little, so a busy backdrop does not fight the symbol on it
+        lod = lerp(lod, log2(S) + 1.6, il.inside);
 
         if (matte) {
             // Reduce Transparency: a matte fill. A heavily blurred hint of the backdrop keeps the
@@ -307,8 +352,9 @@ float4 ps(float4 sv : SV_Position) : SV_Target {
             col = lerp(hint, body, 0.93);
         } else {
             // ---- background: the backdrop, blurred as much as the distance stops say
-            float3 sharp = backdrop(p, f.variant > 0.5 ? 0.0 : log2(S));
-            float3 back = lerp(sharp, frostSample(p, lod), blurOpacity(-inset));
+            float2 q = p + il.shift;
+            float3 sharp = backdrop(q, f.variant > 0.5 ? 0.0 : log2(S));
+            float3 back = lerp(sharp, frostSample(q, lod), blurOpacity(-inset));
 
             // ---- refraction: GlassBackground's inner and outer refraction, each with the quarter-circle
             // profile of glassForeground_v1, added along the edge normal: a strong inward pull at the rim
@@ -321,7 +367,7 @@ float4 ps(float4 sv : SV_Position) : SV_Target {
             float shift = lens * (refraction(uR0.x, min(uR0.y * lens, small), inset) + refraction(uR0.z, min(uR0.w * lens, small), inset));
             float2 A = g * shift * S;
             float2 B = g * abs(shift) * DISPERSION * S;
-            float2 base = p + A;
+            float2 base = p + A + il.shift;
             float3 acc = 0;
             [unroll] for (int k = 0; k < 3; k++) {
                 float t = 1.0 - k / 3.0;                     // 1, 2/3, 1/3
@@ -337,7 +383,8 @@ float4 ps(float4 sv : SV_Position) : SV_Target {
             }
             float3 fore = acc * float3(0.5, 1.0 / 3.0, 0.5);
             float t0 = saturate((-inset - uR1.x) / (uR1.y - uR1.x));
-            float keep = uR1.z * (1.0 - t0);
+            // deep inside the Dock the displaced copy has faded out; inside an inlay it is its lens again
+            float keep = lerp(uR1.z * (1.0 - t0), uR1.z, il.inside);
             col = lerp(back, fore, keep);
 
             // ---- face: the colour matrix (saturation around Rec. 709 luma, black and white points)
@@ -347,6 +394,9 @@ float4 ps(float4 sv : SV_Position) : SV_Target {
 
             // ambient brightness of what is behind this part of the glass
             float amb = luma(backdrop(base, 6.0));
+
+            // an inlay dims what is bright behind it, as Apple's Clear glass does, so its white symbol stays readable
+            col *= 1.0 - il.inside * (0.18 + 0.30 * smoothstep(0.35, 0.85, amb));
 
             if (f.variant > 0.5) {
                 // clear: a dimming layer (35%) when the content is bright; the Tinted end of the
@@ -392,7 +442,7 @@ float4 ps(float4 sv : SV_Position) : SV_Target {
         float bandF = pow(saturate(1.0 - abs(inset - offset) / max(uR6.w, 1e-3)), 1.0 / max(uR7.x, 1e-3));
         float spec = uR7.y * (uR5.x * key * bandK + uR6.x * fill * bandF) * (f.autos > 1.5 ? DOCK_RIM : 1.0);
         float tone = matte ? 0.18 : 1.0;
-        col += tone * spec;
+        col += tone * (spec + il.rim);
 
         // ---- illumination from within: starts under the pointer and spreads through the glass
         float glow = uLight.z;

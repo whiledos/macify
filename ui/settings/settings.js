@@ -56,11 +56,50 @@ function badge(className = "badge") {
   return el;
 }
 
+// ---- the Dock's icon style: iOS 18's Customize sheet, four cards with sample icons ----------------------
+// The colour of Tinted icons: hue and saturation at full value, as the Dock bakes it (macify-dock tile::hue).
+function tintColor() {
+  const hue = get("dock.iconTintHue") ?? 210, sat = get("dock.iconTintSaturation") ?? 0.55;
+  const h6 = ((hue % 360) + 360) % 360 / 60, x = 1 - Math.abs((h6 % 2) - 1);
+  const rgb = [[1, x, 0], [x, 1, 0], [0, 1, x], [0, x, 1], [x, 0, 1], [1, 0, x]][Math.floor(h6) % 6];
+  return `rgb(${rgb.map((c) => Math.round((1 - sat + sat * c) * 255)).join(",")})`;
+}
+
+const SAMPLES = [
+  ["#34c759", '<path d="M12 5c4.4 0 8 2.8 8 6.3s-3.6 6.3-8 6.3c-.9 0-1.8-.1-2.6-.4L5.6 19l1-3.2C5 14.6 4 13 4 11.3 4 7.8 7.6 5 12 5z" fill="currentColor"/>'],
+  ["#0a84ff", '<circle cx="12" cy="12" r="7.5"/><path d="M15.2 8.8l-2 4.4-4.4 2 2-4.4z" fill="currentColor" stroke="none"/>'],
+  ["#ff375f", '<path d="M10 17.5V7.2l8-1.7v9.8" /><circle cx="8" cy="17.5" r="2" fill="currentColor"/><circle cx="16" cy="15.3" r="2" fill="currentColor"/>'],
+];
+
+function sampleIcon(style, [color, glyph]) {
+  const tile = h("span", { className: `sample ${style}` });
+  tile.style.setProperty("--c", color);
+  tile.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${glyph}</svg>`;
+  return tile;
+}
+
+function iconStyle(row, onChange) {
+  const cards = row.options.map(([value, label]) => {
+    const card = h("button", { className: "style-card", onclick: () => { set(value); onChange(value); } },
+      h("span", { className: "style-shot" }, SAMPLES.map((sample) => sampleIcon(value, sample))),
+      h("span", { className: "style-name", textContent: t(label) }));
+    card.dataset.value = value;
+    return card;
+  });
+  const el = h("div", { className: "style-cards", role: "radiogroup" }, cards);
+  const set = (value) => {
+    el.style.setProperty("--tint", tintColor());
+    for (const card of cards) card.setAttribute("aria-checked", String(card.dataset.value === value));
+  };
+  return { el, set, wide: true };
+}
+
 // ---- controls from the declarative description ---------------------------------------------------
 function control(row) {
   const onChange = (value) => save(row.path, value);
   const fmt = kit.formats[row.format || "plain"];
   switch (row.control) {
+    case "iconstyle": return iconStyle(row, onChange);
     case "toggle": return kit.toggle({ onChange });
     case "segmented": return kit.segmented({ options: row.options.map(([v, l]) => [v, t(l)]), onChange });
     case "popup": return kit.popup({ options: row.options.map(([v, l]) => [v, t(l)]), onChange });
@@ -69,6 +108,8 @@ function control(row) {
     case "slider": {
       const value = h("span", { className: "value" });
       const slider = kit.slider({ min: row.min, max: row.max, step: row.step, onChange: (v) => { value.textContent = fmt(v); onChange(v); } });
+      // a colour track (the tint's hue, its saturation) instead of the accent fill
+      if (row.track) slider.el.classList.add(`track-${row.track}`);
       const ctl = { el: h("div", { className: "ctl" }, slider.el, row.ends ? null : value), set: (v) => { slider.set(v); value.textContent = fmt(v); } };
       if (row.ends) {
         // "Clear ... Tinted": the end labels replace the numeric value
@@ -97,7 +138,18 @@ function rowElement(row) {
     h("div", { className: "label", textContent: t(row.label) }),
     row.help ? h("div", { className: "help", textContent: t(row.help) }) : null);
   const slider = row.control === "slider";
-  return h("div", { className: `row${isReset ? " reset" : ""}` }, text, isReset || slider ? ctl.el : h("div", { className: "ctl" }, ctl.el));
+  const el = ctl.wide
+    ? h("div", { className: "row wide" }, text, ctl.el)
+    : h("div", { className: `row${isReset ? " reset" : ""}` }, text, isReset || slider ? ctl.el : h("div", { className: "ctl" }, ctl.el));
+  // a row that only matters for one value of another setting (the tint, for Tinted icons)
+  if (row.when) { conditional.push([el, row.when]); el.hidden = get(row.when[0]) !== row.when[1]; }
+  return el;
+}
+
+const conditional = []; // [row element, [path, value]]
+function applyConditions() {
+  for (const [el, [path, value]] of conditional) el.hidden = get(path) !== value;
+  document.documentElement.style.setProperty("--tint-full", tintColor());
 }
 
 function groupElements(group) {
@@ -146,6 +198,7 @@ function searchResults() {
 let swapping = true;
 async function render() {
   bindings.clear();
+  conditional.length = 0;
   const root = $("panel");
   root.replaceChildren();
   root.classList.toggle("search-panel", !!query);
@@ -161,6 +214,7 @@ async function render() {
     if (panel.about) root.append(await aboutPanel());
     else root.append(heroOf(panel), ...panel.groups.flatMap(groupElements));
   }
+  applyConditions();
   $("back").disabled = !trail.back.length;
   $("fwd").disabled = !trail.forward.length;
   // the new panel slides in (not on every live update of a value)
@@ -210,6 +264,7 @@ function sync(next) {
   applyTheme();
   if (shownLanguage !== next.general.language) { applyLanguage(); renderNav(); render(); return; }
   for (const [path, list] of bindings) for (const ctl of list) ctl.set(get(path));
+  applyConditions();
   kit.glass.sync();
 }
 

@@ -93,3 +93,28 @@ Object.assign(uk, {
   "Built on vexar’s Tahoe Dock and Islet, since reworked completely.": "Засновано на Tahoe Dock та Islet від vexar, відтоді повністю перероблено.",
   "Liquid Glass and the Dock’s magnification follow macOS 27.2.1. Design by Apple.": "Liquid Glass і збільшення Dock повторюють macOS 27.2.1. Дизайн — Apple.",
 });
+
+// Sound and icons 1.0.3: the Sound panel and the Dock's icon style.
+Object.assign(uk, {
+  "Icons": "Значки",
+  "Icon style": "Стиль значків",
+  "Default": "Стандартний",
+  "Dark": "Темний",
+  "Clear": "Прозорий",
+  "Tinted": "Тонований",
+  "Tint colour": "Колір відтінку",
+  "Tint strength": "Насиченість відтінку",
+  "Sound": "Звук",
+  "Output": "Вихід",
+  "Input": "Вхід",
+  "Share of the output level": "Частка від загальної гучності",
+  "Sound Settings…": "Налаштування звуку…",
+  "System Sounds": "Системні звуки",
+  "Muted": "Без звуку",
+  "Mute": "Вимкнути звук",
+  "No microphone": "Немає мікрофона",
+  "No output device": "Немає пристрою виводу",
+  "No app is playing sound.": "Жоден застосунок не відтворює звук.",
+  "All": "Усі",
+  "Fewer": "Менше",
+});

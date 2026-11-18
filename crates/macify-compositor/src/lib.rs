@@ -141,6 +141,13 @@ pub fn set_center_opener(open: impl Fn() + Send + Sync + 'static) {
     let _ = CENTER_OPENER.set(Box::new(open));
 }
 
+/// What the Volume icon does: the app shows (or hides) its Sound panel, with its top right corner at the point.
+static SOUND_OPENER: std::sync::OnceLock<Box<dyn Fn(i32, i32) + Send + Sync>> = std::sync::OnceLock::new();
+
+pub fn set_sound_opener(open: impl Fn(i32, i32) + Send + Sync + 'static) {
+    let _ = SOUND_OPENER.set(Box::new(open));
+}
+
 static FINDER_OPENER: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
 
 /// Register what the dock's Finder icon does: the app opens (or raises) its Finder window.
@@ -367,6 +374,13 @@ impl App {
     }
 
     fn toggle_control(&mut self, sound: bool) -> Result<()> {
+        // the Volume icon (and Control Center's output button) open the app's Sound panel: devices and app levels
+        if sound && let Some(open) = SOUND_OPENER.get() {
+            let at = self.bar.anchor(true);
+            self.close(false)?;
+            open(at.x, at.y);
+            return Ok(());
+        }
         if self.control.as_ref().is_some_and(|control| !control.is_closing() && control.sound == sound) {
             return self.close(true);
         }

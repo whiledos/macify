@@ -9,6 +9,7 @@
 mod center;
 mod commands;
 mod finder;
+mod sound;
 mod spotlight;
 mod system;
 mod tray;
@@ -134,6 +135,8 @@ fn run() -> Result<(), String> {
             macify_compositor::set_spotlight_opener(move |mode| spotlight::toggle(&spot, mode));
             let center = handle.clone();
             macify_compositor::set_center_opener(move || center::toggle(&center));
+            let volume = handle.clone();
+            macify_compositor::set_sound_opener(move |x, y| sound::toggle(&volume, x, y));
             spotlight::start(&handle);
             system::start_theme_sync();
             let finder = handle.clone();
@@ -208,6 +211,15 @@ fn run() -> Result<(), String> {
             center::center_notes_get,
             center::center_notes_set,
             center::center_hide,
+            sound::sound_state,
+            sound::sound_set_default,
+            sound::sound_set_volume,
+            sound::sound_set_mute,
+            sound::sound_set_app_volume,
+            sound::sound_set_app_mute,
+            sound::sound_fit,
+            sound::sound_hide,
+            sound::sound_settings,
             system::system_info,
         ])
         .build(tauri::generate_context!())

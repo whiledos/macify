@@ -405,6 +405,21 @@ pub enum FinderApp {
     Explorer,
 }
 
+/// How the Dock's icons look, as in iOS 18's Customize sheet (and iOS 26's Clear icons).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IconStyle {
+    /// The apps' own icons.
+    #[default]
+    Default,
+    /// Dark backgrounds; the artwork keeps its colours.
+    Dark,
+    /// Liquid Glass: a clear tile and a white symbol, the Dock's glass shows through.
+    Clear,
+    /// One colour: the symbol in the tint on a dark tile.
+    Tinted,
+}
+
 /// Tahoe Dock preferences (vexar). Ranges are the ones the dock was built around.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -428,6 +443,10 @@ pub struct DockSettings {
     pub show_recents: bool,
     pub minimize_effect: MinimizeEffect,
     pub finder_app: FinderApp,
+    pub icon_style: IconStyle,
+    /// The colour of Tinted icons: hue in degrees and saturation 0..1 (iOS 18's two sliders).
+    pub icon_tint_hue: f32,
+    pub icon_tint_saturation: f32,
 }
 
 impl Default for DockSettings {
@@ -449,6 +468,9 @@ impl Default for DockSettings {
             show_recents: true,
             minimize_effect: MinimizeEffect::Genie,
             finder_app: FinderApp::Macify,
+            icon_style: IconStyle::Default,
+            icon_tint_hue: 210.0,
+            icon_tint_saturation: 0.55,
         }
     }
 }
@@ -465,6 +487,8 @@ impl DockSettings {
         self.spacing = finite(self.spacing, defaults.spacing, 4.0, 28.0);
         self.frost = finite(self.frost, defaults.frost, 0.0, 1.0);
         self.window_effect_ms = finite(self.window_effect_ms, defaults.window_effect_ms, 180.0, 800.0);
+        self.icon_tint_hue = finite(self.icon_tint_hue, defaults.icon_tint_hue, 0.0, 360.0);
+        self.icon_tint_saturation = finite(self.icon_tint_saturation, defaults.icon_tint_saturation, 0.0, 1.0);
         self
     }
 }
@@ -1040,7 +1064,7 @@ mod tests {
                             }
                         }
                         "toggle" => { store.set_path(path, serde_json::json!(true)).unwrap(); store.set_path(path, serde_json::json!(false)).unwrap(); }
-                        "segmented" | "popup" => {
+                        "segmented" | "popup" | "iconstyle" => {
                             for option in row["options"].as_array().unwrap() {
                                 let value = option[0].clone();
                                 let now = store.set_path(path, value.clone()).unwrap();

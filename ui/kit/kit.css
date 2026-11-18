@@ -78,14 +78,14 @@
   --lg-press: rgba(0, 0, 0, 0.07);
 }
 :root[data-theme="dark"] {
-  --lg-tint: rgba(120, 120, 128, 0.16);
-  --lg-key: rgba(255, 255, 255, 0.42);
-  --lg-fill: rgba(255, 255, 255, 0.16);
+  --lg-tint: rgba(150, 150, 160, 0.13);
+  --lg-key: rgba(255, 255, 255, 0.62);
+  --lg-fill: rgba(255, 255, 255, 0.26);
   --lg-edge: rgba(0, 0, 0, 0.35);
   --lg-shadow: 0 6px 18px rgba(0, 0, 0, 0.28), 0 1px 3px rgba(0, 0, 0, 0.25);
   --lg-press: rgba(255, 255, 255, 0.1);
 }
-.lg { position: relative; isolation: isolate; background: var(--lg-tint); box-shadow: 0 0 0 0.5px var(--lg-edge), var(--lg-shadow); }
+.lg { position: relative; isolation: isolate; background: var(--lg-tint); box-shadow: 0 0 0 0.5px var(--lg-edge), inset 0 0 6px rgba(255, 255, 255, 0.05), var(--lg-shadow); }
 .lg::after {
   content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 2; padding: 1px;
   background: linear-gradient(150deg, var(--lg-key), transparent 32%, transparent 62%, var(--lg-fill));
@@ -132,21 +132,40 @@ body.inactive .lights:not(:hover) button:not(.on) { background: var(--fill-stron
 .row .value { min-width: 54px; text-align: right; color: var(--ink-dim); font-variant-numeric: tabular-nums; }
 .row .ends { display: flex; justify-content: space-between; color: var(--ink-faint); font-size: 11px; }
 
-/* ---- switch: 54 x 24 track, the knob widens while pressed ----------------------------------------- */
+/* ---- knobs of switches and sliders: white at rest, a Liquid Glass lens while held (iOS 26) ----------------------
+   kit.js `holdable` puts the bending, magnifying backdrop filter on the knob (kit/liquid.js); at rest the white
+   covers it, while held the knob grows, clears and shows the track bent and magnified, with the recipe's key light
+   from the upper left and fill light from the opposite side on its rim. */
+:root {
+  --knob-glass: rgba(255, 255, 255, 0.1);
+  --knob-rim: inset 0 0 0 0.5px rgba(255, 255, 255, 0.6), inset 1.5px 1.5px 1px -0.5px rgba(255, 255, 255, 0.95), inset -1.5px -1.5px 1px -0.5px rgba(255, 255, 255, 0.45), 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 6px 16px rgba(0, 0, 0, 0.18);
+}
+:root[data-theme="dark"] {
+  --knob-glass: rgba(255, 255, 255, 0.12);
+  --knob-rim: inset 0 0 0 0.5px rgba(255, 255, 255, 0.4), inset 1.5px 1.5px 1px -0.5px rgba(255, 255, 255, 0.75), inset -1.5px -1.5px 1px -0.5px rgba(255, 255, 255, 0.3), 0 0 0 0.5px rgba(0, 0, 0, 0.3), 0 6px 16px rgba(0, 0, 0, 0.35);
+}
+.toggle .knob, .slider .thumb {
+  position: absolute; background: var(--knob);
+  transition: left 0.3s var(--spring), top 0.26s var(--spring), width 0.26s var(--spring), height 0.26s var(--spring), margin 0.26s var(--spring), background-color 0.18s ease, box-shadow 0.18s ease;
+}
+.held .knob, .slider.held .thumb { background: var(--knob-glass); box-shadow: var(--knob-rim); }
+:root[data-reduce-transparency] .held .knob, :root[data-reduce-transparency] .slider.held .thumb { background: var(--knob); }
+
+/* ---- switch: 54 x 24 track; the knob grows into a lens while pressed ------------------------------------------ */
 .toggle { width: 54px; height: 24px; border-radius: 12px; background: var(--fill-strong); position: relative; transition: background 0.2s; flex: none; }
-.toggle::after { content: ""; position: absolute; top: 2px; left: 2px; width: 32px; height: 20px; border-radius: 10px; background: var(--knob); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 2px 5px rgba(0, 0, 0, 0.22); transition: transform 0.26s var(--spring), width 0.16s ease; }
-.toggle:active::after { width: 38px; }
+.toggle .knob { top: 2px; left: 2px; width: 32px; height: 20px; border-radius: 10px; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 2px 5px rgba(0, 0, 0, 0.22); }
 .toggle[aria-checked="true"] { background: var(--accent); }
-.toggle[aria-checked="true"]::after { transform: translateX(18px); }
-.toggle[aria-checked="true"]:active::after { transform: translateX(12px); }
+.toggle[aria-checked="true"] .knob { left: 20px; }
+.toggle.held .knob { top: -4px; left: -3px; width: 42px; height: 32px; border-radius: 16px; }
+.toggle.held[aria-checked="true"] .knob { left: 15px; }
 .toggle:focus-visible, .seg button:focus-visible, .stepper button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-/* ---- slider with a glass thumb ------------------------------------------------------------ */
+/* ---- slider: the thumb is a lens while dragged -------------------------------------------------------------- */
 .slider { position: relative; width: 220px; height: 28px; touch-action: none; }
 .slider .track { position: absolute; left: 0; right: 0; top: 12px; height: 4px; border-radius: 2px; background: var(--fill-strong); }
 .slider .fill { position: absolute; left: 0; top: 12px; height: 4px; border-radius: 2px; background: var(--accent); }
-/* transparent on purpose: the compositor draws real glass under [data-glass] */
-.slider .thumb { position: absolute; top: 2px; width: 38px; height: 24px; margin-left: -19px; border-radius: 12px; background: var(--knob); box-shadow: 0 0 0 0.5px var(--line), 0 1px 4px rgba(0, 0, 0, 0.3); }
+.slider .thumb { top: 2px; width: 38px; height: 24px; margin-left: -19px; border-radius: 12px; box-shadow: 0 0 0 0.5px var(--line), 0 1px 4px rgba(0, 0, 0, 0.3); transition-property: top, width, height, margin, background-color, box-shadow; }
+.slider.held .thumb { top: -4px; width: 52px; height: 36px; margin-left: -26px; border-radius: 18px; }
 .slider:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px; }
 
 /* ---- segmented control (a capsule of 28 px segments), pop-up button, stepper, color well, push button ---- */

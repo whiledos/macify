@@ -30,9 +30,9 @@ use windows_numerics::Vector2;
 use crate::fisheye::Fish;
 use crate::tile::{self, Art};
 
-use macify_core::settings::{self, DockSettings, FinderApp};
+use macify_core::settings::{self, DockSettings, FinderApp, IconStyle};
 use macify_glass::{
-    engine::{Scene, Shape},
+    engine::{MAX_SHAPES, Scene, Shape, ShapeKind},
     gfx::{Canvas, Capture, Gfx, Lens, TEXT_FONT, color, rect, live_change, sift},
     look,
 };
@@ -125,6 +125,15 @@ const APPS_DARK_PNG: &[u8] = include_bytes!("../assets/apps-dark.png");
 /// `<name>.png` (any theme) wins if the user put one there, e.g. the real macOS 26 icons of both looks;
 /// otherwise the bundled icon of the theme is used (see assets/CREDITS.md). `name` is `finder` or `apps`.
 fn themed_icon(gfx: &Gfx, name: &str, dark: bool) -> Option<ID2D1Bitmap1> {
+    // the restyled looks start from the dark artwork; Dark is that artwork as it is
+    let style = tile::style();
+    // Clear and Tinted need a symbol to show: the drawn Finder face and Apps grid have one (their pictures are
+    // full artwork the restyle cannot tell apart from their plates), so the caller falls back to those
+    if matches!(style.kind, IconStyle::Clear | IconStyle::Tinted) {
+        return None;
+    }
+    let dark = dark || style.kind != IconStyle::Default;
+    let style = if style.kind == IconStyle::Dark { tile::Style { kind: IconStyle::Default, ..style } } else { style };
     let folder = macify_core::paths::state_dir().join("icons");
     let mut files = Vec::new();
     if dark {
@@ -142,7 +151,7 @@ fn themed_icon(gfx: &Gfx, name: &str, dark: bool) -> Option<ID2D1Bitmap1> {
                 (false, true) => APPS_DARK_PNG,
             })
         })?;
-    tile::bake(gfx, Art::Bare(&pixels)).ok()
+    tile::bake_as(gfx, Art::Bare(&pixels), style).ok()
 }
 
 enum Kind {
@@ -205,6 +214,10 @@ pub struct Dock {
     hide: f32,
     hide_target: f32,
     region_hidden: bool,
+    /// Whether the dock was put back on top for the icons that rise now (see `clip`).
+    raised: bool,
+    /// The icon style the icons were baked in (rebaked when it changes, see `restyle`).
+    style: tile::Style,
     leave_since: Option<Instant>,
     /// A pinned icon under a pressed button: (index, x, y). Becomes a drag once it moves.
     candidate: Option<(usize, f32, f32)>,
@@ -325,6 +338,8 @@ impl Dock {
             let lens = Lens::new(gfx, &canvas)?;
 
             apps::set_dark(look::current().dark);
+            let style = tile::Style::of(&settings::dock(), look::current().dark);
+            tile::set_style(style);
             let pins = apps::load_pins();
             // The macOS 26 icons for Finder and Apps (see CREDITS.md); the drawn tiles are the fallback.
             // A tile that fails to draw must not stop the dock from starting.
@@ -388,6 +403,8 @@ impl Dock {
                 hide: 0.0,
                 hide_target: 0.0,
                 region_hidden: false,
+                raised: false,
+                style,
                 leave_since: None,
                 candidate: None,
                 reorder: None,
@@ -840,6 +857,15 @@ impl Dock {
                 bottom: height,
             }
         };
+        // Another always-on-top window raised after the dock (a browser's picture-in-picture, an app's "stay on top")
+        // sits above it in the topmost band and cut off the magnified icons: the dock takes the top again whenever
+        // its icons rise above the bar.
+        if lifted && !self.raised {
+            unsafe {
+                let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
+            }
+        }
+        self.raised = lifted;
         let region = if self.region_hidden { RECT::default() } else { region };
         if region != self.region {
             self.region = region;
@@ -866,15 +892,19 @@ impl Dock {
         // The dock is regular glass, as in the liquid-glass prototype: light over light content,
         // dark over dark, with the Settings slider pushing it toward Tinted.
         let look = look::current();
-        if self.dark != look.dark {
-            // the theme changed: Finder and Apps switch to the icons of the new look
+        let style = tile::Style::of(&self.settings, look.dark);
+        if self.dark != look.dark || self.style != style {
+            // the theme or the icon style changed: every icon is baked again (Finder and Apps switch to the icons of
+            // the new look)
             self.dark = look.dark;
+            self.style = style;
+            tile::set_style(style);
             let dark = self.dark;
             apps::set_dark(dark);
             for item in &mut self.items {
                 let icon = match &item.kind {
-                    Kind::Finder => themed_icon(gfx, "finder", dark),
-                    Kind::Start => themed_icon(gfx, "apps", dark),
+                    Kind::Finder => themed_icon(gfx, "finder", dark).or_else(|| tile::bake(gfx, Art::Finder).ok()),
+                    Kind::Start => themed_icon(gfx, "apps", dark).or_else(|| tile::bake(gfx, Art::Grid).ok()),
                     // an app with a dark icon of its own wears it in the dark theme
                     Kind::App(app) if !app.eq_ignore_ascii_case(TRASH) => load(gfx, app).ok().flatten(),
                     _ => continue,
@@ -899,6 +929,31 @@ impl Dock {
             .scatter_bias((self.settings.frost - 0.10) * 4.0)
             .dock_body(),
         );
+        // Clear icons: every tile is a lens set into the Dock's glass (an inlay), at the same place and size as
+        // the icon drawn over it below
+        if style.kind == IconStyle::Clear && !look.reduce_transparency {
+            let held = self.reorder.as_ref().map(|r| (r.id.clone(), self.cursor - r.grab));
+            for item in &self.items {
+                if matches!(item.kind, Kind::Divider) || item.icon.is_none() || item.presence < 0.02 {
+                    continue;
+                }
+                if scene.shapes.len() >= MAX_SHAPES - 1 {
+                    break;
+                }
+                let dragging = held.as_ref().filter(|(id, _)| *id == item.id && !item.id.is_empty());
+                let center = dragging.map_or(item.left + item.width / 2.0, |(_, at)| *at);
+                let side = ICON * s * item.scale * item.presence;
+                let lift = item.bounce.map_or(0.0, |time| (time * PI / BOUNCE).sin().abs() * ICON * s * 0.52)
+                    + if dragging.is_some() { ICON * s * 0.3 } else { 0.0 };
+                scene.shapes.push(
+                    Shape::new(ShapeKind::Squircle, [center, floor - side / 2.0 - lift], [side / 2.0, side / 2.0])
+                        .scatter_bias((self.settings.frost - 0.10) * 4.0)
+                        .dock_body()
+                        .inlay()
+                        .opacity(item.presence.min(1.0)),
+                );
+            }
+        }
         let mut caption = None;
         if let Some(item) = self.tagged.map(|index| &mut self.items[index]) {
             if item.label.is_none() {

@@ -911,7 +911,8 @@ impl ControlCenter {
             Hit::Bluetooth => Reply::Act(Action::Open("ms-settings:bluetooth")),
             Hit::Nearby => Reply::Act(Action::Open("ms-settings:crossdevice")),
             Hit::Focus => Reply::Act(Action::Open("ms-settings:quiethours")),
-            Hit::Output => Reply::Act(Action::Open("ms-settings:sound")),
+            // the Sound panel: outputs, microphones and the level of every app
+            Hit::Output => Reply::Act(Action::Sound),
             Hit::Mission => Reply::Act(Action::MissionControl),
             Hit::Capture => Reply::Act(Action::ScreenshotMode),
             Hit::DockButton => Reply::Act(Action::Settings("dock")),

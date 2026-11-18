@@ -7,7 +7,7 @@
 
 use crate::recipe::{MACOS_27, Recipe};
 
-pub const MAX_SHAPES: usize = 16;
+pub const MAX_SHAPES: usize = 32;
 
 /// The outline of one piece of glass. The numbers are the ones `glass.hlsl` switches on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,15 +62,23 @@ pub struct Shape {
     /// The Dock's own fill from the Tahoe design files (a grey in luminosity mode under the icons). Only
     /// for shapes without an explicit frost.
     pub dock_body: bool,
+    /// A piece set into the glass around it (the Dock's Clear icons): it is part of the surface where it leaves
+    /// it, and inside it bends the backdrop once more with a lens and a rim of its own.
+    pub inlay: bool,
 }
 
 impl Shape {
     pub fn new(kind: ShapeKind, center: [f32; 2], half: [f32; 2]) -> Self {
-        Self { kind, center, half, radius: 0.0, opacity: 1.0, variant: Variant::Regular, frost: None, scatter_bias: 0.0, adapt: 1.0, dock_body: false }
+        Self { kind, center, half, radius: 0.0, opacity: 1.0, variant: Variant::Regular, frost: None, scatter_bias: 0.0, adapt: 1.0, dock_body: false, inlay: false }
     }
 
     pub fn dock_body(mut self) -> Self {
         self.dock_body = true;
+        self
+    }
+
+    pub fn inlay(mut self) -> Self {
+        self.inlay = true;
         self
     }
 
@@ -174,7 +182,8 @@ impl Scene {
         u.recipe = self.recipe.constants();
         for (index, shape) in self.shapes.iter().take(MAX_SHAPES).enumerate() {
             u.a[index] = [shape.center[0], shape.center[1], shape.half[0].max(0.0), shape.half[1].max(0.0)];
-            u.b[index] = [shape.kind as u32 as f32, shape.radius.max(0.0), shape.opacity.clamp(0.0, 1.0), shape.variant as u32 as f32];
+            // an inlay is its kind + 16 (glass.hlsl)
+            u.b[index] = [(shape.kind as u32 + if shape.inlay { 16 } else { 0 }) as f32, shape.radius.max(0.0), shape.opacity.clamp(0.0, 1.0), shape.variant as u32 as f32];
             u.c[index] = [
                 shape.frost.unwrap_or(0.0).clamp(0.0, 1.0),
                 shape.adapt.clamp(0.0, 1.0),

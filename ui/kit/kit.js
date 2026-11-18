@@ -1,5 +1,6 @@
 // Macify UI kit: controls as small factories. Each returns { el, set(value) } and calls
 // onChange(value) when the user changes it. No framework, no build step.
+import { liquid } from "./liquid.js";
 
 const h = (tag, props = {}, ...kids) => {
   const el = Object.assign(document.createElement(tag), props);
@@ -18,21 +19,35 @@ export const formats = {
   times: (v) => `${v.toFixed(2)}×`,
   px: (v) => `${Math.round(v)} px`,
   ms: (v) => `${Math.round(v)} ms`,
+  deg: (v) => `${Math.round(v)}°`,
 };
 
+// A knob that turns into a Liquid Glass lens while it is held (iOS 26): `el` gets the class "held" from the press
+// until the release, and the knob bends and magnifies the track under it.
+function holdable(el, knob) {
+  liquid(knob, { strength: 0.9, blur: 0, zoom: 0.16, rim: false });
+  const hold = (on) => el.classList.toggle("held", on);
+  el.addEventListener("pointerdown", () => hold(true));
+  for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) el.addEventListener(name, () => hold(false));
+  el.addEventListener("pointerleave", () => { if (!el.hasPointerCapture?.(0)) hold(false); });
+}
+
 export function toggle({ onChange }) {
-  const el = h("button", { className: "toggle", role: "switch" });
+  const knob = h("span", { className: "knob" });
+  const el = h("button", { className: "toggle", role: "switch" }, knob);
   const set = (on) => el.setAttribute("aria-checked", String(!!on));
   el.addEventListener("click", () => { const on = el.getAttribute("aria-checked") !== "true"; set(on); onChange(on); });
+  holdable(el, knob);
   set(false);
   return { el, set };
 }
 
-// The thumb is [data-glass] and transparent: the compositor draws glass under it (kit glass bridge).
+// The thumb is a white capsule that becomes a glass lens while it is dragged (`holdable`).
 export function slider({ min, max, step = 0.01, onChange }) {
   const fill = h("div", { className: "fill" });
   const thumb = h("div", { className: "thumb" });
   const el = h("div", { className: "slider", tabIndex: 0, role: "slider" }, h("div", { className: "track" }), fill, thumb);
+  holdable(el, thumb);
   let value = min;
   const snap = (v) => Math.min(max, Math.max(min, Math.round((v - min) / step) * step + min));
   const set = (v) => {

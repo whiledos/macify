@@ -46,7 +46,6 @@ body.closing { animation: win-out 150ms ease-in both; }
 button, .item, .side-item, .tab, .hit, .chip { transition: background-color var(--quick) ease, color var(--quick) ease, transform 140ms var(--smooth), opacity var(--quick) ease; }
 .pill button:active, .plain:active, .push:active, .chip:active, .tab-new:active { transform: scale(0.93); }
 .side-item:active, .hit:active { transform: scale(0.985); }
-.toggle::after { transition: transform 260ms var(--spring); }
 .seg button, .stepper button { transition: background-color var(--quick) ease; }
 
 /* content that arrives */
