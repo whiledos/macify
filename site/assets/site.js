@@ -3,14 +3,33 @@
   const shown = new IntersectionObserver((entries) => {
     for (const entry of entries) if (entry.isIntersecting) { entry.target.classList.add("in"); shown.unobserve(entry.target); }
   }, { rootMargin: "0px 0px -8% 0px" });
-  document.querySelectorAll(".reveal").forEach((el) => shown.observe(el));
+  document.querySelectorAll(".reveal, .rise").forEach((el) => shown.observe(el));
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  const film = document.querySelector(".film video");
-  if (film && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  const film = document.querySelector(".phone video, .film video");
+  if (film && !still) {
     new IntersectionObserver(([entry]) => {
       if (entry.isIntersecting) { film.preload = "auto"; film.play().catch(() => {}); } else film.pause();
     }, { threshold: 0.4 }).observe(film);
   }
+
+  // the display in the hero comes up and straightens as the page scrolls, like a product being lifted into view
+  const monitor = document.getElementById("monitor");
+  if (monitor && !still) {
+    const lift = () => {
+      const t = Math.min(1, Math.max(0, scrollY / (innerHeight * 0.55)));
+      monitor.style.transform = `perspective(1600px) rotateX(${(1 - t) * 14}deg) scale(${0.9 + 0.1 * t})`;
+    };
+    addEventListener("scroll", lift, { passive: true });
+    lift();
+  }
+
+  // the gallery's arrows move one card at a time
+  const rail = document.getElementById("rail");
+  document.querySelectorAll(".rail-nav button").forEach((button) => button.addEventListener("click", () => {
+    const card = rail.querySelector(".card");
+    rail.scrollBy({ left: Number(button.dataset.step) * (card.offsetWidth + 22), behavior: "smooth" });
+  }));
 
   // documentation: highlight the section being read, filter the sidebar, open it on phones
   const side = document.querySelector(".docs aside");

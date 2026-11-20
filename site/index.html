@@ -4,22 +4,27 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Macify — macOS 27 Golden Gate on Windows 11</title>
-  <meta name="description" content="Macify brings the look of macOS 27 Golden Gate to Windows 11: a Dock with magnification, a menu bar, Control Center, Spotlight, Finder, Mission Control and real Liquid Glass. Free download.">
+  <meta name="description" content="Macify brings macOS 27 Golden Gate to Windows 11: a Dock that magnifies, a menu bar, Control Center, Spotlight, Finder, Mission Control and real Liquid Glass. Free.">
   <meta property="og:title" content="Macify — macOS 27 Golden Gate on Windows 11">
   <meta property="og:description" content="A Dock, menu bar, Control Center, Spotlight and Finder on real Liquid Glass. Free for Windows 11.">
   <meta property="og:image" content="https://macify.whiledo.xyz/assets/img/poster.jpg">
   <meta property="og:url" content="https://macify.whiledo.xyz/">
-  <meta name="theme-color" content="#fbfbfd">
+  <meta name="theme-color" content="#000000">
   <link rel="icon" href="assets/img/badge.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="assets/site.css">
+  <link rel="stylesheet" href="assets/home.css">
 </head>
-<body>
+<body class="home">
   <header class="nav">
     <div class="wrap">
       <a class="brand" href="/"><img src="assets/img/badge.svg" alt="">Macify</a>
       <nav class="links">
-        <a href="#features">Features</a>
-        <a href="#film">Overview</a>
+        <a href="#finder">Finder</a>
+        <a href="#glass">Liquid Glass</a>
+        <a href="#closer">Tour</a>
         <a href="docs/" class="keep">Docs</a>
         <a href="https://git.whiledo.xyz/whileAI/macify">Source</a>
       </nav>
@@ -28,197 +33,162 @@
   </header>
 
   <main>
-    <!-- ---- hero ------------------------------------------------------------------------------------------- -->
-    <section class="hero">
-      <div class="wrap">
-        <p class="eyebrow">For Windows 11</p>
-        <h1>Macify</h1>
-        <p class="lede">macOS 27 Golden Gate, on the PC you already have. Real Liquid Glass, a Dock that magnifies, a menu bar that works.</p>
-        <div class="buttons">
-          <a class="button" href="#download"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Download for Windows</a>
-          <a class="more" href="docs/">Read the docs</a>
-        </div>
-        <p class="fine">Free · Version <span data-version>1.0.5</span> · Windows 11, 64-bit · No administrator rights needed</p>
+    <!-- ---- hero: the desktop on a display ---------------------------------------------------------------------- -->
+    <section class="stage">
+      <p class="kicker">Macify for Windows 11</p>
+      <h1>Golden Gate.<br><em>On your PC.</em></h1>
+      <p class="sub">The Dock, the menu bar, Finder, Spotlight and Control Center of macOS 27, on real Liquid Glass. One free download.</p>
+      <div class="buttons">
+        <a class="button" href="#download"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Download for Windows</a>
+        <a class="more" href="docs/">Learn how it works</a>
       </div>
-      <div class="desk" aria-label="The Macify desktop: menu bar, Dynamic Island, Control Center and the Dock">
-        <div class="bar">
-          <svg width="11" height="13" viewBox="0 0 17 20" fill="#fff" aria-hidden="true"><path d="M14.1 10.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8s2 .8 3.4.8c1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9-.1 0-2.7-1-2.7-4.1zM11.6 3c.7-.9 1.2-2 1-3.2-1 0-2.3.7-3 1.6-.7.8-1.2 2-1.1 3.1 1.2.1 2.3-.6 3.1-1.5z"/></svg>
-          <b>Finder</b><span>File</span><span>Edit</span><span>View</span><span>Go</span><span>Window</span>
-          <div class="right"><span>EN</span><span>Fri 20 Nov&nbsp; 9:41</span></div>
-        </div>
-        <div class="island"><img src="assets/img/poster.jpg" alt=""><div class="wave"><b></b><b></b><b></b><b></b></div></div>
-        <div class="cc">
-          <div class="glass"><span class="dot"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M2.5 9a14 14 0 0 1 19 0M5.8 12.5a9 9 0 0 1 12.4 0M9.2 16a4 4 0 0 1 5.6 0"/><circle cx="12" cy="19.2" r="1" fill="#fff"/></svg></span>Wi-Fi</div>
-          <div class="glass"><span class="dot"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7l10 10-5 4V3l5 4L7 17"/></svg></span>Bluetooth</div>
-          <div class="glass wide">Sound<div class="track"><i></i></div></div>
-        </div>
-        <div class="dock glass">
-          <img src="assets/img/finder.png" alt="Finder">
-          <img src="assets/img/apps.png" alt="Apps">
-          <i style="--a:#5ac8fa;--b:#0a84ff"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M15.5 8.5l-2.2 4.8-4.8 2.2 2.2-4.8z" fill="#fff"/></svg></i>
-          <i style="--a:#6ee7a0;--b:#30d158"><svg viewBox="0 0 24 24" fill="#fff"><path d="M12 5c4.4 0 8 2.8 8 6.3s-3.6 6.3-8 6.3c-.9 0-1.8-.1-2.6-.4L5.6 19l1-3.2C5 14.6 4 13 4 11.3 4 7.8 7.6 5 12 5z"/></svg></i>
-          <i style="--a:#ff8a9a;--b:#ff375f"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M10 17.5V7.2l8-1.7v9.8"/><circle cx="8" cy="17.5" r="2" fill="#fff"/><circle cx="16" cy="15.3" r="2" fill="#fff"/></svg></i>
-          <i style="--a:#3a3a3c;--b:#1c1c1e"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8l4 4-4 4M12 16h6"/></svg></i>
-          <i style="--a:#c7c7cc;--b:#8e8e93"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.3M12 18.2v2.3M3.5 12h2.3M18.2 12h2.3M6 6l1.6 1.6M16.4 16.4L18 18M6 18l1.6-1.6M16.4 7.6L18 6"/></svg></i>
-          <span class="sep"></span>
-          <i style="--a:rgba(255,255,255,.35);--b:rgba(255,255,255,.18)"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14M9 7V5h6v2M7 7l1 13h8l1-13"/></svg></i>
+      <p class="fine">Version 1.0.5 · Windows 11, 64-bit · No administrator rights</p>
+
+      <div class="monitor" id="monitor">
+        <div class="screen" aria-label="The Macify desktop: menu bar, Dynamic Island, a Finder and a Settings window, and the Dock">
+          <div class="menubar">
+            <svg viewBox="0 0 17 20" fill="#fff" aria-hidden="true"><path d="M14.1 10.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8s2 .8 3.4.8c1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9-.1 0-2.7-1-2.7-4.1zM11.6 3c.7-.9 1.2-2 1-3.2-1 0-2.3.7-3 1.6-.7.8-1.2 2-1.1 3.1 1.2.1 2.3-.6 3.1-1.5z"/></svg>
+            <b>Finder</b><span>File</span><span>Edit</span><span>View</span><span>Go</span><span>Window</span>
+            <div class="right">
+              <span>EN</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M2.5 9a14 14 0 0 1 19 0M5.8 12.5a9 9 0 0 1 12.4 0M9.2 16a4 4 0 0 1 5.6 0"/></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></svg>
+              <span>Fri 20 Nov&nbsp;&nbsp;9:41</span>
+            </div>
+          </div>
+          <div class="island"><span class="art"></span><span class="wave"><b></b><b></b><b></b><b></b><b></b></span></div>
+          <img class="window back" src="assets/shots/settings.png" alt="Settings, Desktop &amp; Dock">
+          <img class="window" src="assets/shots/finder.png" alt="Finder">
+          <div class="dock">
+            <img src="assets/img/finder.png" alt="Finder">
+            <img src="assets/img/apps.png" alt="Apps">
+            <i style="--a:#5ac8fa;--b:#0a84ff"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M15.5 8.5l-2.2 4.8-4.8 2.2 2.2-4.8z" fill="#fff"/></svg></i>
+            <i style="--a:#6ee7a0;--b:#30d158"><svg viewBox="0 0 24 24" fill="#fff"><path d="M12 5c4.4 0 8 2.8 8 6.3s-3.6 6.3-8 6.3c-.9 0-1.8-.1-2.6-.4L5.6 19l1-3.2C5 14.6 4 13 4 11.3 4 7.8 7.6 5 12 5z"/></svg></i>
+            <i style="--a:#ff8a9a;--b:#ff375f"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M10 17.5V7.2l8-1.7v9.8"/><circle cx="8" cy="17.5" r="2" fill="#fff"/><circle cx="16" cy="15.3" r="2" fill="#fff"/></svg></i>
+            <i style="--a:#3a3a3c;--b:#1c1c1e"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8l4 4-4 4M12 16h6"/></svg></i>
+            <i style="--a:#c7c7cc;--b:#8e8e93"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.3M12 18.2v2.3M3.5 12h2.3M18.2 12h2.3M6 6l1.6 1.6M16.4 16.4L18 18M6 18l1.6-1.6M16.4 7.6L18 6"/></svg></i>
+            <span class="sep"></span>
+            <i style="--a:rgba(255,255,255,.4);--b:rgba(255,255,255,.2)"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14M9 7V5h6v2M7 7l1 13h8l1-13"/></svg></i>
+          </div>
         </div>
       </div>
     </section>
 
-    <!-- ---- features ---------------------------------------------------------------------------------------- -->
-    <section class="alt" id="features">
-      <div class="wrap">
-        <div class="head reveal">
-          <p class="eyebrow">Everything you reach for on a Mac</p>
-          <h2>One program.<br><span class="grad">The whole desktop.</span></h2>
-          <p>Macify replaces the taskbar with a Dock and a menu bar, and adds the windows and panels around them: drawn on the GPU, over your live desktop.</p>
-        </div>
-        <div class="bento">
-          <article class="tile w4 dark reveal">
-            <h3>Real Liquid Glass.</h3>
-            <p>Not a blur. The refraction, rim light and dispersion of macOS 27's glass shader, re-implemented and drawn over whatever is behind it, live.</p>
-            <div class="shot"><img src="assets/img/glass.jpg" alt="Liquid Glass bending the desktop behind it" loading="lazy"></div>
-          </article>
-          <article class="tile reveal">
-            <div class="icon" style="--c:#0a84ff"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="14.5" width="18" height="5" rx="2.2"/><rect x="5.5" y="9.5" width="3.6" height="3.6" rx="1"/><rect x="10.2" y="7" width="3.6" height="6.1" rx="1"/><rect x="14.9" y="9.5" width="3.6" height="3.6" rx="1"/></svg></div>
-            <h3>The Dock.</h3>
-            <p>Magnification on Apple's own fisheye curve, Genie minimize, running indicators, recents, autohide, drag to rearrange, and icon styles from iOS 18: Light, Dark, Clear and Tinted.</p>
-            <p class="big grad">1.7×</p>
-          </article>
-          <article class="tile w3 reveal">
-            <h3>Finder.</h3>
-            <p>Icons, list, columns and gallery. Tabs, a preview pane, tags, recents, pinned folders and a path you can type into.</p>
-            <div class="shot"><img src="assets/img/finder.jpg" alt="Macify's Finder" loading="lazy"></div>
-          </article>
-          <article class="tile w3 reveal">
-            <h3>Spotlight.</h3>
-            <p><kbd>Alt</kbd> <kbd>Space</kbd> finds apps, files, actions and answers sums, then gets out of the way of fullscreen games.</p>
-            <div class="shot"><img src="assets/img/spotlight.jpg" alt="Spotlight search" loading="lazy"></div>
-          </article>
-          <article class="tile reveal">
-            <h3>App Switcher.</h3>
-            <p><kbd>Alt</kbd> <kbd>Tab</kbd> through apps, not windows, like <kbd>⌘</kbd> <kbd>Tab</kbd>.</p>
-            <div class="shot"><img src="assets/img/switcher.jpg" alt="The App Switcher" loading="lazy"></div>
-          </article>
-          <article class="tile reveal">
-            <h3>Apps.</h3>
-            <p>Every program on your PC in one glass grid, a click away from the Dock.</p>
-            <div class="shot"><img src="assets/img/apps.jpg" alt="The Apps view" loading="lazy"></div>
-          </article>
-          <article class="tile dark reveal">
-            <div class="icon" style="--c:#30d158"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="8" width="18" height="8" rx="4"/></svg></div>
-            <h3>Dynamic Island.</h3>
-            <p>Now Playing with artwork and a live waveform, calls from Discord, Telegram and Teams, and the volume, in a living island at the top.</p>
-          </article>
-          <article class="tile text w3 reveal">
-            <div class="icon" style="--c:#8e8e93"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M3 8.5h18"/></svg></div>
-            <h3>Menu bar and Control Center.</h3>
-            <p>The app's own menus, the clock, Wi-Fi, Bluetooth and a Control Center of glass pieces: Wi-Fi, Bluetooth, Now Playing, Display, Sound, Focus, screenshot mode.</p>
-          </article>
-          <article class="tile text w3 reveal">
-            <div class="icon" style="--c:#ff375f"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z" fill="currentColor"/><path d="M15.5 9.2a4 4 0 0 1 0 5.6M18 6.8a7.4 7.4 0 0 1 0 10.4"/></svg></div>
-            <h3>Sound, per app.</h3>
-            <p>Pick the speakers and microphone from the menu bar, and give every app its own level.</p>
-          </article>
-          <article class="tile text reveal">
-            <div class="icon" style="--c:#bf5af2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="8" height="6.5" rx="1.4"/><rect x="13" y="4" width="8" height="6.5" rx="1.4"/><rect x="3" y="13.5" width="8" height="6.5" rx="1.4"/><rect x="13" y="13.5" width="8" height="6.5" rx="1.4"/></svg></div>
-            <h3>Mission Control.</h3>
-            <p>Every window at a glance, live. Hot Corners open it, show the desktop or the Notification Center.</p>
-          </article>
-          <article class="tile text reveal">
-            <div class="icon" style="--c:#ff9f0a"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="8" height="16" rx="1.6"/><rect x="13" y="4" width="8" height="7" rx="1.6"/><rect x="13" y="13" width="8" height="7" rx="1.6"/></svg></div>
-            <h3>Tiling.</h3>
-            <p>Drag a window to an edge for a half, a corner for a quarter, the top to fill the screen.</p>
-          </article>
-          <article class="tile text reveal">
-            <div class="icon" style="--c:#ff453a"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6.5 16.5V11a5.5 5.5 0 1 1 11 0v5.5l1.6 1.8H4.9z"/><path d="M10 20.2a2.1 2.1 0 0 0 4 0"/></svg></div>
-            <h3>Notifications.</h3>
-            <p>Banners for every program, a Notification Center with history, a calendar, a clock and notes.</p>
-          </article>
-          <article class="tile text w6 reveal">
-            <div class="icon" style="--c:#34c759"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.2-7.5 9.5-4.3-1.3-7.5-4.9-7.5-9.5V6z"/><path d="M8.5 12.2l2.4 2.4 4.6-4.8"/></svg></div>
-            <h3>Safe to try.</h3>
-            <p>Macify changes nothing it cannot put back. A watchdog restores the taskbar if it ever crashes, <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>Esc</kbd> is an emergency exit, and quitting gives you Windows exactly as it was. It installs for your account only, without administrator rights.</p>
-          </article>
-        </div>
+    <section class="statement">
+      <p class="rise">Not a theme. Not a skin. <strong>A whole desktop</strong>, drawn on your GPU, <strong>over the Windows you already have</strong>, and gone without a trace when you quit.</p>
+    </section>
+
+    <!-- ---- Finder ---------------------------------------------------------------------------------------------------- -->
+    <section class="feature light" id="finder">
+      <div class="copy rise">
+        <p class="eyebrow" style="--accent:#0a84ff">Finder</p>
+        <h2>Your files,<br>beautifully kept.</h2>
+        <p class="lead">Icons, list, columns and gallery. Tabs, tags, a preview pane and a path you can type into, in a window that feels like it came with the Mac.</p>
+      </div>
+      <div class="shot rise"><img src="assets/shots/finder.png" alt="Macify's Finder in the list view" loading="lazy"></div>
+      <div class="points">
+        <div class="rise"><b>Four views.</b><span>Remembered for every folder. <kbd>Ctrl</kbd> <kbd>1</kbd>–<kbd>4</kbd> switch them.</span></div>
+        <div class="rise"><b>Tabs and Quick Look.</b><span>Middle-click a folder for a tab; <kbd>Space</kbd> previews a file.</span></div>
+        <div class="rise"><b>Made for the keyboard.</b><span>Type a path with <kbd>Ctrl</kbd> <kbd>L</kbd>, open a terminal with <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>T</kbd>.</span></div>
       </div>
     </section>
 
-    <!-- ---- the film -------------------------------------------------------------------------------------------- -->
-    <section class="dark" id="film">
-      <div class="wrap film">
-        <div class="reveal">
-          <div class="head" style="text-align:left;margin:0">
-            <p class="eyebrow">Thirty seconds of Macify</p>
-            <h2>See it move.</h2>
-            <p>Springy, fast and drawn at your display's refresh rate.</p>
-          </div>
-          <ul>
-            <li><b>Liquid Glass</b> bends what is behind it.</li>
-            <li><b>Finder</b> with a glass toolbar and your real folders.</li>
-            <li><b>App Switcher</b> on <kbd>Alt</kbd> <kbd>Tab</kbd>.</li>
-            <li><b>Spotlight</b> on <kbd>Alt</kbd> <kbd>Space</kbd>.</li>
-            <li><b>Apps</b>, every program, one click away.</li>
-          </ul>
+    <!-- ---- Liquid Glass ---------------------------------------------------------------------------------------------- -->
+    <section class="feature dark" id="glass">
+      <div class="glassy">
+        <div class="copy rise">
+          <p class="eyebrow" style="--accent:#b07acb">Liquid Glass</p>
+          <h2>Light, bent<br>the way Apple bends it.</h2>
+          <p class="lead">Not a blur. Macify re-implements the refraction, rim light and dispersion of macOS 27's glass shader and draws them over your live desktop at its refresh rate. Every bar, panel and menu is made of it.</p>
         </div>
-        <div class="phone reveal"><video src="assets/macify.mp4" poster="assets/img/poster.jpg" muted loop playsinline preload="none" controls></video></div>
+        <div class="phone rise"><video src="assets/macify.mp4" poster="assets/img/poster.jpg" muted loop playsinline preload="none"></video></div>
       </div>
     </section>
 
-    <!-- ---- download ---------------------------------------------------------------------------------------------- -->
-    <section class="alt download" id="download">
-      <div class="wrap">
-        <div class="head reveal">
-          <h2>Get Macify.</h2>
-          <p>Free. For Windows 11, 64-bit.</p>
-        </div>
-        <div class="card reveal">
-          <img class="app" src="assets/img/badge.svg" alt="">
-          <h3>Macify <span data-version>1.0.5</span></h3>
-          <p class="meta">Setup · <span data-size>12.6 MB</span> · current user, no administrator rights</p>
-          <div class="buttons">
-            <a class="button" data-file href="download/Macify-1.0.5.exe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Download Macify-1.0.5.exe</span></a>
-            <a class="button ghost" href="https://git.whiledo.xyz/whileAI/macify">Source code</a>
-          </div>
-          <dl>
-            <dt>Requires</dt><dd>Windows 11, 64-bit. WebView2 is downloaded by the setup if Windows lacks it.</dd>
-            <dt>Installs</dt><dd>Macify, its watchdog and the SF Pro Text fonts (if missing), for your account only.</dd>
-            <dt>SHA-256</dt><dd><code data-sha>9d8264bf7f0240cca742a04b64c6b6fdceda61f431f8e2121f67a5a6fec91c8d</code></dd>
-            <dt>All versions</dt><dd><a href="https://git.whiledo.xyz/whileAI/macify/releases">Releases on git.whiledo.xyz</a></dd>
-          </dl>
-        </div>
-        <div class="steps">
-          <div class="reveal"><b>1</b><p>Run the setup. If SmartScreen warns about an unknown publisher, choose <em>More info</em> › <em>Run anyway</em>.</p></div>
-          <div class="reveal"><b>2</b><p>Macify starts: the taskbar steps aside for the Dock and the menu bar.</p></div>
-          <div class="reveal"><b>3</b><p>Open <em>Settings</em> from the Dock or the menu bar to make it yours. <a href="docs/#first-run">First steps</a></p></div>
-        </div>
+    <!-- ---- Settings and the Dock ------------------------------------------------------------------------------------- -->
+    <section class="feature white">
+      <div class="copy rise">
+        <p class="eyebrow" style="--accent:#ff9f0a">The Dock</p>
+        <h2>Make it yours.</h2>
+        <p class="lead">Magnification on Apple's own curve, the Genie effect, and icon styles from iOS 18: Light, Dark, Clear Liquid Glass and Tinted, in any combination. All in a Settings app built like System Settings.</p>
+      </div>
+      <div class="shot cut rise"><img src="assets/shots/settings.png" alt="Settings, Desktop &amp; Dock" loading="lazy" style="width:min(860px,100%);margin:0 auto;display:block"></div>
+    </section>
+
+    <!-- ---- gallery ------------------------------------------------------------------------------------------------------ -->
+    <section class="gallery" id="closer">
+      <div class="copy rise"><h2>Take a closer look.</h2></div>
+      <div class="rail" id="rail">
+        <article class="card"><div class="cap"><b>Spotlight</b><h3>Alt Space. Then anything.</h3></div><img src="assets/img/spotlight.jpg" alt="Spotlight" loading="lazy"></article>
+        <article class="card"><div class="cap"><b>App Switcher</b><h3>Apps, not windows.</h3></div><img src="assets/img/switcher.jpg" alt="App Switcher" loading="lazy"></article>
+        <article class="card"><div class="cap"><b>Apps</b><h3>Everything installed, one grid.</h3></div><img src="assets/img/apps.jpg" alt="The Apps view" loading="lazy"></article>
+        <article class="card"><div class="cap"><b>Finder</b><h3>Glass toolbar, real folders.</h3></div><img src="assets/img/finder.jpg" alt="Finder" loading="lazy"></article>
+        <article class="card"><div class="cap"><b>Liquid Glass</b><h3>It bends what's behind it.</h3></div><img src="assets/img/glass.jpg" alt="Liquid Glass" loading="lazy"></article>
+      </div>
+      <div class="rail-nav"><button type="button" data-step="-1" aria-label="Previous">‹</button><button type="button" data-step="1" aria-label="Next">›</button></div>
+    </section>
+
+    <!-- ---- everything ------------------------------------------------------------------------------------------------- -->
+    <section class="all">
+      <div class="copy rise"><h2>And everything around it.</h2></div>
+      <div class="grid">
+        <div class="rise" style="--c:#8e8e93"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M3 8.5h18"/></svg><b>Menu bar</b><span>The app's own menus, tray icons, the clock and the Apple menu.</span></div>
+        <div class="rise" style="--c:#0a84ff"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="8" height="7" rx="3.5"/><rect x="13" y="4" width="8" height="7" rx="3.5"/><rect x="3" y="13" width="18" height="7" rx="3"/></svg><b>Control Center</b><span>Wi-Fi, Bluetooth, Now Playing, brightness, sound, Focus.</span></div>
+        <div class="rise" style="--c:#ff375f"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path d="M15.5 9.2a4 4 0 0 1 0 5.6M18 6.8a7.4 7.4 0 0 1 0 10.4"/></svg><b>Sound</b><span>Pick speakers and microphone, set a level for every app.</span></div>
+        <div class="rise" style="--c:#30d158"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="8" width="18" height="8" rx="4"/></svg><b>Dynamic Island</b><span>Music with a live waveform, calls, volume.</span></div>
+        <div class="rise" style="--c:#bf5af2"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="8" height="6.5" rx="1.4"/><rect x="13" y="4" width="8" height="6.5" rx="1.4"/><rect x="3" y="13.5" width="8" height="6.5" rx="1.4"/><rect x="13" y="13.5" width="8" height="6.5" rx="1.4"/></svg><b>Mission Control</b><span>Every window, live. Hot Corners open it.</span></div>
+        <div class="rise" style="--c:#ff9f0a"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="8" height="16" rx="1.6"/><rect x="13" y="4" width="8" height="7" rx="1.6"/><rect x="13" y="13" width="8" height="7" rx="1.6"/></svg><b>Tiling</b><span>Drag to an edge or a corner to snap.</span></div>
+        <div class="rise" style="--c:#ff453a"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6.5 16.5V11a5.5 5.5 0 1 1 11 0v5.5l1.6 1.8H4.9z"/><path d="M10 20.2a2.1 2.1 0 0 0 4 0"/></svg><b>Notifications</b><span>Banners for every app, a Notification Center with widgets.</span></div>
+        <div class="rise" style="--c:#34c759"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.2-7.5 9.5-4.3-1.3-7.5-4.9-7.5-9.5V6z"/><path d="M8.5 12.2l2.4 2.4 4.6-4.8"/></svg><b>Safe to try</b><span>A watchdog puts the taskbar back; <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>Esc</kbd> is an exit.</span></div>
       </div>
     </section>
 
-    <!-- ---- credits ---------------------------------------------------------------------------------------------- -->
-    <section id="credits">
-      <div class="wrap">
-        <div class="head reveal">
-          <p class="eyebrow">Credits</p>
-          <h2>Made with help.</h2>
+    <!-- ---- download --------------------------------------------------------------------------------------------------- -->
+    <section class="get-it" id="download">
+      <img class="app rise" src="assets/img/badge.svg" alt="">
+      <h2 class="rise">Get Macify.</h2>
+      <p class="sub rise">Free for Windows 11. Installs in seconds, for your account only.</p>
+      <div class="buttons rise">
+        <a class="button" href="download/Macify-1.0.5.exe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Download Macify 1.0.5</span></a>
+        <a class="button ghost" href="https://git.whiledo.xyz/whileAI/macify">View the source</a>
+      </div>
+      <dl class="rise">
+        <dt>File</dt><dd>Macify-1.0.5.exe · 12.6 MB</dd>
+        <dt>Requires</dt><dd>Windows 11, 64-bit. WebView2 comes with the setup if missing.</dd>
+        <dt>SHA-256</dt><dd><code>9d8264bf7f0240cca742a04b64c6b6fdceda61f431f8e2121f67a5a6fec91c8d</code></dd>
+        <dt>All versions</dt><dd><a href="https://git.whiledo.xyz/whileAI/macify/releases">git.whiledo.xyz releases</a></dd>
+      </dl>
+      <div class="steps">
+        <div class="rise"><b>1</b><p>Run the setup. If SmartScreen warns, choose <em>More info</em> › <em>Run anyway</em>.</p></div>
+        <div class="rise"><b>2</b><p>The taskbar steps aside for the Dock and the menu bar.</p></div>
+        <div class="rise"><b>3</b><p>Open Settings to make it yours. <a href="docs/#first-run">First steps</a></p></div>
+      </div>
+    </section>
+
+    <!-- ---- credits ----------------------------------------------------------------------------------------------------- -->
+    <section class="thanks" id="credits">
+      <div class="copy rise"><h2>Made with help.</h2></div>
+      <div class="people">
+        <div class="person lead rise">
+          <div class="face discord">v</div>
+          <h3>vexar</h3>
+          <div class="role">Tahoe Dock and Islet</div>
+          <p>vexar's Tahoe Dock gave Macify its start: the native Dock, menu bar, menus, Control Center, Genie and the first glass shader. Islet became the Dynamic Island. Both were rebuilt since, and vexar still helps.</p>
+          <a href="https://discord.com/users/1387821227699208375">@vexar on Discord ›</a>
         </div>
-        <div class="credits">
-          <div class="credit reveal">
-            <div class="who"><span class="avatar discord">v</span><div><h3>vexar</h3><div class="role">Tahoe Dock and Islet</div></div></div>
-            <p>vexar's Tahoe Dock gave Macify its start: the native Dock, menu bar, menus, Control Center, Genie and the first glass shader. Islet was the base of the Dynamic Island. Both were reworked since, and vexar still helps.</p>
-            <a href="https://discord.com/users/1387821227699208375">@vexar on Discord</a>
-          </div>
-          <div class="credit reveal">
-            <div class="who"><span class="avatar">w</span><div><h3>whileAI</h3><div class="role">Macify</div></div></div>
-            <p>Design, the Liquid Glass renderer, Finder, Spotlight, Mission Control, the Sound panel, Settings and the rest of the desktop.</p>
-            <a href="https://whiledo.xyz">whiledo.xyz</a>
-          </div>
-          <div class="credit reveal">
-            <div class="who"><span class="avatar" style="background:#1d1d1f"><svg width="18" height="21" viewBox="0 0 17 20" fill="#fff"><path d="M14.1 10.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8s2 .8 3.4.8c1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9-.1 0-2.7-1-2.7-4.1zM11.6 3c.7-.9 1.2-2 1-3.2-1 0-2.3.7-3 1.6-.7.8-1.2 2-1.1 3.1 1.2.1 2.3-.6 3.1-1.5z"/></svg></span><div><h3>Apple</h3><div class="role">The design</div></div></div>
-            <p>macOS 27 Golden Gate is Apple's design. Macify re-implements its look and contains no Apple code. Macify is a fan project, not affiliated with Apple.</p>
-            <a href="docs/#credits">Full credits</a>
-          </div>
+        <div class="person rise">
+          <div class="face">w</div>
+          <h3>whileAI</h3>
+          <div class="role">Macify</div>
+          <p>The Liquid Glass renderer, Finder, Spotlight, Mission Control, Sound, Settings and the rest.</p>
+          <a href="https://whiledo.xyz">whiledo.xyz ›</a>
+        </div>
+        <div class="person rise">
+          <div class="face apple"><svg width="22" height="26" viewBox="0 0 17 20" fill="#fff"><path d="M14.1 10.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8s2 .8 3.4.8c1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9-.1 0-2.7-1-2.7-4.1zM11.6 3c.7-.9 1.2-2 1-3.2-1 0-2.3.7-3 1.6-.7.8-1.2 2-1.1 3.1 1.2.1 2.3-.6 3.1-1.5z"/></svg></div>
+          <h3>Apple</h3>
+          <div class="role">The design</div>
+          <p>macOS 27 Golden Gate is Apple's design. Macify contains no Apple code and is not affiliated with Apple.</p>
+          <a href="docs/#credits">Full credits ›</a>
         </div>
       </div>
     </section>
