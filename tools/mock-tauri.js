@@ -68,12 +68,8 @@
     window: { getCurrentWindow: () => ({ close() {}, minimize() {}, toggleMaximize() {}, startDragging() {}, setTitle(t) { document.title = t; return Promise.resolve(); } }) },
   };
   const style = document.createElement("style");
-  // a stand-in desktop with some shapes, so the glass has something to show; `?shot` leaves it transparent, for
-  // screenshots of a window to put on the website
-  // (`?shot&warm`: the website's warm Golden Gate gradient, for glass panels that need something behind them)
-  const desk = location.search.includes("warm") ? "html { background: linear-gradient(160deg, #f6a15b 0%, #e2715f 26%, #8d5a9e 58%, #2c3a72 100%) fixed; }"
-    : location.search.includes("shot") ? "html { background: transparent; }" : `html { background: radial-gradient(circle at 12% 30%, #f0a35b 0 9%, transparent 9.5%), radial-gradient(circle at 18% 78%, #4fb3ff 0 12%, transparent 12.5%), linear-gradient(135deg, #2b4a6b, #6d4b8c 60%, #c07a5a); }`;
-  style.textContent = `${desk}
+  // a stand-in desktop with some shapes, so the glass has something to show
+  style.textContent = `html { background: radial-gradient(circle at 12% 30%, #f0a35b 0 9%, transparent 9.5%), radial-gradient(circle at 18% 78%, #4fb3ff 0 12%, transparent 12.5%), linear-gradient(135deg, #2b4a6b, #6d4b8c 60%, #c07a5a); }
     [data-glass] { backdrop-filter: blur(14px) saturate(1.5); }`;
   document.head.append(style);
 })();
