@@ -10,7 +10,8 @@ completely; what is in `crates/macify-winshell`, `macify-glass`, `macify-dock`, 
 `macify-compositor` today grew out of it.
 
 *Licence:* upstream ships an MIT licence only for `dock/companion` and says that it does not extend to the rest of
-the dock. Written permission from vexar is needed before this code is published anywhere.
+the dock. vexar agreed to this repository being public and helps with the project
+([Discord](https://discord.com/users/1387821227699208375)).
 
 ## Islet — vexar
 
@@ -39,8 +40,8 @@ macOS 27 Golden Gate is Apple's design. Macify re-implements its look; no Apple 
   otherwise Segoe UI Variable.
 - **SF Symbols** outlines in `ui/island/sf.js`.
 
-Apple's artwork, fonts and trademarks belong to Apple. This repository is private and they are used for personal,
-non-commercial purposes: replace them before any public release.
+Apple's artwork, fonts and trademarks belong to Apple; Macify is a free, non-commercial fan project and is not
+affiliated with or endorsed by Apple.
 
 ## Dependencies
 

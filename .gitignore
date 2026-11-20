@@ -23,3 +23,6 @@ app/src-tauri/fonts/
 
 # The working plan and status notes stay local
 PLAN.md
+
+# the promo film is deployed with the site but kept out of the repository (promo/ has it)
+site/assets/macify.mp4

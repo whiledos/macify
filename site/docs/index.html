@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Macify Documentation</title>
+  <meta name="description" content="Everything about Macify: installing, the Dock, menu bar, Control Center, Sound, Spotlight, Finder, Mission Control, settings, shortcuts and troubleshooting.">
+  <link rel="icon" href="../assets/img/badge.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+  <header class="nav">
+    <div class="wrap">
+      <a class="brand" href="../"><img src="../assets/img/badge.svg" alt="">Macify</a>
+      <nav class="links">
+        <a href="../#features">Features</a>
+        <a href="./" class="keep">Docs</a>
+        <a href="https://git.whiledo.xyz/whileAI/macify">Source</a>
+      </nav>
+      <a class="get" href="../#download">Download</a>
+    </div>
+  </header>
+
+  <div class="docs">
+    <aside>
+      <input class="search" type="search" placeholder="Search the docs" aria-label="Search the docs">
+      <button class="menu-toggle" type="button">Contents</button>
+      <nav>
+        <h4>Getting started</h4>
+        <a href="#overview">Overview</a>
+        <a href="#install">Install</a>
+        <a href="#first-run">First steps</a>
+        <a href="#update">Update and uninstall</a>
+        <a href="#safety">Safety and recovery</a>
+        <h4>The desktop</h4>
+        <a href="#glass">Liquid Glass</a>
+        <a href="#dock">Dock</a>
+        <a href="#icons">Icon styles</a>
+        <a href="#menubar">Menu bar</a>
+        <a href="#control-center">Control Center</a>
+        <a href="#sound">Sound</a>
+        <a href="#notifications">Notifications</a>
+        <a href="#island">Dynamic Island</a>
+        <h4>Windows</h4>
+        <a href="#mission">Mission Control</a>
+        <a href="#corners">Hot Corners</a>
+        <a href="#switcher">App Switcher</a>
+        <a href="#tiling">Tiling</a>
+        <a href="#minimize">Minimizing</a>
+        <h4>Apps</h4>
+        <a href="#finder">Finder</a>
+        <a href="#spotlight">Spotlight</a>
+        <a href="#apps-view">Apps</a>
+        <a href="#settings">Settings</a>
+        <h4>Reference</h4>
+        <a href="#all-settings">All settings</a>
+        <a href="#shortcuts">Keyboard shortcuts</a>
+        <a href="#custom-icons">Your own icons</a>
+        <a href="#files">Files and folders</a>
+        <a href="#troubleshooting">Troubleshooting</a>
+        <a href="#faq">FAQ</a>
+        <a href="#build">Build from source</a>
+        <a href="#credits">Credits</a>
+      </nav>
+    </aside>
+
+    <article class="doc">
+      <h1 id="overview">Macify Documentation</h1>
+      <p class="intro">Macify gives Windows 11 the look and feel of macOS 27 Golden Gate: a Dock, a menu bar, Control Center, Notification Center, Spotlight, Finder, an App Switcher, Mission Control, banners and alerts, all on real Liquid Glass drawn over the live desktop.</p>
+      <p>It is one program, <code>macify.exe</code>, with a small watchdog next to it. It does not patch Windows or replace system files: it hides the taskbar while it runs, reserves the top and bottom of the screen for the menu bar and the Dock, and gives everything back when it quits.</p>
+      <div class="note">Macify is a free fan project for Windows 11 (64-bit). It is not affiliated with Apple.</div>
+
+      <!-- ================================================================================================ -->
+      <h2 id="install">Install</h2>
+      <ol>
+        <li>Download <code>Macify-1.0.5.exe</code> from the <a href="../#download">download section</a> or from the <a href="https://git.whiledo.xyz/whileAI/macify/releases">releases</a>.</li>
+        <li>Run it. Windows SmartScreen may say the publisher is unknown: choose <em>More info</em> › <em>Run anyway</em>.</li>
+        <li>Pick the setup's language (English, Russian or Ukrainian) and follow it. Macify starts when it is done.</li>
+      </ol>
+      <h3>What the setup does</h3>
+      <ul>
+        <li>Installs for the current user only, into <code>%LOCALAPPDATA%\Macify</code>. No administrator rights are needed.</li>
+        <li>Stops a running Macify first, so an update installs over it in place.</li>
+        <li>Installs the SF Pro Text fonts (Medium, Semibold, Bold) for your account, unless they are already installed. Without them Macify uses Segoe UI Variable.</li>
+        <li>Installs <code>macify-guard.exe</code>, the watchdog that puts the taskbar back if Macify ever crashes.</li>
+        <li>Downloads Microsoft Edge WebView2 if Windows does not have it yet (Windows 11 normally does). The Visual C++ runtime is built in.</li>
+      </ul>
+      <h3>Requirements</h3>
+      <table>
+        <tr><th>Item</th><th>Needed</th></tr>
+        <tr><td>System</td><td>Windows 11, 64-bit</td></tr>
+        <tr><td>Graphics</td><td>A Direct3D 11 GPU (any GPU from the last ten years, integrated ones too)</td></tr>
+        <tr><td>Rights</td><td>A normal user account</td></tr>
+        <tr><td>Disk</td><td>About 40 MB</td></tr>
+      </table>
+
+      <!-- ================================================================================================ -->
+      <h2 id="first-run">First steps</h2>
+      <p>When Macify starts, the Windows taskbar steps aside. The <strong>menu bar</strong> runs along the top of the screen, the <strong>Dock</strong> sits at the bottom, and maximized windows fit between them.</p>
+      <ul>
+        <li><strong>Open an app:</strong> click it in the Dock, open <em>Apps</em> (the second icon of the Dock), or press <kbd>Alt</kbd> <kbd>Space</kbd> for Spotlight and type its name.</li>
+        <li><strong>Pin an app:</strong> right-click it in the Dock › <em>Keep in Dock</em>. Drag icons to reorder them; drag one up and away to remove it.</li>
+        <li><strong>Change things:</strong> open <em>Settings</em> from the Dock, from the Apple menu (› <em>System Settings…</em>) or from the Macify tray icon.</li>
+        <li><strong>Quit:</strong> Apple menu › <em>Quit Macify</em>, or the tray icon. Windows comes back exactly as it was.</li>
+        <li><strong>Start with Windows:</strong> Settings › General › <em>Open at login</em>.</li>
+      </ul>
+
+      <!-- ================================================================================================ -->
+      <h2 id="update">Update and uninstall</h2>
+      <p><strong>Update:</strong> download the newer setup and run it. It stops Macify, replaces it and starts it again; your settings, pinned apps and icons stay.</p>
+      <p><strong>Uninstall:</strong> Windows Settings › Apps › Installed apps › <em>Macify</em> › Uninstall. The uninstaller stops Macify and puts the system back first (taskbar, work area, anything left from a crash), then removes the program. The fonts stay, other programs may use them. Your settings stay in <code>%APPDATA%\Macify</code> until you delete the folder.</p>
+
+      <!-- ================================================================================================ -->
+      <h2 id="safety">Safety and recovery</h2>
+      <p>Macify only changes things it can put back, and writes down each change before it makes it (the rollback journal), so even a crash can be undone.</p>
+      <table>
+        <tr><th>If…</th><th>Do this</th></tr>
+        <tr><td>Something goes wrong while Macify runs</td><td>Press <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>Esc</kbd>: the emergency exit closes Macify and restores everything.</td></tr>
+        <tr><td>Macify crashed</td><td>Nothing to do: the watchdog <code>macify-guard.exe</code> notices it and puts the taskbar and the work area back.</td></tr>
+        <tr><td>The taskbar is still missing</td><td>Run <code>%LOCALAPPDATA%\Macify\macify.exe --restore</code> from a command line or the Run box (<kbd>Win</kbd> <kbd>R</kbd>).</td></tr>
+      </table>
+      <p>The taskbar keeps the auto-hide setting you had. If it was set to always show, Macify puts it back in place when it quits; you do not have to move the pointer over it first.</p>
+
+      <!-- ================================================================================================ -->
+      <h2 id="glass">Liquid Glass</h2>
+      <p>Every bar, panel and menu of Macify is Liquid Glass: a material that bends, lights and softens what is behind it. It is drawn on the GPU over a live capture of the desktop, with the numbers of macOS 27.2.1's own glass: an inner refraction of −60 over 16.7 pt and an outer one of +44.8 over 28 pt along the edge, a 1 pt rim lit by a key light from the upper left and a fill light from the other side, a little chromatic dispersion, and a soft shadow.</p>
+      <ul>
+        <li><strong>Clear or Tinted:</strong> Settings › Appearance › <em>Liquid Glass</em>. Clear is see-through; Tinted is more opaque and easier to read over busy wallpapers.</li>
+        <li><strong>Reduce Transparency</strong> (Settings › Accessibility) turns glass into a matte fill.</li>
+        <li><strong>Increase Contrast</strong> gives glass an outline and a stronger tint.</li>
+        <li>In Finder and Settings the glass is in the controls: the toolbar's capsules bend the content that scrolls under them, and switches and slider knobs turn into magnifying glass lenses while you hold them, as in iOS 26.</li>
+      </ul>
+      <div class="note"><strong>Screenshot mode</strong> (Control Center): screenshots and screen recordings of Windows cannot see the live glass. While screenshot mode is on, the glass is drawn so that capture tools see it too.</div>
+
+      <!-- ================================================================================================ -->
+      <h2 id="dock">Dock</h2>
+      <p>The Dock holds Finder, Apps, your pinned apps, recently used apps, the apps that are open, and the Trash. It magnifies under the pointer along the same fisheye curve as macOS 27.</p>
+      <h3>Using it</h3>
+      <ul>
+        <li><strong>Click</strong> an app to open it. If it is open, its windows come forward; if its only window is already in front, it minimizes.</li>
+        <li><strong>Right-click</strong> an app for its windows, <em>New Window</em>, <em>Keep in Dock</em> (or <em>Remove from Dock</em>), <em>Quit</em> and <em>Dock Settings…</em>.</li>
+        <li><strong>Drag</strong> pinned icons to reorder them. Drag one up out of the Dock and let go to remove it (it disappears in a puff).</li>
+        <li><strong>Finder</strong> (first icon) opens Macify's Finder or File Explorer, your choice (Settings › Desktop &amp; Dock › <em>Finder icon opens</em>). <strong>Apps</strong> (second icon) opens the <a href="#apps-view">Apps view</a> or the Start menu.</li>
+        <li><strong>Trash</strong> shows whether the Recycle Bin is empty; click it to open it, right-click › <em>Empty Recycle Bin</em>.</li>
+        <li>Opening apps bounce until their window appears (<em>Animate opening applications</em>).</li>
+        <li>The Dock steps out of the way of fullscreen games and videos and comes back after them. Magnified icons always stay above other always-on-top windows.</li>
+      </ul>
+      <h3>Settings</h3>
+      <table>
+        <tr><th>Setting</th><th>What it does</th></tr>
+        <tr><td>Size</td><td>60–160 % of the standard size.</td></tr>
+        <tr><td>Magnification, strength</td><td>On or off, and how big icons grow under the pointer (1.0–2.2×, default 1.7×).</td></tr>
+        <tr><td>Automatically hide and show</td><td>The Dock slides off the bottom edge and comes back when the pointer touches it; windows then use the whole height.</td></tr>
+        <tr><td>Indicators</td><td>A dot under every open app.</td></tr>
+        <tr><td>App names on hover</td><td>A glass label above the icon under the pointer.</td></tr>
+        <tr><td>Suggested and recent apps</td><td>Keeps recently used apps that are not pinned.</td></tr>
+        <tr><td>Hover influence range</td><td>How far from the pointer icons still grow (60–360 px).</td></tr>
+        <tr><td>Icon spacing</td><td>The gap between icons (4–28 px).</td></tr>
+        <tr><td>Glass frost</td><td>How much the Dock's glass scatters the desktop behind it.</td></tr>
+      </table>
+
+      <!-- ================================================================================================ -->
+      <h2 id="icons">Icon styles</h2>
+      <p>Like iOS 18's <em>Customize</em> sheet, the Dock can restyle every icon. Settings › Desktop &amp; Dock › <em>Icons</em> has three choices that combine:</p>
+      <table>
+        <tr><th>Choice</th><th>Options</th></tr>
+        <tr><td>Icon style (tone)</td><td><strong>Default</strong>: the apps' own icons. <strong>Light</strong>: light tiles; a white symbol on a coloured plate takes the plate's colour. <strong>Dark</strong>: near-black tiles; the artwork keeps its colours, dark symbols turn light.</td></tr>
+        <tr><td>Clear (Liquid Glass)</td><td>See-through tiles. Each tile is a lens set into the Dock's glass: it bends and dims what is behind it, and the symbol is white (dark on a Light tile).</td></tr>
+        <tr><td>Tinted</td><td>Every symbol in one colour, chosen with <em>Tint colour</em> (hue) and <em>Tint strength</em> (saturation).</td></tr>
+      </table>
+      <p>Examples: <em>Dark + Clear</em> gives darker glass with white symbols; <em>Light + Clear</em> light frosted glass with dark symbols; <em>Clear + Tinted</em> glass tiles with coloured symbols; <em>Light + Tinted</em> light tiles with deep-coloured symbols. Finder and Apps use their drawn symbols in the Clear and Tinted styles.</p>
+      <p>The styles are computed from each app's own icon, so unusual icons may come out less clean than Apple's hand-made ones. You can always give an app <a href="#custom-icons">an icon of your own</a>.</p>
+
+      <!-- ================================================================================================ -->
+      <h2 id="menubar">Menu bar</h2>
+      <p>The menu bar shows, from the left: the Apple menu, the name of the app in front and its menus, and on the right the input language, the status icons of your tray apps, Wi-Fi, Volume, Control Center, Spotlight and the clock.</p>
+      <ul>
+        <li><strong>Apple menu:</strong> About This PC, Windows Settings, System Settings (Macify's), Control Center, App Store, Force Quit, Sleep, Restart, Shut Down, Lock Screen, Log Out and Quit Macify.</li>
+        <li><strong>App menus:</strong> when the app in front has a real menu bar of its own, Macify shows it; otherwise File, Edit, View and Window with the usual shortcuts (New Window, Copy, Paste, Zoom, Tile Left/Right, Mission Control…).</li>
+        <li><strong>Tray icons</strong> of other apps sit in the menu bar; click or right-click them as on the taskbar.</li>
+        <li><strong>Clock:</strong> click it for the <a href="#notifications">Notification Center</a>. Settings › Menu Bar: show the date, show seconds, 24-hour clock.</li>
+        <li><strong>Volume icon:</strong> opens the <a href="#sound">Sound panel</a>.</li>
+      </ul>
+
+      <!-- ================================================================================================ -->
+      <h2 id="control-center">Control Center</h2>
+      <p>The Control Center icon (two switches) opens separate pieces of glass:</p>
+      <ul>
+        <li><strong>Wi-Fi</strong> and <strong>Bluetooth</strong>: turn them on or off with the round button; click the piece for Windows' settings.</li>
+        <li><strong>Nearby Sharing</strong>, <strong>Focus</strong> (Do Not Disturb settings).</li>
+        <li><strong>Now Playing:</strong> what plays, with previous, play/pause and next.</li>
+        <li><strong>Mission Control</strong>, <strong>Screenshot mode</strong>, <strong>Appearance</strong> (light ↔ dark in one click) and a <strong>Dock</strong> shortcut to its settings.</li>
+        <li><strong>Display:</strong> the brightness of laptop screens and monitors that support it.</li>
+        <li><strong>Sound:</strong> the volume; the button at its end opens the <a href="#sound">Sound panel</a>.</li>
+      </ul>
+      <p>Scroll over the Display or Sound piece to change it; <kbd>Tab</kbd> and the arrow keys move between controls.</p>
+
+      <!-- ================================================================================================ -->
+      <h2 id="sound">Sound</h2>
+      <p>The Volume icon in the menu bar opens the Sound panel:</p>
+      <ul>
+        <li><strong>Sound:</strong> the output's level and a mute button. The gear opens Windows' sound settings.</li>
+        <li><strong>Output</strong> and <strong>Input:</strong> the speakers and the microphone in use. Click either to see the others and pick one; Windows switches to it for everything (games, calls and media alike). The Input list also has the microphone's level.</li>
+        <li><strong>Apps:</strong> every app that plays sound, with a live level meter and its own slider. Click its icon to mute it. A browser's tabs are one row.</li>
+      </ul>
+      <div class="note">An app's level is a share of the output's level: at 100 % it is as loud as the output is set, at 50 % half as loud. Turn the output down and every app follows. The panel shows what plays now (and anything muted or turned down); <em>All</em> shows every app with a sound session.</div>
+
+      <!-- ================================================================================================ -->
+      <h2 id="notifications">Notifications</h2>
+      <h3>Banners</h3>
+      <p>With Settings › Notifications &amp; Sounds › <em>Macify notifications</em> on, the notifications of other programs appear as Macify banners in the top right corner instead of Windows' own. Click a banner to open what it is about.</p>
+      <h3>Notification Center</h3>
+      <p>Click the clock. On the right edge of the screen: the notifications shown so far (<em>Clear</em> empties the list) and widgets: the date, an analog clock, a calendar you can page through, and a notes field that saves itself. Click outside or press <kbd>Esc</kbd> to close it.</p>
+      <h3>Interface sounds</h3>
+      <p>Short sounds for the Trash, screenshots and notifications: Settings › Notifications &amp; Sounds › <em>Interface sounds</em>.</p>
+
+      <!-- ================================================================================================ -->
+      <h2 id="island">Dynamic Island</h2>
+      <p>A black island at the top of the screen that comes alive when something happens:</p>
+      <ul>
+        <li><strong>Now Playing:</strong> artwork, title and a waveform that follows the music; click to expand for the controls.</li>
+        <li><strong>Calls:</strong> Discord, Telegram, Teams and other call apps that use the microphone, with a mute button.</li>
+        <li><strong>Volume:</strong> instead of Windows' volume pop-up.</li>
+        <li><strong>Devices:</strong> headphones or speakers connecting.</li>
+      </ul>
+      <table>
+        <tr><th>Setting</th><th>What it does</th></tr>
+        <tr><td>Hide when idle</td><td>Hide the island completely while nothing is going on.</td></tr>
+        <tr><td>Hide Windows volume popup</td><td>The island shows the volume instead.</td></tr>
+        <tr><td>Show calls</td><td>Discord, Telegram, Teams and others.</td></tr>
+        <tr><td>Show over fullscreen apps</td><td>Keep the island visible over fullscreen programs.</td></tr>
+        <tr><td>Artwork glow</td><td>A soft glow in the colours of the artwork.</td></tr>
+        <tr><td>Explicit badge</td><td>Looks songs up online to show the <strong>E</strong> badge.</td></tr>
+        <tr><td>Compact style</td><td>Inline, Stacked or Minimal.</td></tr>
+      </table>
+
+      <!-- ================================================================================================ -->
+      <h2 id="mission">Mission Control</h2>
+      <p>Every open window as a live thumbnail in a grid. Click one to bring it forward; click the background, right-click or press <kbd>Esc</kbd> to close. Open it from a Hot Corner, Control Center or the Window menu. <strong>App Exposé</strong> shows just one app's windows: in the App Switcher, press <kbd>↑</kbd> or <kbd>↓</kbd> on that app.</p>
+
+      <h2 id="corners">Hot Corners</h2>
+      <p>Settings › Mission Control &amp; Hot Corners. Each corner of the screen can open Mission Control, show the desktop, open the Notification Center or the Start / Apps view when the pointer rests there.</p>
+      <table>
+        <tr><th>Setting</th><th>What it does</th></tr>
+        <tr><td>Top left, top right, bottom left, bottom right</td><td>The action of each corner, or none.</td></tr>
+        <tr><td>Delay</td><td>How long the pointer has to rest in the corner (0–2000 ms).</td></tr>
+        <tr><td>Require holding</td><td>Only with Alt, Ctrl, Shift or the Windows key held, so a corner never fires by accident.</td></tr>
+      </table>
+
+      <!-- ================================================================================================ -->
+      <h2 id="switcher">App Switcher</h2>
+      <p>With Settings › App Switcher › <em>Replace Alt+Tab</em> on, <kbd>Alt</kbd> <kbd>Tab</kbd> shows a row of apps (not windows), like <kbd>⌘</kbd> <kbd>Tab</kbd> on a Mac. Keep <kbd>Alt</kbd> held and press <kbd>Tab</kbd> (or <kbd>Shift</kbd> <kbd>Tab</kbd>, <kbd>←</kbd> <kbd>→</kbd>) to move, release to switch. A quick <kbd>Alt</kbd> <kbd>Tab</kbd> switches to the previous app without showing anything. While the row is up: <kbd>Q</kbd> quits the selected app, <kbd>H</kbd> hides it, <kbd>↑</kbd> <kbd>↓</kbd> show its windows (App Exposé), <kbd>Esc</kbd> cancels. <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Tab</kbd> stays Windows' own.</p>
+      <table>
+        <tr><th>Setting</th><th>What it does</th></tr>
+        <tr><td>Replace Alt+Tab</td><td>Off by default, because it needs a keyboard hook. It cannot see windows of programs running as administrator.</td></tr>
+        <tr><td>HUD delay</td><td>How long before the row appears (0–1000 ms).</td></tr>
+        <tr><td>Icon size</td><td>75–150 %.</td></tr>
+        <tr><td>Bring all windows of an app forward</td><td>Switching to an app raises every window of it, not just the last one.</td></tr>
+        <tr><td>Alt+` switches windows of the current app</td><td>Like <kbd>⌘</kbd> <kbd>`</kbd>.</td></tr>
+      </table>
+
+      <!-- ================================================================================================ -->
+      <h2 id="tiling">Tiling</h2>
+      <p>Drag a window by its title bar to an edge of the screen: the left or right edge tiles it to that half, a corner to a quarter, the top edge fills the screen. A glass preview shows where it will go before you let go.</p>
+      <ul>
+        <li><em>Hold Alt to tile</em>: tile only while <kbd>Alt</kbd> is held, so ordinary drags never snap.</li>
+        <li><em>Margin around tiled windows</em>: a gap of 0–40 px around tiled windows.</li>
+        <li>The Window menu has <em>Tile Left</em> and <em>Tile Right</em> too.</li>
+      </ul>
+
+      <h2 id="minimize">Minimizing</h2>
+      <p>Windows minimize into the Dock with the <strong>Genie</strong> effect (the window pours into its icon) or the <strong>Scale</strong> effect, and come back the same way. Settings › Desktop &amp; Dock › <em>Minimizing</em>: turn the animation off, pick the effect, set its duration (180–800 ms).</p>
+
+      <!-- ================================================================================================ -->
+      <h2 id="finder">Finder</h2>
+      <p>Macify's file manager, built like Finder in macOS Tahoe: a floating sidebar, a toolbar of glass capsules, and your real folders. Open it from the Dock, with Spotlight, or from any app's menu (<em>Open a Finder window</em>).</p>
+      <figure><img src="../assets/img/finder.jpg" alt="Finder" loading="lazy"><figcaption>Finder with the Downloads folder in the Icons view.</figcaption></figure>
+      <h3>Views</h3>
+      <p><strong>Icons</strong>, <strong>List</strong>, <strong>Columns</strong> and <strong>Gallery</strong> (<kbd>Ctrl</kbd> <kbd>1</kbd>–<kbd>4</kbd>). Finder remembers the view of each folder. The slider in the status line sets the icon size in the Icons and Gallery views.</p>
+      <h3>Sidebar</h3>
+      <ul>
+        <li><strong>Favorites:</strong> AirDrop, Recents, Applications, Desktop, Documents, Downloads, Home, Pictures, Music, Videos, and folders you pin: drag a folder onto the Favorites title, or right-click › <em>Add to Sidebar</em>.</li>
+        <li><strong>Recents:</strong> the folders you visited last.</li>
+        <li><strong>Locations:</strong> your drives with how full they are, and the Trash.</li>
+        <li><strong>Tags:</strong> coloured tags you can give files (right-click › <em>Tags</em>); click a tag to see everything with it.</li>
+        <li>Hide or show the sidebar with the toolbar button or <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>S</kbd>.</li>
+      </ul>
+      <h3>Working with files</h3>
+      <ul>
+        <li><strong>Tabs:</strong> <kbd>Ctrl</kbd> <kbd>T</kbd>; open a folder in a new tab with the middle button, <kbd>Ctrl</kbd>+double-click, or right-click › <em>Open in New Tab</em>.</li>
+        <li><strong>Path:</strong> click the folder's name or press <kbd>Ctrl</kbd> <kbd>L</kbd> to type a path; <em>Copy Path</em> (<kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>C</kbd>) copies it.</li>
+        <li><strong>Preview pane</strong> (<kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>P</kbd>): an image or text preview and the file's details. <strong>Quick Look:</strong> <kbd>Space</kbd>.</li>
+        <li><strong>Open in Terminal</strong> (<kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>T</kbd>): Windows Terminal (or PowerShell) in that folder.</li>
+        <li>Drag files to move them, hold <kbd>Ctrl</kbd> to copy. Rename with <kbd>Enter</kbd> or <kbd>F2</kbd>; <kbd>Delete</kbd> moves to the Trash; <kbd>Ctrl</kbd> <kbd>Z</kbd> undoes.</li>
+        <li><strong>Search</strong> (<kbd>Ctrl</kbd> <kbd>F</kbd>) looks through the folder and below it.</li>
+      </ul>
+      <h3>Settings</h3>
+      <p>Settings › Finder: the folder new windows show, the default view, icon size, hidden files (<kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>.</kbd>), file extensions, folders on top, tags in the sidebar, the path bar and the status bar.</p>
+
+      <!-- ================================================================================================ -->
+      <h2 id="spotlight">Spotlight</h2>
+      <p>Press <kbd>Alt</kbd> <kbd>Space</kbd> (or the magnifier in the menu bar) and type. Results come in groups:</p>
+      <ul>
+        <li><strong>Applications</strong>: everything installed, Store apps too.</li>
+        <li><strong>Files and folders</strong> from Desktop, Documents and Downloads.</li>
+        <li><strong>Actions:</strong> Lock Screen, Restart, Shut Down, Open Settings, Open a Finder window.</li>
+        <li><strong>Calculator:</strong> type a sum, get the answer.</li>
+        <li><strong>Clipboard:</strong> recently copied text, when <em>Clipboard history</em> is on (kept in memory only).</li>
+      </ul>
+      <p>The tabs at the top (All, Apps, Files, Actions, Clipboard) narrow the results. <kbd>↑</kbd> <kbd>↓</kbd> move, <kbd>Enter</kbd> opens, <kbd>Esc</kbd> closes.</p>
+      <div class="note">While a fullscreen program (a game, a fullscreen video) is in front, Spotlight lets go of its shortcut so the program gets <kbd>Alt</kbd> <kbd>Space</kbd>, and takes it back afterwards.</div>
+      <table>
+        <tr><th>Setting</th><th>What it does</th></tr>
+        <tr><td>Enable Spotlight</td><td>On or off.</td></tr>
+        <tr><td>Keyboard shortcut</td><td><kbd>Alt</kbd> <kbd>Space</kbd>, <kbd>Ctrl</kbd> <kbd>Space</kbd> or <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Space</kbd>.</td></tr>
+        <tr><td>Search files</td><td>Desktop, Documents and Downloads.</td></tr>
+        <tr><td>Clipboard history</td><td>Off by default; kept in memory only, never written to disk.</td></tr>
+        <tr><td>Apps button opens the Apps view</td><td>Off opens the Windows Start menu instead.</td></tr>
+      </table>
+
+      <h2 id="apps-view">Apps</h2>
+      <p>The second icon of the Dock opens a glass grid of every app on your PC, alphabetically, with a search field at the top. Click an app to open it; <kbd>Esc</kbd> or a click outside closes the grid.</p>
+
+      <!-- ================================================================================================ -->
+      <h2 id="settings">Settings</h2>
+      <p>Macify's own Settings window, built like System Settings: a search field, the Macify card (About) and the panels in four categories: <strong>System</strong> (General, Appearance, Notifications &amp; Sounds, Accessibility), <strong>Desktop</strong> (Desktop &amp; Dock, Menu Bar, Dynamic Island), <strong>Windows</strong> (Windows &amp; Tiling, Mission Control &amp; Hot Corners, App Switcher) and <strong>Apps</strong> (Finder, Spotlight).</p>
+      <p>Changes apply at once. <kbd>Ctrl</kbd> <kbd>F</kbd> searches every setting; <kbd>Alt</kbd> <kbd>←</kbd> and <kbd>Alt</kbd> <kbd>→</kbd> go back and forward; every panel has a <em>Reset</em> button.</p>
+
+      <!-- ================================================================================================ -->
+      <h2 id="all-settings">All settings</h2>
+      <h3>General</h3>
+      <table>
+        <tr><td>Open at login</td><td>Start Macify when you sign in to Windows.</td></tr>
+        <tr><td>Language</td><td>Automatic, English, Русский or Українська.</td></tr>
+      </table>
+      <h3>Appearance</h3>
+      <table>
+        <tr><td>Appearance</td><td>Auto (follows Windows), Light or Dark.</td></tr>
+        <tr><td>Liquid Glass</td><td>From Clear to Tinted.</td></tr>
+        <tr><td>Theme color</td><td>The accent colour of Macify's windows and controls.</td></tr>
+        <tr><td>Switch the Windows theme too</td><td>Light and Dark also switch Windows' own apps and system theme.</td></tr>
+      </table>
+      <h3>Notifications &amp; Sounds</h3>
+      <table>
+        <tr><td>Macify notifications</td><td>Show other programs' notifications as Macify banners.</td></tr>
+        <tr><td>Interface sounds</td><td>Sounds for the Trash, screenshots and notifications.</td></tr>
+      </table>
+      <h3>Accessibility</h3>
+      <table>
+        <tr><td>Reduce Motion</td><td>The Dock and menus skip their spring animations.</td></tr>
+        <tr><td>Reduce Transparency</td><td>Glass becomes a matte fill.</td></tr>
+        <tr><td>Increase Contrast</td><td>Glass gets an outline and a stronger tint.</td></tr>
+      </table>
+      <p>Desktop &amp; Dock, Dynamic Island, Hot Corners, App Switcher, Finder and Spotlight are described with their features above: <a href="#dock">Dock</a>, <a href="#icons">Icon styles</a>, <a href="#minimize">Minimizing</a>, <a href="#menubar">Menu Bar</a>, <a href="#island">Dynamic Island</a>, <a href="#tiling">Tiling</a>, <a href="#corners">Hot Corners</a>, <a href="#switcher">App Switcher</a>, <a href="#finder">Finder</a>, <a href="#spotlight">Spotlight</a>.</p>
+
+      <!-- ================================================================================================ -->
+      <h2 id="shortcuts">Keyboard shortcuts</h2>
+      <h3>Everywhere</h3>
+      <table>
+        <tr><td><kbd>Alt</kbd> <kbd>Space</kbd></td><td>Spotlight (or the shortcut chosen in Settings)</td></tr>
+        <tr><td><kbd>Alt</kbd> <kbd>Tab</kbd></td><td>App Switcher, when it replaces Alt+Tab</td></tr>
+        <tr><td><kbd>Alt</kbd> <kbd>`</kbd></td><td>Windows of the current app</td></tr>
+        <tr><td><kbd>Win</kbd> <kbd>N</kbd></td><td>Notification Center</td></tr>
+        <tr><td><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>Esc</kbd></td><td>Emergency exit: quit Macify and restore Windows</td></tr>
+      </table>
+      <h3>Finder</h3>
+      <table>
+        <tr><td><kbd>Ctrl</kbd> <kbd>N</kbd> / <kbd>Ctrl</kbd> <kbd>T</kbd> / <kbd>Ctrl</kbd> <kbd>W</kbd></td><td>New window / new tab / close tab</td></tr>
+        <tr><td><kbd>Ctrl</kbd> <kbd>Tab</kbd></td><td>Next tab (<kbd>Shift</kbd> for the previous one)</td></tr>
+        <tr><td><kbd>Ctrl</kbd> <kbd>1</kbd>–<kbd>4</kbd></td><td>Icons, List, Columns, Gallery</td></tr>
+        <tr><td><kbd>Ctrl</kbd> <kbd>L</kbd>, <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>G</kbd></td><td>Type a path</td></tr>
+        <tr><td><kbd>Ctrl</kbd> <kbd>F</kbd></td><td>Search</td></tr>
+        <tr><td><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>N</kbd></td><td>New folder</td></tr>
+        <tr><td><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>D</kbd> / <kbd>O</kbd> / <kbd>L</kbd> / <kbd>H</kbd></td><td>Desktop / Documents / Downloads / Home</td></tr>
+        <tr><td><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>P</kbd></td><td>Show or hide the preview pane</td></tr>
+        <tr><td><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>S</kbd></td><td>Show or hide the sidebar</td></tr>
+        <tr><td><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>.</kbd></td><td>Show or hide hidden files</td></tr>
+        <tr><td><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>C</kbd></td><td>Copy path</td></tr>
+        <tr><td><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>T</kbd></td><td>Open in Terminal</td></tr>
+        <tr><td><kbd>Space</kbd></td><td>Quick Look</td></tr>
+        <tr><td><kbd>Enter</kbd>, <kbd>F2</kbd></td><td>Rename</td></tr>
+        <tr><td><kbd>Ctrl</kbd> <kbd>O</kbd>, <kbd>Ctrl</kbd> <kbd>↓</kbd></td><td>Open</td></tr>
+        <tr><td><kbd>Ctrl</kbd> <kbd>↑</kbd>, <kbd>Alt</kbd> <kbd>↑</kbd></td><td>Enclosing folder</td></tr>
+        <tr><td><kbd>Alt</kbd> <kbd>←</kbd> / <kbd>Alt</kbd> <kbd>→</kbd>, <kbd>Backspace</kbd></td><td>Back / forward</td></tr>
+        <tr><td><kbd>Ctrl</kbd> <kbd>I</kbd></td><td>Get Info</td></tr>
+        <tr><td><kbd>Ctrl</kbd> <kbd>D</kbd></td><td>Duplicate</td></tr>
+        <tr><td><kbd>Ctrl</kbd> <kbd>C</kbd> / <kbd>X</kbd> / <kbd>V</kbd></td><td>Copy / cut / paste</td></tr>
+        <tr><td><kbd>Delete</kbd>, <kbd>Ctrl</kbd> <kbd>Backspace</kbd></td><td>Move to Trash</td></tr>
+        <tr><td><kbd>Ctrl</kbd> <kbd>Z</kbd></td><td>Undo</td></tr>
+        <tr><td><kbd>Ctrl</kbd> <kbd>R</kbd></td><td>Reload</td></tr>
+      </table>
+      <h3>Settings</h3>
+      <table>
+        <tr><td><kbd>Ctrl</kbd> <kbd>F</kbd></td><td>Search the settings</td></tr>
+        <tr><td><kbd>Alt</kbd> <kbd>←</kbd> / <kbd>Alt</kbd> <kbd>→</kbd></td><td>Back / forward</td></tr>
+      </table>
+
+      <!-- ================================================================================================ -->
+      <h2 id="custom-icons">Your own icons</h2>
+      <p>Put PNG files into <code>%LOCALAPPDATA%\Macify\icons</code> and they win over the built-in ones:</p>
+      <ul>
+        <li><code>finder.png</code> and <code>finder-dark.png</code>, <code>apps.png</code> and <code>apps-dark.png</code>: the first two Dock icons, for the light and the dark appearance.</li>
+        <li><code>icons\apps\&lt;name&gt;.png</code>: an app's icon, matched by the app's name or its program's file name (<code>google-chrome.png</code>, <code>telegram.png</code>, <code>firefox.png</code>); add <code>-dark</code> (<code>firefox-dark.png</code>) for the dark appearance.</li>
+        <li><code>icons\apps\trash.png</code> and <code>trash-full.png</code>: the Trash, empty and full.</li>
+        <li>Square PNGs of 256 px or more look best. Restart Macify to pick them up.</li>
+      </ul>
+
+      <h2 id="files">Files and folders</h2>
+      <table>
+        <tr><th>Where</th><th>What</th></tr>
+        <tr><td><code>%LOCALAPPDATA%\Macify</code></td><td>The program, <code>macify.log</code>, your icons, the rollback journal</td></tr>
+        <tr><td><code>%APPDATA%\Macify</code></td><td><code>settings.json</code>, pinned and recent apps</td></tr>
+      </table>
+
+      <!-- ================================================================================================ -->
+      <h2 id="troubleshooting">Troubleshooting</h2>
+      <h3>The taskbar is gone after Macify</h3>
+      <p>Run <code>%LOCALAPPDATA%\Macify\macify.exe --restore</code>. The watchdog normally does this by itself after a crash.</p>
+      <h3>The glass is blank or frozen</h3>
+      <p>Screenshot mode may be stuck on: open Control Center and turn it off. If the glass stays empty, quit and start Macify again; <code>macify.log</code> says why (lines starting with <code>capture:</code>).</p>
+      <h3>The Dock and menu bar disappeared</h3>
+      <p>They hide while a fullscreen program is in front (a game or a fullscreen video) and come back when it is gone. If they do not, switch to another window; the log notes when and why they hid.</p>
+      <h3>Alt+Space does nothing in a game</h3>
+      <p>That is on purpose: Spotlight leaves its shortcut to fullscreen programs.</p>
+      <h3>The App Switcher does not react in some apps</h3>
+      <p>A program running as administrator does not let a normal program's keyboard hook see its keys; in it, <kbd>Alt</kbd> <kbd>Tab</kbd> stays Windows' own.</p>
+      <h3>Text looks different from macOS</h3>
+      <p>Macify uses SF Pro Text when it is installed (the setup installs it), otherwise Segoe UI Variable.</p>
+      <h3>Something else</h3>
+      <p>Look at <code>%LOCALAPPDATA%\Macify\macify.log</code>, and ask on the <a href="https://discord.gg/nqavVwNZzY">Frame Dev</a> Discord or <a href="https://t.me/whiledotmd">Telegram</a>.</p>
+
+      <h2 id="faq">FAQ</h2>
+      <h3>Is it free?</h3>
+      <p>Yes. Macify is a free, non-commercial fan project.</p>
+      <h3>Does it change Windows?</h3>
+      <p>Only while it runs, and only things it puts back: the taskbar's visibility and the work area. Nothing is patched, no system file is replaced, no administrator rights are used.</p>
+      <h3>Does it slow the PC down?</h3>
+      <p>The glass is drawn on the GPU and only when something under it or on it changes; an idle desktop costs next to nothing. Fullscreen games run with the Dock and the menu bar hidden.</p>
+      <h3>Windows 10?</h3>
+      <p>Macify is made and tested for Windows 11.</p>
+      <h3>Why does SmartScreen warn?</h3>
+      <p>The setup is not signed with a paid certificate. Check the SHA-256 on the download page if you want to be sure the file is the right one.</p>
+
+      <!-- ================================================================================================ -->
+      <h2 id="build">Build from source</h2>
+      <p>The source is at <a href="https://git.whiledo.xyz/whileAI/macify">git.whiledo.xyz/whileAI/macify</a>: Rust (stable, MSVC) for the native shell, with Tauri 2 and plain HTML, CSS and JavaScript for the windows (Settings, Finder, Spotlight, the island).</p>
+      <pre>git clone https://git.whiledo.xyz/whileAI/macify.git
+cd macify
+cargo build --profile quick -p macify -p macify-guard</pre>
+      <ul>
+        <li><code>scripts\build-run.bat</code> builds, updates the installed copy and starts it.</li>
+        <li><code>scripts\test-all.bat</code> runs the Rust and UI tests.</li>
+        <li><code>scripts\ui-preview.bat</code> serves the windows in a browser with a mock of the native side.</li>
+        <li>The setup: <code>cargo install tauri-cli --version "^2" --locked</code>, then <code>powershell -File tools\build-installer.ps1 -Fonts &lt;folder with SF-Pro-Text-*.otf&gt;</code>.</li>
+      </ul>
+      <table>
+        <tr><th>Crate</th><th>What it is</th></tr>
+        <tr><td><code>macify-glass</code></td><td>Liquid Glass: the shader, the recipe of macOS 27's numbers, desktop capture</td></tr>
+        <tr><td><code>macify-compositor</code></td><td>The thread that owns the Dock, menu bar, menus and panels</td></tr>
+        <tr><td><code>macify-dock</code></td><td>The Dock, its fisheye, Genie and icon styles</td></tr>
+        <tr><td><code>macify-menubar</code></td><td>Menu bar, menus, Control Center</td></tr>
+        <tr><td><code>macify-winshell</code></td><td>Windows shell: apps, windows, taskbar, work area</td></tr>
+        <tr><td><code>macify-island</code></td><td>Dynamic Island: media, calls, audio</td></tr>
+        <tr><td><code>macify-spaces</code>, <code>macify-switcher</code></td><td>Mission Control, tiling, the App Switcher</td></tr>
+        <tr><td><code>macify-files</code>, <code>macify-spotlight</code>, <code>macify-notify</code></td><td>Finder's file work, Spotlight's search, banners</td></tr>
+        <tr><td><code>macify-core</code></td><td>Settings, logging, the rollback journal, autostart</td></tr>
+        <tr><td><code>app/</code></td><td>The Tauri app and the watchdog</td></tr>
+      </table>
+
+      <h2 id="credits">Credits</h2>
+      <ul>
+        <li><strong>vexar</strong> (<a href="https://discord.com/users/1387821227699208375">@vexar on Discord</a>): his <em>Tahoe Dock</em> gave Macify its base (the native Dock, menu bar, menus, Control Center, Genie, the tray host and the first glass shader) and <em>Islet</em> the base of the Dynamic Island. Both were modified and later reworked completely, and vexar still helps with the project.</li>
+        <li><strong>Abdullah Masood</strong>: <em>MacOS Minimize Animation</em> was the behavioural reference for the minimize animation (no code from it is included).</li>
+        <li><strong>Apple</strong>: macOS 27 Golden Gate is Apple's design. Macify re-implements its look; the glass and the Dock's magnification follow numbers studied from macOS 27.2.1. No Apple code or binaries are included. Apple's artwork, fonts and trademarks belong to Apple.</li>
+        <li><strong>Open source:</strong> Tauri, the <code>windows</code> crate and the other Rust crates; Microsoft's WebView2.</li>
+      </ul>
+      <p>Macify is made by <a href="https://whiledo.xyz">whiledo</a>.</p>
+    </article>
+  </div>
+
+  <footer>
+    <div class="wrap">
+      <p>Macify is a free, non-commercial fan project and is not affiliated with, authorized or endorsed by Apple Inc. macOS, Finder, Spotlight, Mission Control, Liquid Glass and SF Pro are trademarks of Apple Inc. Windows is a trademark of Microsoft Corporation.</p>
+      <div class="row">
+        <span>Macify by <a href="https://whiledo.xyz">whiledo</a>, with help from <a href="https://discord.com/users/1387821227699208375">@vexar</a>.</span>
+        <nav><a href="../">Home</a><a href="https://git.whiledo.xyz/whileAI/macify">Source</a><a href="https://git.whiledo.xyz/whileAI/macify/releases">Releases</a></nav>
+      </div>
+    </div>
+  </footer>
+  <script src="../assets/site.js"></script>
+</body>
+</html>
