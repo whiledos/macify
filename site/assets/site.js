@@ -24,6 +24,14 @@
     lift();
   }
 
+  // on the home page the site's bar comes in once the live desktop has scrolled away
+  const deskEl = document.querySelector(".desk"), bar = document.querySelector(".home .nav");
+  if (deskEl && bar) {
+    const show = () => bar.classList.toggle("shown", scrollY > deskEl.offsetHeight - 60);
+    addEventListener("scroll", show, { passive: true });
+    show();
+  }
+
   // the gallery's arrows move one card at a time
   const rail = document.getElementById("rail");
   document.querySelectorAll(".rail-nav button").forEach((button) => button.addEventListener("click", () => {
