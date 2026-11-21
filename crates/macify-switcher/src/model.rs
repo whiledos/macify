@@ -20,10 +20,10 @@ pub enum Effect {
     Hide,
     /// Bring this app forward.
     Activate(String),
+    /// Bring this one window forward (a window of the selected app was picked).
+    ActivateWindow(isize),
     Quit(String),
     HideApp(String),
-    /// Show only this app's windows in Mission Control (App Exposé).
-    Expose(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,13 +38,21 @@ pub struct Switcher {
     phase: Phase,
     list: Vec<Entry>,
     selected: usize,
+    /// Which window of the selected app is picked: 0 is its last used one, which is what choosing the app
+    /// brings forward anyway; another one is brought forward on its own.
+    window: usize,
     since_ms: u64,
     delay_ms: u64,
 }
 
 impl Switcher {
     pub fn new(hud_delay_ms: u64) -> Self {
-        Self { phase: Phase::Idle, list: Vec::new(), selected: 0, since_ms: 0, delay_ms: hud_delay_ms }
+        Self { phase: Phase::Idle, list: Vec::new(), selected: 0, window: 0, since_ms: 0, delay_ms: hud_delay_ms }
+    }
+
+    /// The picked window of the selected app (an index into its `windows`).
+    pub fn window(&self) -> usize {
+        self.window
     }
 
     pub fn set_delay(&mut self, hud_delay_ms: u64) {
@@ -77,6 +85,7 @@ impl Switcher {
             return Vec::new();
         }
         self.selected = if backwards { self.list.len() - 1 } else { 1 };
+        self.window = 0;
         self.since_ms = now_ms;
         if self.delay_ms == 0 {
             self.phase = Phase::Showing;
@@ -102,6 +111,22 @@ impl Switcher {
             return Vec::new();
         }
         self.selected = (self.selected as i32 + delta).rem_euclid(self.list.len() as i32) as usize;
+        self.window = 0;
+        let mut effects = Vec::new();
+        self.reveal(&mut effects);
+        effects
+    }
+
+    /// ` / Shift+` / Down / Up: the next (or previous) window of the selected app, wrapping. An app with a
+    /// single window has nothing to pick, but the key still shows the HUD.
+    pub fn step_window(&mut self, delta: i32) -> Vec<Effect> {
+        if self.phase == Phase::Idle {
+            return Vec::new();
+        }
+        let count = self.list[self.selected].windows.len();
+        if count > 1 {
+            self.window = (self.window as i32 + delta).rem_euclid(count as i32) as usize;
+        }
         let mut effects = Vec::new();
         self.reveal(&mut effects);
         effects
@@ -113,6 +138,16 @@ impl Switcher {
             return Vec::new();
         }
         self.selected = index;
+        self.window = 0;
+        vec![Effect::Redraw]
+    }
+
+    /// The pointer is over the card of window `index` of the selected app.
+    pub fn select_window(&mut self, index: usize) -> Vec<Effect> {
+        if self.phase != Phase::Showing || index >= self.list[self.selected].windows.len() || index == self.window {
+            return Vec::new();
+        }
+        self.window = index;
         vec![Effect::Redraw]
     }
 
@@ -136,7 +171,11 @@ impl Switcher {
         if was == Phase::Showing {
             effects.push(Effect::Hide);
         }
-        effects.push(Effect::Activate(self.list[self.selected].id.clone()));
+        let entry = &self.list[self.selected];
+        effects.push(match entry.windows.get(self.window) {
+            Some(&window) if self.window > 0 => Effect::ActivateWindow(window),
+            _ => Effect::Activate(entry.id.clone()),
+        });
         effects
     }
 
@@ -159,6 +198,7 @@ impl Switcher {
             effects.push(Effect::Show);
         }
         let gone = self.list.remove(self.selected);
+        self.window = 0;
         effects.push(Effect::Quit(gone.id));
         if self.list.len() < 2 {
             self.phase = Phase::Idle;
@@ -167,21 +207,6 @@ impl Switcher {
             self.selected = self.selected.min(self.list.len() - 1);
             effects.push(Effect::Redraw);
         }
-        effects
-    }
-
-    /// Up / Down: close the switcher and show the selected app's windows.
-    pub fn expose_selected(&mut self) -> Vec<Effect> {
-        if self.phase == Phase::Idle {
-            return Vec::new();
-        }
-        let was = self.phase;
-        self.phase = Phase::Idle;
-        let mut effects = Vec::new();
-        if was == Phase::Showing {
-            effects.push(Effect::Hide);
-        }
-        effects.push(Effect::Expose(self.list[self.selected].id.clone()));
         effects
     }
 
@@ -334,16 +359,47 @@ mod tests {
         assert_eq!(s.list().len(), 2);
     }
 
+    fn with_windows(ids: &[(&str, &[isize])]) -> Vec<Entry> {
+        ids.iter().map(|(id, windows)| Entry { id: (*id).into(), name: id.to_uppercase(), windows: windows.to_vec() }).collect()
+    }
+
     #[test]
-    fn up_or_down_shows_the_selected_apps_windows_and_closes_the_switcher() {
+    fn backtick_picks_another_window_of_the_selected_app_and_release_brings_only_it_forward() {
+        let mut s = Switcher::new(500);
+        s.start(with_windows(&[("a", &[1]), ("b", &[20, 21, 22])]), false, 0);
+        assert_eq!(s.step_window(1), vec![Effect::Show], "the first ` shows the HUD at once");
+        assert_eq!(s.window(), 1);
+        assert_eq!(s.step_window(1), vec![Effect::Redraw]);
+        assert_eq!(s.release(), vec![Effect::Hide, Effect::ActivateWindow(22)]);
+    }
+
+    #[test]
+    fn window_steps_wrap_both_ways_and_the_last_used_window_means_the_app() {
         let mut s = Switcher::new(0);
-        s.start(apps(&["a", "b"]), false, 0);
-        assert_eq!(s.expose_selected(), vec![Effect::Hide, Effect::Expose("b".into())]);
-        assert_eq!(s.phase(), Phase::Idle);
-        assert_eq!(s.release(), vec![], "letting go of Alt afterwards does not switch");
-        let mut pending = Switcher::new(500);
-        pending.start(apps(&["a", "b"]), false, 0);
-        assert_eq!(pending.expose_selected(), vec![Effect::Expose("b".into())], "no HUD was up, none to hide");
+        s.start(with_windows(&[("a", &[1]), ("b", &[20, 21, 22])]), false, 0);
+        s.step_window(-1);
+        assert_eq!(s.window(), 2, "Shift+` / Up from the first goes to the last");
+        s.step_window(1);
+        assert_eq!(s.window(), 0, "and wraps back");
+        assert_eq!(s.release(), vec![Effect::Hide, Effect::Activate("b".into())], "window 0 is the app as a whole");
+    }
+
+    #[test]
+    fn changing_the_app_forgets_the_picked_window() {
+        let mut s = Switcher::new(0);
+        s.start(with_windows(&[("a", &[1, 2]), ("b", &[20, 21]), ("c", &[30])]), false, 0);
+        s.step_window(1);
+        assert_eq!(s.window(), 1);
+        s.step(1);
+        assert_eq!((s.selected(), s.window()), (2, 0));
+        assert_eq!(s.step_window(1), vec![Effect::Redraw], "one window: nothing to pick, the HUD stays");
+        assert_eq!(s.window(), 0);
+        s.select(1);
+        assert_eq!(s.select_window(1), vec![Effect::Redraw], "the pointer picks a card");
+        assert_eq!(s.select_window(1), vec![]);
+        assert_eq!(s.select_window(7), vec![]);
+        assert_eq!(s.release(), vec![Effect::Hide, Effect::ActivateWindow(21)]);
+        assert_eq!(s.step_window(1), vec![], "no session, no windows");
     }
 
     #[test]

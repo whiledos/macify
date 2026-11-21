@@ -62,6 +62,18 @@ const CALM: u8 = 3;
 pub const RECYCLE_TIMER: usize = 3;
 /// Polls the pointer while the dock hides itself at the screen edge.
 pub const AUTOHIDE_TIMER: usize = 4;
+/// Fires once the pointer has rested on an icon with two or more windows (see `peek_target`).
+pub const PEEK_TIMER: usize = 5;
+
+/// An icon the pointer rests on whose windows can be picked from (the compositor shows them over it).
+pub struct Peek {
+    /// `apps::key` of the item.
+    pub id: String,
+    pub windows: Vec<isize>,
+    /// The top centre of the icon on the screen.
+    pub anchor: POINT,
+    pub icon: Option<ID2D1Bitmap1>,
+}
 const MAX_RECENTS: usize = 3;
 const HIDE_DELAY: Duration = Duration::from_millis(350);
 const POOF: Duration = Duration::from_millis(350);
@@ -228,6 +240,10 @@ pub struct Dock {
     reorder: Option<Reorder>,
     /// Where the "poof" of a removed icon is, and since when.
     poof: Option<(f32, f32, Instant)>,
+    /// The item (`apps::key`) whose window picker is waiting for `PEEK_TIMER`.
+    peek: Option<String>,
+    /// The window picker is open over an icon: the dock stays magnified (and shown) while the pointer is on it.
+    held: bool,
 }
 
 fn approach(value: &mut f32, target: f32, rate: f32, dt: f32) -> bool {
@@ -413,6 +429,8 @@ impl Dock {
                 candidate: None,
                 reorder: None,
                 poof: None,
+                peek: None,
+                held: false,
             };
             if preferences.autohide && SetTimer(Some(hwnd), AUTOHIDE_TIMER, 60, None) == 0 {
                 return Err(Error::from_thread());
@@ -523,6 +541,80 @@ impl Dock {
     /// launch bounce. Window animations use Tahoe's dock, never Explorer's tray.
     pub fn window_target(&self, hwnd: HWND) -> Option<RECT> {
         self.items.iter().find(|item| item.windows.contains(&hwnd)).and_then(|item| item.drawn)
+    }
+
+    /// The item under the pointer, if its windows can be picked from: an app (or the Finder) with two or more.
+    fn peekable(&self) -> Option<usize> {
+        if !self.settings.window_previews || !self.hover || self.pressed.is_some() || self.reorder.is_some() || self.drag.is_some() || self.grip {
+            return None;
+        }
+        self.hit(self.cursor)
+            .filter(|&index| matches!(self.items[index].kind, Kind::App(_) | Kind::Finder) && self.items[index].windows.len() >= 2)
+    }
+
+    /// Start (or keep) waiting for the pointer to rest on an icon with several windows; stop when it is on another.
+    fn arm_peek(&mut self) {
+        let wanted = self.peekable().map(|index| self.items[index].id.clone());
+        if wanted == self.peek {
+            return;
+        }
+        self.peek = wanted;
+        unsafe {
+            if self.peek.is_some() {
+                SetTimer(Some(self.hwnd), PEEK_TIMER, self.settings.window_preview_delay_ms.round() as u32, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd), PEEK_TIMER);
+            }
+        }
+    }
+
+    fn disarm_peek(&mut self) {
+        if self.peek.take().is_some() {
+            let _ = unsafe { KillTimer(Some(self.hwnd), PEEK_TIMER) };
+        }
+    }
+
+    /// `PEEK_TIMER` fired, or the picker asks what is under the pointer now: the icon and its windows.
+    pub fn peek_target(&mut self) -> Option<Peek> {
+        if let Some(index) = self.peekable() {
+            let item = &self.items[index];
+            let s = self.dpi * self.size;
+            let floor = self.canvas.height as f32 - (FLOAT + REST) * s;
+            let top = item.drawn.map_or(self.area.top + (floor - ICON * s * item.scale) as i32, |drawn| drawn.top);
+            return Some(Peek {
+                id: item.id.clone(),
+                windows: item.windows.iter().map(|window| window.0 as isize).collect(),
+                anchor: POINT { x: self.area.left + (item.left + item.width / 2.0) as i32, y: top },
+                icon: item.icon.clone(),
+            });
+        }
+        None
+    }
+
+    /// The timer fired: stop it (the picker opens, or nothing does).
+    pub fn peek_fired(&mut self) {
+        let _ = unsafe { KillTimer(Some(self.hwnd), PEEK_TIMER) };
+    }
+
+    /// The item (`apps::key`) under the pointer while it is on the dock.
+    pub fn hovered(&self) -> Option<&str> {
+        if !self.hover {
+            return None;
+        }
+        self.hit(self.cursor).map(|index| self.items[index].id.as_str()).filter(|id| !id.is_empty())
+    }
+
+    /// The window picker opened (or closed) over an icon: keep the dock magnified meanwhile.
+    pub fn hold(&mut self, held: bool) {
+        if self.held != held {
+            self.held = held;
+            self.stale = true;
+            if !held {
+                self.peek = None;
+                // the pointer came back to the icon it left: wait again before the picker reopens
+                self.arm_peek();
+            }
+        }
     }
 
     pub fn bounce(&mut self, app: &str) {
@@ -735,7 +827,7 @@ impl Dock {
         if !self.visible {
             return Ok(false);
         }
-        let target = if self.hover { 1.0 } else { 0.0 };
+        let target = if self.hover || self.held { 1.0 } else { 0.0 };
         // Autohide: slide off the screen edge. While it is off, the window takes no input.
         let slide_target = self.hide_target;
         let sliding = if self.settings.reduced_motion {
@@ -888,7 +980,8 @@ impl Dock {
         self.pill = (left, span);
         self.clip();
 
-        if self.zoom == 0.0 || !self.settings.labels {
+        // (the window picker over an icon takes the place of its name)
+        if self.zoom == 0.0 || !self.settings.labels || self.held {
             self.tagged = None;
         } else if self.hover {
             self.tagged = self.hit(self.cursor).filter(|&index| !matches!(self.items[index].kind, Kind::Divider));
@@ -1068,7 +1161,7 @@ impl Dock {
             && at.y >= top
             && at.x >= self.area.left + left as i32
             && at.x < self.area.left + (left + width) as i32;
-        if touching_edge || over_dock || self.reorder.is_some() || self.drag.is_some() {
+        if touching_edge || over_dock || self.held || self.reorder.is_some() || self.drag.is_some() {
             self.leave_since = None;
             self.hide_target = 0.0;
         } else if self.hide_target == 0.0 {
@@ -1262,9 +1355,11 @@ impl Dock {
                     self.cursor = x;
                 }
                 self.grip = self.hover && self.hit(x).is_some_and(|index| matches!(self.items[index].kind, Kind::Divider));
+                self.arm_peek();
                 Reply::Done(0)
             }
             WM_MOUSELEAVE => {
+                self.disarm_peek();
                 self.tracking = false;
                 self.candidate = None;
                 self.hover = false;
@@ -1274,6 +1369,9 @@ impl Dock {
                 Reply::Done(0)
             }
             WM_LBUTTONDOWN => {
+                // a click answers the icon: no picker over it until the pointer moves on to another one
+                self.disarm_peek();
+                self.peek = over.map(|index| self.items[index].id.clone());
                 if self.grip {
                     self.drag = Some((y, self.size));
                     self.hover = false;
@@ -1321,7 +1419,11 @@ impl Dock {
                 Some(Kind::App(app)) => Reply::Act(Action::Launch(app.clone())),
                 _ => Reply::Done(0),
             },
-            WM_RBUTTONUP => Reply::Menu(self.menu(over)),
+            WM_RBUTTONUP => {
+                self.disarm_peek();
+                self.peek = over.map(|index| self.items[index].id.clone());
+                Reply::Menu(self.menu(over))
+            }
             _ => Reply::Pass,
         })
     }
@@ -1330,6 +1432,7 @@ impl Dock {
 impl Drop for Dock {
     fn drop(&mut self) {
         let _ = unsafe { KillTimer(Some(self.hwnd), RECYCLE_TIMER) };
+        let _ = unsafe { KillTimer(Some(self.hwnd), PEEK_TIMER) };
         shell::release(self.hwnd);
         let _ = unsafe { DestroyWindow(self.hwnd) };
     }

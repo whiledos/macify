@@ -365,11 +365,13 @@ pub struct SwitcherSettings {
     pub all_windows_forward: bool,
     /// Alt+` cycles through the windows of the current app.
     pub alt_backtick: bool,
+    /// Show the selected app's windows (two or more) under the row of apps; ` or Up/Down picks one.
+    pub show_windows: bool,
 }
 
 impl Default for SwitcherSettings {
     fn default() -> Self {
-        Self { enabled: false, hud_delay_ms: 200.0, icon_size: 1.0, all_windows_forward: true, alt_backtick: true }
+        Self { enabled: false, hud_delay_ms: 200.0, icon_size: 1.0, all_windows_forward: true, alt_backtick: true, show_windows: true }
     }
 }
 
@@ -452,6 +454,10 @@ pub struct DockSettings {
     /// The colour of Tinted icons: hue in degrees and saturation 0..1 (iOS 18's two sliders).
     pub icon_tint_hue: f32,
     pub icon_tint_saturation: f32,
+    /// Rest the pointer on an app with two or more windows to pick one of them in a frame over its icon.
+    pub window_previews: bool,
+    /// How long the pointer rests on the icon before the frame opens.
+    pub window_preview_delay_ms: f32,
 }
 
 impl Default for DockSettings {
@@ -478,6 +484,8 @@ impl Default for DockSettings {
             icon_tinted: false,
             icon_tint_hue: 210.0,
             icon_tint_saturation: 0.55,
+            window_previews: true,
+            window_preview_delay_ms: 1000.0,
         }
     }
 }
@@ -496,6 +504,7 @@ impl DockSettings {
         self.window_effect_ms = finite(self.window_effect_ms, defaults.window_effect_ms, 180.0, 800.0);
         self.icon_tint_hue = finite(self.icon_tint_hue, defaults.icon_tint_hue, 0.0, 360.0);
         self.icon_tint_saturation = finite(self.icon_tint_saturation, defaults.icon_tint_saturation, 0.0, 1.0);
+        self.window_preview_delay_ms = finite(self.window_preview_delay_ms, defaults.window_preview_delay_ms, 200.0, 3000.0);
         self
     }
 }

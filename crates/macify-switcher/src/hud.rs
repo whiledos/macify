@@ -1,5 +1,7 @@
 //! The switcher's HUD: a glass panel centred on the screen with one tile per app, the selected
-//! tile highlighted and its name underneath. A window on the compositor thread, like a menu.
+//! tile highlighted and its name underneath. When the selected app has two or more windows, a second
+//! glass strip under it shows them as live pictures with their titles; ` or Up/Down picks one.
+//! A window on the compositor thread, like a menu.
 
 use std::time::Duration;
 
@@ -24,11 +26,15 @@ use windows::{
 };
 use windows_numerics::Vector2;
 
+use crate::cards::{self, Card, Cards};
+
 const FADE: Duration = Duration::from_millis(110);
 
 pub struct HudEntry {
     pub icon: Option<ID2D1Bitmap1>,
     pub name: String,
+    /// The app's windows, last used first. Two or more are shown as cards under the row of apps.
+    pub windows: Vec<isize>,
 }
 
 /// Geometry of the tile grid, in physical pixels.
@@ -74,6 +80,15 @@ impl Layout {
     }
 }
 
+/// How many window cards the HUD must make room for: the most windows any app with two or more has (0 when none
+/// has, or when the cards are switched off).
+pub fn most_windows(entries: &[usize], show: bool) -> usize {
+    if !show {
+        return 0;
+    }
+    entries.iter().copied().filter(|&count| count >= 2).max().unwrap_or(0)
+}
+
 pub struct Hud {
     pub hwnd: HWND,
     pub area: RECT,
@@ -82,6 +97,8 @@ pub struct Hud {
     entries: Vec<HudEntry>,
     selected: usize,
     layout: Layout,
+    /// Top-left of the app panel in the window.
+    panel: (f32, f32),
     margin: f32,
     dpi: f32,
     bleed: f32,
@@ -93,18 +110,34 @@ pub struct Hud {
     tracking: bool,
     hover: Option<usize>,
     picked: Option<usize>,
+    /// The window cards of the selected app, and which one is picked.
+    show_windows: bool,
+    cards: Option<Cards>,
+    window: usize,
+    hover_window: Option<usize>,
+    picked_window: Option<usize>,
 }
 
 impl Hud {
     /// `icon_scale` is the Settings icon size (1.0 = default); `bleed` is the margin baked into the
     /// dock's icon bitmaps (`macify_dock::tile::BLEED`).
-    pub fn new(gfx: &Gfx, entries: Vec<HudEntry>, selected: usize, icon_scale: f32, bleed: f32, reduced_motion: bool) -> Result<Self> {
+    pub fn new(gfx: &Gfx, entries: Vec<HudEntry>, selected: usize, icon_scale: f32, bleed: f32, reduced_motion: bool, show_windows: bool) -> Result<Self> {
         unsafe {
             let dpi = macify_winshell::shell::scale();
             let (screen_w, screen_h) = (GetSystemMetrics(SM_CXSCREEN) as f32, GetSystemMetrics(SM_CYSCREEN) as f32);
             let layout = layout(entries.len(), screen_w, dpi * icon_scale);
             let margin = 48.0 * dpi;
-            let (width, height) = ((layout.panel_w + 2.0 * margin).ceil(), (layout.panel_h + 2.0 * margin).ceil());
+            // room for the largest strip of window cards any app needs, so the panel never jumps while Tab moves
+            let counts: Vec<usize> = entries.iter().map(|entry| entry.windows.len()).collect();
+            let most = most_windows(&counts, show_windows);
+            let (strip_w, strip_h) = if most > 0 {
+                let strip = cards::strip(most, screen_w * 0.9, dpi);
+                (strip.width, strip.height + 14.0 * dpi)
+            } else {
+                (0.0, 0.0)
+            };
+            let width = (layout.panel_w.max(strip_w) + 2.0 * margin).ceil();
+            let height = (layout.panel_h + strip_h + 2.0 * margin).ceil();
             let left = ((screen_w - width) / 2.0).round() as i32;
             let top = (screen_h * 0.46 - height / 2.0).round() as i32;
             let area = RECT { left, top, right: left + width as i32, bottom: top + height as i32 };
@@ -127,7 +160,7 @@ impl Hud {
             let origin = Vector2::new(width / 2.0, height / 2.0);
             canvas.set_presentation(gfx, 0.95, Vector2::new(0.0, 0.0), origin, if reduced_motion { 1.0 } else { 0.0 })?;
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            Ok(Self {
+            let mut hud = Self {
                 hwnd,
                 area,
                 canvas,
@@ -135,6 +168,7 @@ impl Hud {
                 selected: selected.min(entries.len().saturating_sub(1)),
                 entries,
                 layout,
+                panel: (((width - layout.panel_w) / 2.0).round(), margin),
                 margin,
                 dpi,
                 bleed,
@@ -146,7 +180,14 @@ impl Hud {
                 tracking: false,
                 hover: None,
                 picked: None,
-            })
+                show_windows,
+                cards: None,
+                window: 0,
+                hover_window: None,
+                picked_window: None,
+            };
+            hud.load_cards();
+            Ok(hud)
         }
     }
 
@@ -154,9 +195,43 @@ impl Hud {
         self.entries.len()
     }
 
+    /// The cards of the selected app (or none), placed under the app panel.
+    fn load_cards(&mut self) {
+        self.cards = None;
+        self.hover_window = None;
+        let Some(entry) = self.entries.get(self.selected) else { return };
+        if !self.show_windows || entry.windows.len() < 2 {
+            return;
+        }
+        let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) } as f32;
+        let list: Vec<Card> = entry.windows.iter().map(|&window| Card::of(window)).collect();
+        let cards = Cards::new(self.hwnd, list, screen_w * 0.9, self.dpi, self.dpi, entry.icon.clone(), self.bleed);
+        self.cards = Some(cards);
+        self.place_cards();
+    }
+
+    fn place_cards(&mut self) {
+        let ease = self.shown * self.shown * (3.0 - 2.0 * self.shown);
+        let (width, top) = (self.canvas.width as f32, self.margin + self.layout.panel_h + 14.0 * self.dpi);
+        if let Some(cards) = &mut self.cards {
+            let left = ((width - cards.strip.width) / 2.0).round();
+            cards.place((left, top), ease);
+        }
+    }
+
     pub fn set_selected(&mut self, index: usize) {
         if index != self.selected && index < self.entries.len() {
             self.selected = index;
+            self.window = 0;
+            self.load_cards();
+            self.stale = true;
+        }
+    }
+
+    /// The picked window of the selected app (an index into its windows).
+    pub fn set_window(&mut self, index: usize) {
+        if index != self.window {
+            self.window = index;
             self.stale = true;
         }
     }
@@ -184,6 +259,16 @@ impl Hud {
         self.picked.take()
     }
 
+    /// The window card the pointer is on (once per move).
+    pub fn take_window_hover(&mut self) -> Option<usize> {
+        self.hover_window.take()
+    }
+
+    /// The window card the pointer clicked.
+    pub fn take_window_pick(&mut self) -> Option<usize> {
+        self.picked_window.take()
+    }
+
     pub fn tick(&mut self, gfx: &Gfx, capture: &Capture, dt: f32) -> Result<bool> {
         let mut moving = false;
         if self.fading {
@@ -192,6 +277,7 @@ impl Hud {
             let origin = Vector2::new(self.area.right as f32 - self.area.left as f32, self.area.bottom as f32 - self.area.top as f32);
             let ease = self.shown * self.shown * (3.0 - 2.0 * self.shown);
             self.canvas.set_presentation(gfx, 0.95 + 0.05 * ease, Vector2::new(0.0, 0.0), Vector2::new(origin.X / 2.0, origin.Y / 2.0), ease)?;
+            self.place_cards();
             moving = self.fading;
         }
         if self.stale {
@@ -204,35 +290,45 @@ impl Hud {
     fn draw(&mut self, gfx: &Gfx, capture: &Capture) -> Result<()> {
         let look = look::current();
         self.dark = look.dark;
-        let (dpi, margin, l) = (self.dpi, self.margin, self.layout);
+        let (dpi, l) = (self.dpi, self.layout);
+        let (px, py) = self.panel;
         let size = [self.canvas.width as f32, self.canvas.height as f32];
         // The panel carries text, so its glass follows the appearance instead of the backdrop.
-        let scene = Scene::new(size, dpi, look).with(
-            Shape::rounded([size[0] / 2.0, size[1] / 2.0], [l.panel_w / 2.0, l.panel_h / 2.0], 38.0 * dpi).frost(0.5).adapt(0.0),
+        let mut scene = Scene::new(size, dpi, look).with(
+            Shape::rounded([px + l.panel_w / 2.0, py + l.panel_h / 2.0], [l.panel_w / 2.0, l.panel_h / 2.0], 38.0 * dpi).frost(0.5).adapt(0.0),
         );
+        if let Some(cards) = &self.cards {
+            let strip = cards.strip;
+            let top = self.margin + l.panel_h + 14.0 * dpi;
+            scene = scene.with(
+                Shape::rounded([size[0] / 2.0, top + strip.height / 2.0], [strip.width / 2.0, strip.height / 2.0], 26.0 * dpi).frost(0.5).adapt(0.0),
+            );
+        }
         self.lens.draw(gfx, capture, &self.canvas, self.area, &scene)?;
         let tone = if self.dark { 1.0 } else { 0.0 };
         let name = self.entries.get(self.selected).map(|entry| entry.name.clone()).unwrap_or_default();
         let caption = gfx.layout(&name, TEXT_FONT, 600, 15.0 * dpi)?;
+        let (dark, window, show_windows) = (self.dark, self.window, self.show_windows);
+        let (entries, selected, bleed, cards) = (&self.entries, self.selected, self.bleed, &mut self.cards);
         self.canvas.paint(gfx, |dc| unsafe {
-            for (index, entry) in self.entries.iter().enumerate() {
+            for (index, entry) in entries.iter().enumerate() {
                 let (tx, ty) = l.tile_origin(index);
-                let (left, top) = (margin + tx, margin + ty);
-                if index == self.selected {
+                let (left, top) = (px + tx, py + ty);
+                if index == selected {
                     // The selected app sits on a lighter glass plate with a thin rim, as in Tahoe.
                     let plate = D2D1_ROUNDED_RECT {
                         rect: rect(left + 3.0 * dpi, top + 3.0 * dpi, left + l.tile - 3.0 * dpi, top + l.tile - 3.0 * dpi),
                         radiusX: 24.0 * dpi,
                         radiusY: 24.0 * dpi,
                     };
-                    dc.FillRoundedRectangle(&plate, gfx.ink(color(tone, tone, tone, if self.dark { 0.20 } else { 0.11 })));
-                    dc.DrawRoundedRectangle(&plate, gfx.ink(color(tone, tone, tone, if self.dark { 0.30 } else { 0.16 })), 1.0 * dpi, None);
+                    dc.FillRoundedRectangle(&plate, gfx.ink(color(tone, tone, tone, if dark { 0.20 } else { 0.11 })));
+                    dc.DrawRoundedRectangle(&plate, gfx.ink(color(tone, tone, tone, if dark { 0.30 } else { 0.16 })), 1.0 * dpi, None);
                 }
                 let side = l.icon;
                 let (ix, iy) = (left + (l.tile - side) / 2.0, top + (l.tile - side) / 2.0);
                 match &entry.icon {
                     Some(icon) => {
-                        let bleed = side * self.bleed;
+                        let bleed = side * bleed;
                         dc.DrawBitmap(
                             icon,
                             Some(&rect(ix - bleed, iy - bleed, ix + side + bleed, iy + side + bleed)),
@@ -247,14 +343,30 @@ impl Hud {
                         gfx.ink(color(tone, tone, tone, 0.2)),
                     ),
                 }
+                // a small badge with the number of windows, when there are cards to pick from
+                if show_windows && entry.windows.len() >= 2 && index != selected {
+                    let dot = 3.0 * dpi;
+                    let count = entry.windows.len().min(3);
+                    let start = left + l.tile / 2.0 - (count as f32 - 1.0) * dot * 1.4;
+                    for n in 0..count {
+                        let cx = start + n as f32 * dot * 2.8;
+                        dc.FillEllipse(
+                            &windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE { point: Vector2::new(cx, top + l.tile - 7.0 * dpi), radiusX: dot / 2.0, radiusY: dot / 2.0 },
+                            gfx.ink(color(tone, tone, tone, 0.45)),
+                        );
+                    }
+                }
             }
             let (text, extent) = &caption;
             // The name hangs under the selected icon (not the middle of the panel), kept inside the panel.
-            let (sx, _) = l.tile_origin(self.selected);
+            let (sx, _) = l.tile_origin(selected);
             let reach = extent.X / 2.0 + l.pad * 0.5;
-            let center = (margin + sx + l.tile / 2.0).clamp(margin + reach.min(l.panel_w / 2.0), margin + l.panel_w - reach.min(l.panel_w / 2.0));
-            let y = margin + l.pad + l.rows as f32 * l.tile + (l.label - extent.Y) / 2.0 - 4.0 * dpi;
+            let center = (px + sx + l.tile / 2.0).clamp(px + reach.min(l.panel_w / 2.0), px + l.panel_w - reach.min(l.panel_w / 2.0));
+            let y = py + l.pad + l.rows as f32 * l.tile + (l.label - extent.Y) / 2.0 - 4.0 * dpi;
             dc.DrawTextLayout(Vector2::new(center - extent.X / 2.0, y), text, gfx.ink(color(tone, tone, tone, 0.95)), D2D1_DRAW_TEXT_OPTIONS_NONE);
+            if let Some(cards) = cards {
+                cards.paint(gfx, dc, Some(window), dark)?;
+            }
             Ok(())
         })?;
         self.canvas.present(0)
@@ -262,9 +374,9 @@ impl Hud {
 
     /// Mouse input (the HUD never takes focus): hovering selects, a click picks.
     pub fn message(&mut self, msg: u32, lparam: LPARAM) -> Reply {
-        let x = (lparam.0 & 0xFFFF) as i16 as f32 - self.margin;
-        let y = (lparam.0 >> 16 & 0xFFFF) as i16 as f32 - self.margin;
-        let over = self.layout.tile_at(self.entries.len(), x, y);
+        let (wx, wy) = ((lparam.0 & 0xFFFF) as i16 as f32, (lparam.0 >> 16 & 0xFFFF) as i16 as f32);
+        let over = self.layout.tile_at(self.entries.len(), wx - self.panel.0, wy - self.panel.1);
+        let over_window = self.cards.as_ref().and_then(|cards| cards.at(wx, wy));
         match msg {
             WM_MOUSEACTIVATE => Reply::Done(MA_NOACTIVATE as isize),
             WM_MOUSEMOVE => {
@@ -274,6 +386,7 @@ impl Hud {
                     let _ = unsafe { TrackMouseEvent(&mut track) };
                 }
                 self.hover = over.filter(|&index| index != self.selected);
+                self.hover_window = over_window.filter(|&index| index != self.window);
                 Reply::Done(0)
             }
             WM_MOUSELEAVE => {
@@ -282,6 +395,7 @@ impl Hud {
             }
             WM_LBUTTONUP => {
                 self.picked = over;
+                self.picked_window = over_window;
                 Reply::Done(0)
             }
             _ => Reply::Pass,
@@ -291,6 +405,7 @@ impl Hud {
 
 impl Drop for Hud {
     fn drop(&mut self) {
+        self.cards = None; // the pictures go before the window they are drawn on
         let _ = unsafe { DestroyWindow(self.hwnd) };
         let _ = self.reduced_motion;
     }
@@ -336,5 +451,13 @@ mod tests {
     #[test]
     fn the_icon_size_setting_scales_the_tiles() {
         assert!(layout(4, 3000.0, 1.5).tile > layout(4, 3000.0, 1.0).tile);
+    }
+
+    #[test]
+    fn room_is_made_for_the_app_with_the_most_windows_only_when_cards_are_on() {
+        assert_eq!(most_windows(&[1, 3, 2, 1], true), 3);
+        assert_eq!(most_windows(&[1, 1, 0], true), 0, "single windows need no cards");
+        assert_eq!(most_windows(&[5, 4], false), 0, "switched off");
+        assert_eq!(most_windows(&[], true), 0);
     }
 }

@@ -54,6 +54,7 @@ use macify_switcher::{
     hud::{Hud, HudEntry},
     keys::Signal,
     model::{Effect, Entry, Mru, Switcher, cycle_index},
+    picker::{PICKER_TIMER, Picker},
 };
 use macify_core::settings::{CornerAction, ModifierKey};
 use macify_spaces::{
@@ -205,6 +206,9 @@ struct App {
     switcher: Switcher,
     mru: Mru,
     hud: Option<Hud>,
+    /// The Dock's window picker over an icon, and since when the pointer has been away from it and the icon.
+    picker: Option<Picker>,
+    picker_away: Option<Instant>,
     /// Notification banners, newest last.
     banners: Vec<macify_notify::banner::Banner>,
     /// The volume overlay and the last volume seen (to tell a real change from other status news).
@@ -269,6 +273,8 @@ impl App {
             switcher: Switcher::new(settings::get().switcher.hud_delay_ms as u64),
             mru: Mru::default(),
             hud: None,
+            picker: None,
+            picker_away: None,
             banners: Vec::new(),
             volume_hud: None,
             dialogs: Vec::new(),
@@ -430,6 +436,8 @@ impl App {
         self.bar.show(visible);
         if !visible {
             self.hud = None;
+            self.picker = None;
+            self.dock.hold(false);
             self.mission = None;
             self.tile_preview = None;
             for backing in &mut self.backings {
@@ -453,6 +461,9 @@ impl App {
         }
         if let Some(hud) = &mut self.hud {
             hud.invalidate();
+        }
+        if let Some(picker) = &mut self.picker {
+            picker.invalidate();
         }
         for banner in &mut self.banners {
             banner.invalidate();
@@ -793,7 +804,8 @@ impl App {
             Signal::Quit => self.switcher.quit_selected(),
             Signal::Hide => self.switcher.hide_selected(),
             Signal::Cancel => self.switcher.cancel(),
-            Signal::Expose => self.switcher.expose_selected(),
+            Signal::Window(delta) if settings::get().switcher.show_windows => self.switcher.step_window(delta),
+            Signal::Window(_) => Vec::new(),
             Signal::Release => {
                 self.cycle = None;
                 self.switcher.release()
@@ -812,8 +824,8 @@ impl App {
                 Effect::Show => self.show_hud(),
                 Effect::Redraw => self.update_hud(),
                 Effect::Hide => self.hud = None,
-                Effect::Expose(id) => self.open_mission(Some(&id)),
                 Effect::Activate(id) => self.activate_app(&id)?,
+                Effect::ActivateWindow(window) => self.run(Action::Activate(HWND(window as _)))?,
                 Effect::Quit(id) => {
                     let windows = self.windows_of(&id);
                     self.run(Action::Close(windows))?;
@@ -829,7 +841,11 @@ impl App {
     }
 
     fn hud_entries(&self) -> Vec<HudEntry> {
-        self.switcher.list().iter().map(|entry| HudEntry { icon: self.dock.icon(&entry.id), name: entry.name.clone() }).collect()
+        self.switcher
+            .list()
+            .iter()
+            .map(|entry| HudEntry { icon: self.dock.icon(&entry.id), name: entry.name.clone(), windows: entry.windows.clone() })
+            .collect()
     }
 
     fn show_hud(&mut self) {
@@ -841,8 +857,12 @@ impl App {
             preferences.switcher.icon_size,
             tile::BLEED,
             preferences.dock.reduced_motion,
+            preferences.switcher.show_windows,
         ) {
-            Ok(hud) => self.hud = Some(hud),
+            Ok(mut hud) => {
+                hud.set_window(self.switcher.window());
+                self.hud = Some(hud)
+            }
             // The switcher still works without its HUD: a failed panel must not take the shell down.
             Err(error) => log::error(format!("could not show the App Switcher: {error}")),
         }
@@ -850,7 +870,10 @@ impl App {
 
     fn update_hud(&mut self) {
         match &mut self.hud {
-            Some(hud) if hud.count() == self.switcher.list().len() => hud.set_selected(self.switcher.selected()),
+            Some(hud) if hud.count() == self.switcher.list().len() => {
+                hud.set_selected(self.switcher.selected());
+                hud.set_window(self.switcher.window());
+            }
             Some(_) => self.show_hud(), // an app left the list: a new panel size
             None => {}
         }
@@ -891,6 +914,62 @@ impl App {
         *index = cycle_index(list.len(), *index, backwards);
         let window = HWND(list[*index] as _);
         self.run(Action::Activate(window))
+    }
+
+    // ---- Dock window picker ----------------------------------------------------------------------
+
+    /// Show the windows of the icon the pointer rests on, in a frame over it (the last used window first).
+    fn open_picker(&mut self, peek: dock::Peek) {
+        if self.picker.as_ref().is_some_and(|picker| !picker.is_closing() && picker.app == peek.id) {
+            return;
+        }
+        self.picker = None;
+        let windows = self.mru.order_windows(&peek.windows);
+        match Picker::new(&self.gfx, peek.id, &windows, peek.anchor, peek.icon, tile::BLEED, settings::dock().reduced_motion) {
+            Ok(picker) => {
+                self.picker = Some(picker);
+                self.picker_away = None;
+                self.dock.hold(true);
+            }
+            Err(error) => {
+                self.dock.hold(false);
+                log::error(format!("could not show the window picker: {error}"));
+            }
+        }
+    }
+
+    fn close_picker(&mut self) {
+        if let Some(picker) = &mut self.picker {
+            picker.dismiss();
+        }
+        self.picker_away = None;
+        self.dock.hold(false);
+    }
+
+    /// The picker's timer: it stays while the pointer is on it or on its icon, moves at once to another icon with
+    /// several windows, and closes a moment after the pointer went anywhere else.
+    fn picker_poll(&mut self) {
+        let Some(picker) = &self.picker else { return };
+        if picker.is_closing() {
+            return;
+        }
+        let mut at = windows::Win32::Foundation::POINT::default();
+        if unsafe { GetCursorPos(&mut at) }.is_err() {
+            return;
+        }
+        let app = picker.app.clone();
+        if picker.contains(at) || self.dock.hovered() == Some(app.as_str()) {
+            self.picker_away = None;
+            return;
+        }
+        if let Some(peek) = self.dock.peek_target() {
+            self.open_picker(peek);
+            return;
+        }
+        let since = *self.picker_away.get_or_insert_with(Instant::now);
+        if since.elapsed() >= Duration::from_millis(300) {
+            self.close_picker();
+        }
     }
 
     fn tick(&mut self, dt: f32) -> Result<bool> {
@@ -1004,6 +1083,7 @@ impl App {
             own.extend(self.control.as_ref().map(|control| control.area));
             own.extend(self.backings.iter().map(|backing| backing.area));
             own.extend(self.hud.as_ref().map(|hud| hud.area));
+            own.extend(self.picker.as_ref().map(|picker| picker.area));
             own.extend(self.banners.iter().map(|banner| banner.area));
             own.extend(self.volume_hud.as_ref().map(|volume| volume.area));
             own.extend(self.dialogs.iter().map(|alert| alert.area));
@@ -1013,6 +1093,9 @@ impl App {
             }
             if let Some(hud) = &mut self.hud {
                 hud.frame(&dirty, &own);
+            }
+            if let Some(picker) = &mut self.picker {
+                picker.frame(&dirty, &own);
             }
             for banner in &mut self.banners {
                 banner.frame(&dirty, &own);
@@ -1054,6 +1137,12 @@ impl App {
         }
         if let Some(hud) = &mut self.hud {
             backing_drew |= hud.tick(gfx, capture, dt)?;
+        }
+        if let Some(picker) = &mut self.picker {
+            backing_drew |= picker.tick(gfx, capture, dt)?;
+        }
+        if self.picker.as_ref().is_some_and(Picker::finished) {
+            self.picker = None;
         }
         if self.last_volume.is_none()
             && let Some(endpoint) = self.bar.volume_endpoint()
@@ -1213,6 +1302,28 @@ impl App {
                 self.dock.refresh_recycle_bin(&self.gfx)?;
                 Reply::Done(0)
             }
+            WM_TIMER if hwnd == self.dock.hwnd && wparam.0 == dock::PEEK_TIMER => {
+                self.dock.peek_fired();
+                if !menu_open && self.hud.is_none() && self.mission.is_none()
+                    && let Some(peek) = self.dock.peek_target()
+                {
+                    self.open_picker(peek);
+                }
+                Reply::Done(0)
+            }
+            _ if self.picker.as_ref().is_some_and(|picker| picker.hwnd == hwnd) => {
+                if msg == WM_TIMER && wparam.0 == PICKER_TIMER {
+                    self.picker_poll();
+                    Reply::Done(0)
+                } else {
+                    let reply = self.picker.as_mut().map_or(Reply::Pass, |picker| picker.message(msg, lparam));
+                    if let Some(window) = self.picker.as_mut().and_then(Picker::take_pick) {
+                        self.close_picker();
+                        self.run(Action::Activate(HWND(window as _)))?;
+                    }
+                    reply
+                }
+            }
             WM_TIMER if hwnd == self.dock.hwnd && wparam.0 == dock::SETTLE => {
                 if let Some(capture) = &self.capture {
                     self.dock.recheck(&self.gfx, capture)?;
@@ -1246,12 +1357,19 @@ impl App {
             _ if self.hud.as_ref().is_some_and(|hud| hud.hwnd == hwnd) => {
                 let reply = self.hud.as_mut().map_or(Reply::Pass, |hud| hud.message(msg, lparam));
                 let (hover, pick) = self.hud.as_mut().map_or((None, None), |hud| (hud.take_hover(), hud.take_pick()));
+                let (hover_window, pick_window) = self.hud.as_mut().map_or((None, None), |hud| (hud.take_window_hover(), hud.take_window_pick()));
                 let mut effects = Vec::new();
                 if let Some(index) = hover {
                     effects.extend(self.switcher.select(index));
                 }
+                if let Some(index) = hover_window {
+                    effects.extend(self.switcher.select_window(index));
+                }
                 if let Some(index) = pick {
                     effects.extend(self.switcher.select(index));
+                    effects.extend(self.switcher.release());
+                } else if let Some(index) = pick_window {
+                    effects.extend(self.switcher.select_window(index));
                     effects.extend(self.switcher.release());
                 }
                 self.switcher_effects(effects)?;
@@ -1284,7 +1402,13 @@ impl App {
                     Reply::Pass
                 }
             }
-            _ if hwnd == self.dock.hwnd => self.dock.message(&self.gfx, msg, lparam)?,
+            _ if hwnd == self.dock.hwnd => {
+                // a click on the Dock answers the picker over it
+                if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN) && self.picker.as_ref().is_some_and(|picker| !picker.is_closing()) {
+                    self.close_picker();
+                }
+                self.dock.message(&self.gfx, msg, lparam)?
+            }
             _ => Reply::Pass,
         };
         match reply {

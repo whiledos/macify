@@ -51,8 +51,8 @@ pub enum Signal {
     Quit,
     Hide,
     Cancel,
-    /// Up / Down: show the selected app's windows (App Exposé).
-    Expose,
+    /// ` / Shift+` / Down / Up inside the switcher: the next or previous window of the selected app.
+    Window(i32),
     /// Alt was let go after the switcher (or Alt+`) was used.
     Release,
     Backtick { backwards: bool },
@@ -67,7 +67,7 @@ impl Signal {
             Signal::Quit => (3, 0),
             Signal::Hide => (4, 0),
             Signal::Cancel => (5, 0),
-            Signal::Expose => (8, 0),
+            Signal::Window(delta) => (8, delta as isize),
             Signal::Release => (6, 0),
             Signal::Backtick { backwards } => (7, backwards as isize),
         }
@@ -80,7 +80,7 @@ impl Signal {
             3 => Signal::Quit,
             4 => Signal::Hide,
             5 => Signal::Cancel,
-            8 => Signal::Expose,
+            8 => Signal::Window(extra as i32),
             6 => Signal::Release,
             7 => Signal::Backtick { backwards: extra != 0 },
             _ => return None,
@@ -170,14 +170,17 @@ impl HookState {
                 self.session = true;
                 Signal::Start { backwards }
             }
-            Key::Backtick if features.backtick && !self.session => Signal::Backtick { backwards },
+            // inside the switcher ` picks among the selected app's windows (Alt, Tab and ` are all it takes)
+            Key::Backtick if self.session => Signal::Window(if backwards { -1 } else { 1 }),
+            Key::Backtick if features.backtick => Signal::Backtick { backwards },
             Key::Esc if self.session => {
                 self.session = false;
                 Signal::Cancel
             }
             Key::Left if self.session => Signal::Step(-1),
             Key::Right if self.session => Signal::Step(1),
-            Key::Up | Key::Down if self.session => Signal::Expose,
+            Key::Up if self.session => Signal::Window(-1),
+            Key::Down if self.session => Signal::Window(1),
             Key::Q if self.session => Signal::Quit,
             Key::H if self.session => Signal::Hide,
             _ => return PASS,
@@ -271,7 +274,21 @@ mod tests {
             s.handle(key, false, false, ON);
         }
         let r = s.handle(Key::Down, true, false, ON);
-        assert_eq!((r.swallow, r.signal), (true, Some(Signal::Expose)), "Up/Down open App Exposé");
+        assert_eq!((r.swallow, r.signal), (true, Some(Signal::Window(1))), "Down picks the next window");
+        s.handle(Key::Down, false, false, ON);
+        assert_eq!(s.handle(Key::Up, true, false, ON).signal, Some(Signal::Window(-1)));
+    }
+
+    #[test]
+    fn backtick_inside_the_switcher_picks_windows_even_when_alt_backtick_is_off() {
+        let off = Features { enabled: true, backtick: false };
+        let mut s = HookState::default();
+        press(&mut s, &[(Key::Alt, true), (Key::Tab, true), (Key::Tab, false)], off);
+        let r = s.handle(Key::Backtick, true, false, off);
+        assert_eq!((r.swallow, r.signal), (true, Some(Signal::Window(1))));
+        s.handle(Key::Backtick, false, false, off);
+        s.handle(Key::Shift, true, false, off);
+        assert_eq!(s.handle(Key::Backtick, true, false, off).signal, Some(Signal::Window(-1)), "Shift goes back");
     }
 
     #[test]
@@ -306,7 +323,7 @@ mod tests {
 
     #[test]
     fn signals_survive_the_thread_message() {
-        for signal in [Signal::Start { backwards: true }, Signal::Step(-1), Signal::Step(1), Signal::Quit, Signal::Hide, Signal::Cancel, Signal::Expose, Signal::Release, Signal::Backtick { backwards: false }] {
+        for signal in [Signal::Start { backwards: true }, Signal::Step(-1), Signal::Step(1), Signal::Quit, Signal::Hide, Signal::Cancel, Signal::Window(1), Signal::Window(-1), Signal::Release, Signal::Backtick { backwards: false }] {
             let (code, extra) = signal.encode();
             assert_eq!(Signal::decode(code, extra), Some(signal));
         }

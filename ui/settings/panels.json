@@ -64,6 +64,8 @@
           {"label": "Automatically hide and show the Dock", "path": "dock.autohide", "control": "toggle", "keywords": "autohide slide edge"},
           {"label": "Show indicators for open applications", "path": "dock.indicators", "control": "toggle", "keywords": "dots running"},
           {"label": "Show app names on hover", "path": "dock.labels", "control": "toggle", "keywords": "labels tooltip"},
+          {"label": "Show window previews on hover", "help": "Rest the pointer on an app with two or more windows to pick one of them.", "path": "dock.windowPreviews", "control": "toggle", "keywords": "windows preview thumbnails picker hover"},
+          {"label": "Window preview delay", "path": "dock.windowPreviewDelayMs", "control": "stepper", "min": 200, "max": 3000, "step": 100, "format": "ms", "when": ["dock.windowPreviews", true], "keywords": "windows preview delay hover"},
           {"label": "Show suggested and recent apps in Dock", "path": "dock.showRecents", "control": "toggle", "keywords": "recent apps"},
           {"label": "Animate opening applications", "path": "dock.bounce", "control": "toggle", "keywords": "bounce launch"},
           {"label": "Finder icon opens", "path": "dock.finderApp", "control": "popup", "options": [["macify", "Finder"], ["explorer", "File Explorer"]], "keywords": "finder explorer file manager"}
@@ -150,7 +152,8 @@
           {"label": "HUD delay", "help": "A quick Alt+Tab switches without showing the HUD.", "path": "switcher.hudDelayMs", "control": "stepper", "min": 0, "max": 1000, "step": 50, "format": "ms", "keywords": "delay hud"},
           {"label": "Icon size", "path": "switcher.iconSize", "control": "slider", "min": 0.75, "max": 1.5, "step": 0.01, "format": "percent", "keywords": "size tiles"},
           {"label": "Bring all windows of an app forward", "path": "switcher.allWindowsForward", "control": "toggle", "keywords": "raise windows"},
-          {"label": "Alt+` switches windows of the current app", "path": "switcher.altBacktick", "control": "toggle", "keywords": "backtick grave windows"}
+          {"label": "Alt+` switches windows of the current app", "path": "switcher.altBacktick", "control": "toggle", "keywords": "backtick grave windows"},
+          {"label": "Show the windows of the selected app", "help": "While Alt is held: Tab picks the app, ` (or ↑ ↓) one of its windows.", "path": "switcher.showWindows", "control": "toggle", "keywords": "windows preview thumbnails backtick arrows"}
         ] },
         { "rows": [
           {"label": "Reset App Switcher Settings…", "control": "reset", "section": "switcher", "confirm": "Reset all App Switcher settings to their defaults?", "keywords": "defaults"}
