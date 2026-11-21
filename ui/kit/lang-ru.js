@@ -51,6 +51,7 @@ export const ru = {
   "Off by default: it installs a keyboard hook. It does not see windows running as administrator.": "По умолчанию выключено: ставит перехватчик клавиатуры. Не видит окна, запущенные от администратора.",
   "HUD delay": "Задержка панели", "A quick Alt+Tab switches without showing the HUD.": "Быстрый Alt+Tab переключает без показа панели.",
   "Bring all windows of an app forward": "Выводить вперёд все окна приложения", "Alt+` switches windows of the current app": "Alt+` переключает окна текущего приложения",
+  "Windows appear after": "Окна появляются через", "How long an app stays selected before its windows appear. ` shows them at once.": "Сколько приложение должно быть выбрано, прежде чем появятся его окна. ` показывает их сразу.",
   "Show the windows of the selected app": "Показывать окна выбранного приложения", "While Alt is held: Tab picks the app, ` (or ↑ ↓) one of its windows.": "Пока зажат Alt: Tab выбирает приложение, ` (или ↑ ↓) — одно из его окон.",
   "Reset App Switcher Settings…": "Сбросить настройки переключателя…", "Reset all App Switcher settings to their defaults?": "Сбросить все настройки переключателя приложений?",
   "Dynamic Island": "Dynamic Island", "Hide when idle": "Скрывать в простое", "Hide Windows volume popup": "Скрывать всплывающую громкость Windows",

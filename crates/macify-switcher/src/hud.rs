@@ -3,7 +3,7 @@
 //! glass strip under it shows them as live pictures with their titles; ` or Up/Down picks one.
 //! A window on the compositor thread, like a menu.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use macify_glass::{
     engine::{Scene, Shape},
@@ -113,6 +113,10 @@ pub struct Hud {
     /// The window cards of the selected app, and which one is picked.
     show_windows: bool,
     cards: Option<Cards>,
+    /// The cards wait a moment after an app is selected (as the Dock's picker does), then appear one by one.
+    windows_delay: Duration,
+    cards_due: Option<Instant>,
+    cards_since: Option<Instant>,
     window: usize,
     hover_window: Option<usize>,
     picked_window: Option<usize>,
@@ -121,7 +125,7 @@ pub struct Hud {
 impl Hud {
     /// `icon_scale` is the Settings icon size (1.0 = default); `bleed` is the margin baked into the
     /// dock's icon bitmaps (`macify_dock::tile::BLEED`).
-    pub fn new(gfx: &Gfx, entries: Vec<HudEntry>, selected: usize, icon_scale: f32, bleed: f32, reduced_motion: bool, show_windows: bool) -> Result<Self> {
+    pub fn new(gfx: &Gfx, entries: Vec<HudEntry>, selected: usize, icon_scale: f32, bleed: f32, reduced_motion: bool, show_windows: bool, windows_delay: Duration) -> Result<Self> {
         unsafe {
             let dpi = macify_winshell::shell::scale();
             let (screen_w, screen_h) = (GetSystemMetrics(SM_CXSCREEN) as f32, GetSystemMetrics(SM_CYSCREEN) as f32);
@@ -182,11 +186,14 @@ impl Hud {
                 picked: None,
                 show_windows,
                 cards: None,
+                windows_delay,
+                cards_due: None,
+                cards_since: None,
                 window: 0,
                 hover_window: None,
                 picked_window: None,
             };
-            hud.load_cards();
+            hud.schedule_cards();
             Ok(hud)
         }
     }
@@ -195,9 +202,20 @@ impl Hud {
         self.entries.len()
     }
 
-    /// The cards of the selected app (or none), placed under the app panel.
+    /// Take the cards of the previous app away and let the ones of the selected app come after the delay.
+    fn schedule_cards(&mut self) {
+        self.cards = None;
+        self.cards_since = None;
+        self.hover_window = None;
+        let wanted = self.show_windows && self.entries.get(self.selected).is_some_and(|entry| entry.windows.len() >= 2);
+        self.cards_due = wanted.then(|| Instant::now() + self.windows_delay);
+    }
+
+    /// The cards of the selected app (or none), placed under the app panel; they start appearing now.
     fn load_cards(&mut self) {
         self.cards = None;
+        self.cards_due = None;
+        self.cards_since = Some(Instant::now());
         self.hover_window = None;
         let Some(entry) = self.entries.get(self.selected) else { return };
         if !self.show_windows || entry.windows.len() < 2 {
@@ -223,7 +241,7 @@ impl Hud {
         if index != self.selected && index < self.entries.len() {
             self.selected = index;
             self.window = 0;
-            self.load_cards();
+            self.schedule_cards();
             self.stale = true;
         }
     }
@@ -233,6 +251,10 @@ impl Hud {
         if index != self.window {
             self.window = index;
             self.stale = true;
+        }
+        // a window key was pressed: no need to wait for the cards
+        if index != 0 && self.cards_due.is_some() {
+            self.load_cards();
         }
     }
 
@@ -280,11 +302,34 @@ impl Hud {
             self.place_cards();
             moving = self.fading;
         }
+        if self.cards_due.is_some_and(|due| Instant::now() >= due) {
+            self.load_cards();
+            self.stale = true;
+        }
+        moving |= self.cards_due.is_some();
+        if let Some(since) = self.cards_since {
+            let t = if self.reduced_motion { 60.0 } else { since.elapsed().as_secs_f32() };
+            let still = self.cards.as_mut().is_some_and(|cards| cards.animate(t));
+            if !still {
+                self.cards_since = None;
+            }
+            self.place_cards();
+            self.stale = true;
+            moving |= still;
+        }
         if self.stale {
             self.stale = false;
             self.draw(gfx, capture)?;
         }
         Ok(moving)
+    }
+
+    /// How far the strip of cards has appeared (its glass leads the cards).
+    fn strip_shown(&self) -> f32 {
+        match self.cards_since {
+            Some(since) if !self.reduced_motion => cards::appearing(since.elapsed().as_secs_f32() + cards::STAGGER, 0),
+            _ => 1.0,
+        }
     }
 
     fn draw(&mut self, gfx: &Gfx, capture: &Capture) -> Result<()> {
@@ -300,8 +345,12 @@ impl Hud {
         if let Some(cards) = &self.cards {
             let strip = cards.strip;
             let top = self.margin + l.panel_h + 14.0 * dpi;
+            // the strip grows out of the app panel above it
+            let shown = self.strip_shown();
+            let (half_w, half_h) = (strip.width / 2.0 * (0.92 + 0.08 * shown), strip.height / 2.0 * (0.85 + 0.15 * shown));
+            let drop = (1.0 - shown) * 10.0 * dpi;
             scene = scene.with(
-                Shape::rounded([size[0] / 2.0, top + strip.height / 2.0], [strip.width / 2.0, strip.height / 2.0], 26.0 * dpi).frost(0.5).adapt(0.0),
+                Shape::rounded([size[0] / 2.0, top + strip.height / 2.0 - drop], [half_w, half_h], 26.0 * dpi).frost(0.5).adapt(0.0).opacity(shown),
             );
         }
         self.lens.draw(gfx, capture, &self.canvas, self.area, &scene)?;

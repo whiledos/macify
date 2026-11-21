@@ -153,7 +153,8 @@
           {"label": "Icon size", "path": "switcher.iconSize", "control": "slider", "min": 0.75, "max": 1.5, "step": 0.01, "format": "percent", "keywords": "size tiles"},
           {"label": "Bring all windows of an app forward", "path": "switcher.allWindowsForward", "control": "toggle", "keywords": "raise windows"},
           {"label": "Alt+` switches windows of the current app", "path": "switcher.altBacktick", "control": "toggle", "keywords": "backtick grave windows"},
-          {"label": "Show the windows of the selected app", "help": "While Alt is held: Tab picks the app, ` (or ↑ ↓) one of its windows.", "path": "switcher.showWindows", "control": "toggle", "keywords": "windows preview thumbnails backtick arrows"}
+          {"label": "Show the windows of the selected app", "help": "While Alt is held: Tab picks the app, ` (or ↑ ↓) one of its windows.", "path": "switcher.showWindows", "control": "toggle", "keywords": "windows preview thumbnails backtick arrows"},
+          {"label": "Windows appear after", "help": "How long an app stays selected before its windows appear. ` shows them at once.", "path": "switcher.windowsDelayMs", "control": "stepper", "min": 0, "max": 2000, "step": 50, "format": "ms", "when": ["switcher.showWindows", true], "keywords": "windows preview delay"}
         ] },
         { "rows": [
           {"label": "Reset App Switcher Settings…", "control": "reset", "section": "switcher", "confirm": "Reset all App Switcher settings to their defaults?", "keywords": "defaults"}

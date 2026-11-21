@@ -858,6 +858,7 @@ impl App {
             tile::BLEED,
             preferences.dock.reduced_motion,
             preferences.switcher.show_windows,
+            Duration::from_millis(preferences.switcher.windows_delay_ms as u64),
         ) {
             Ok(mut hud) => {
                 hud.set_window(self.switcher.window());

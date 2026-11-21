@@ -51,6 +51,7 @@ export const uk = {
   "Off by default: it installs a keyboard hook. It does not see windows running as administrator.": "За замовчуванням вимкнено: ставить перехоплювач клавіатури. Не бачить вікна, запущені від адміністратора.",
   "HUD delay": "Затримка панелі", "A quick Alt+Tab switches without showing the HUD.": "Швидкий Alt+Tab перемикає без показу панелі.",
   "Bring all windows of an app forward": "Виводити наперед усі вікна застосунку", "Alt+` switches windows of the current app": "Alt+` перемикає вікна поточного застосунку",
+  "Windows appear after": "Вікна з'являються через", "How long an app stays selected before its windows appear. ` shows them at once.": "Скільки застосунок має бути вибраним, перш ніж з'являться його вікна. ` показує їх одразу.",
   "Show the windows of the selected app": "Показувати вікна вибраного застосунку", "While Alt is held: Tab picks the app, ` (or ↑ ↓) one of its windows.": "Поки затиснуто Alt: Tab вибирає застосунок, ` (або ↑ ↓) — одне з його вікон.",
   "Reset App Switcher Settings…": "Скинути налаштування перемикача…", "Reset all App Switcher settings to their defaults?": "Скинути всі налаштування перемикача застосунків?",
   "Dynamic Island": "Dynamic Island", "Hide when idle": "Ховати в простої", "Hide Windows volume popup": "Ховати спливне вікно гучності Windows",

@@ -79,7 +79,9 @@ From a command line, `macify.exe --restore` puts the system back after a crash.
 ## Settings worth knowing
 
 - **Desktop & Dock → Show window previews on hover** and **Window preview delay** (1 s by default).
-- **App Switcher → Show the windows of the selected app**: the window cards in Alt+Tab.
+- **App Switcher → Show the windows of the selected app**: the window cards in Alt+Tab. They appear one after
+  another once an app has stayed selected for a moment (**Windows appear after**, 0.5 s by default); **`** shows
+  them at once.
 - **Appearance → Liquid Glass**: from Clear to Tinted.
 - **Desktop & Dock → Icon style**: Default, Light or Dark, plus Clear and Tinted.
 

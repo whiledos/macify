@@ -115,6 +115,23 @@ pub fn shorten(title: &str, max: f32, measure: impl Fn(&str) -> f32) -> String {
     chars[..low].iter().collect::<String>().trim_end().to_owned() + "…"
 }
 
+/// When cards appear, each one rises and fades in a moment after the one before it.
+pub const STAGGER: f32 = 0.05;
+/// How long one card takes to appear.
+pub const CARD_FADE: f32 = 0.24;
+
+/// How far card `index` has appeared `t` seconds after the cards began to show: 0..1, eased.
+pub fn appearing(t: f32, index: usize) -> f32 {
+    let p = ((t - index as f32 * STAGGER) / CARD_FADE).clamp(0.0, 1.0);
+    // ease out (cubic): quick at first, settling softly
+    1.0 - (1.0 - p).powi(3)
+}
+
+/// Whether all `count` cards have fully appeared `t` seconds in.
+pub fn appeared(t: f32, count: usize) -> bool {
+    t >= count.saturating_sub(1) as f32 * STAGGER + CARD_FADE
+}
+
 struct Thumb {
     /// None for a minimized window (it shows the app's icon).
     thumbnail: Option<isize>,
@@ -133,6 +150,8 @@ pub struct Cards {
     origin: (f32, f32),
     opacity: f32,
     dpi: f32,
+    /// Seconds since the cards began to appear, while they still are.
+    reveal: Option<f32>,
 }
 
 impl Cards {
@@ -163,7 +182,7 @@ impl Cards {
             })
             .collect();
         let titles = cards.iter().map(|_| None).collect();
-        Self { strip, cards, thumbs, titles, icon, bleed, origin: (0.0, 0.0), opacity: 0.0, dpi }
+        Self { strip, cards, thumbs, titles, icon, bleed, origin: (0.0, 0.0), opacity: 0.0, dpi, reveal: None }
     }
 
     pub fn len(&self) -> usize {
@@ -183,11 +202,37 @@ impl Cards {
         self.strip.at(x - self.origin.0, y - self.origin.1)
     }
 
+    /// Let the cards appear one after another: `t` seconds since they began. Returns whether they still move.
+    pub fn animate(&mut self, t: f32) -> bool {
+        if appeared(t, self.cards.len()) {
+            self.reveal = None;
+            false
+        } else {
+            self.reveal = Some(t.max(0.0));
+            true
+        }
+    }
+
+    /// Card `index` while it appears: (how far, 0..1; how far it still sits below its place).
+    fn motion(&self, index: usize) -> (f32, f32) {
+        let progress = self.reveal.map_or(1.0, |t| appearing(t, index));
+        (progress, (1.0 - progress) * 14.0 * self.dpi)
+    }
+
+    /// The box of card `index` in surface pixels, scaled about its centre while it appears.
+    fn frame(&self, index: usize) -> (f32, f32, f32) {
+        let (bx, by) = self.strip.origin(index);
+        let (progress, drop) = self.motion(index);
+        let scale = 0.9 + 0.1 * progress;
+        let (w, h) = (self.strip.box_w, self.strip.box_h);
+        (self.origin.0 + bx + w * (1.0 - scale) / 2.0, self.origin.1 + by + drop + h * (1.0 - scale) / 2.0, scale)
+    }
+
     /// The picture of card `index` in surface pixels.
     fn picture(&self, index: usize) -> (f32, f32, f32, f32) {
-        let (bx, by) = self.strip.origin(index);
+        let (left, top, scale) = self.frame(index);
         let (x, y, w, h) = fit(self.thumbs[index].source, (self.strip.box_w, self.strip.box_h));
-        (self.origin.0 + bx + x, self.origin.1 + by + y, w, h)
+        (left + x * scale, top + y * scale, w * scale, h * scale)
     }
 
     /// Put the strip's top-left at `origin` of the surface with the pictures at `opacity` (0..1).
@@ -204,8 +249,8 @@ impl Cards {
                     &DWM_THUMBNAIL_PROPERTIES {
                         dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
                         rcDestination: destination,
-                        opacity: (self.opacity * 255.0).round() as u8,
-                        fVisible: (self.opacity > 0.0).into(),
+                        opacity: (self.opacity * self.motion(index).0 * 255.0).round() as u8,
+                        fVisible: (self.opacity * self.motion(index).0 > 0.0).into(),
                         fSourceClientAreaOnly: false.into(),
                         ..Default::default()
                     },
@@ -229,8 +274,12 @@ impl Cards {
         }
         unsafe {
             for index in 0..self.cards.len() {
-                let (bx, by) = s.origin(index);
-                let (left, top) = (self.origin.0 + bx, self.origin.1 + by);
+                let (left, top, scale) = self.frame(index);
+                let fade = self.motion(index).0;
+                if fade <= 0.0 {
+                    continue;
+                }
+                let s = Strip { box_w: s.box_w * scale, box_h: s.box_h * scale, ..s };
                 if chosen == Some(index) {
                     let grow = 6.0 * dpi;
                     let plate = D2D1_ROUNDED_RECT {
@@ -238,28 +287,28 @@ impl Cards {
                         radiusX: 14.0 * dpi,
                         radiusY: 14.0 * dpi,
                     };
-                    dc.FillRoundedRectangle(&plate, gfx.ink(color(tone, tone, tone, if dark { 0.20 } else { 0.12 })));
-                    dc.DrawRoundedRectangle(&plate, gfx.ink(color(tone, tone, tone, if dark { 0.34 } else { 0.20 })), 1.0 * dpi, None);
+                    dc.FillRoundedRectangle(&plate, gfx.ink(color(tone, tone, tone, fade * if dark { 0.20 } else { 0.12 })));
+                    dc.DrawRoundedRectangle(&plate, gfx.ink(color(tone, tone, tone, fade * if dark { 0.34 } else { 0.20 })), 1.0 * dpi, None);
                 }
                 let (px, py, pw, ph) = self.picture(index);
                 if self.thumbs[index].thumbnail.is_none() {
                     // minimized: a dim plate with the app's icon
                     let plate = D2D1_ROUNDED_RECT { rect: rect(left, top, left + s.box_w, top + s.box_h), radiusX: 10.0 * dpi, radiusY: 10.0 * dpi };
-                    dc.FillRoundedRectangle(&plate, gfx.ink(color(tone, tone, tone, 0.10 * self.opacity.max(0.3))));
+                    dc.FillRoundedRectangle(&plate, gfx.ink(color(tone, tone, tone, 0.10 * fade)));
                     if let Some(icon) = &self.icon {
                         let side = s.box_h * 0.5;
                         let (ix, iy) = (left + (s.box_w - side) / 2.0, top + (s.box_h - side) / 2.0);
                         let bleed = side * self.bleed;
-                        dc.DrawBitmap(icon, Some(&rect(ix - bleed, iy - bleed, ix + side + bleed, iy + side + bleed)), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
+                        dc.DrawBitmap(icon, Some(&rect(ix - bleed, iy - bleed, ix + side + bleed, iy + side + bleed)), fade, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
                     }
                 } else {
                     // a faint frame the live picture sits in (DWM draws it on top)
-                    dc.FillRectangle(&rect(px - 1.0, py - 1.0, px + pw + 1.0, py + ph + 1.0), gfx.ink(color(0.0, 0.0, 0.0, 0.18)));
+                    dc.FillRectangle(&rect(px - 1.0, py - 1.0, px + pw + 1.0, py + ph + 1.0), gfx.ink(color(0.0, 0.0, 0.0, 0.18 * fade)));
                 }
                 if let Some((layout, extent)) = &self.titles[index] {
                     let x = left + (s.box_w - extent.X) / 2.0;
                     let y = top + s.box_h + (s.title_h - extent.Y) / 2.0 + 1.0 * dpi;
-                    let alpha = if chosen.is_none() || chosen == Some(index) { 0.95 } else { 0.72 };
+                    let alpha = fade * if chosen.is_none() || chosen == Some(index) { 0.95 } else { 0.72 };
                     dc.DrawTextLayout(Vector2::new(x, y), layout, gfx.ink(color(tone, tone, tone, alpha)), D2D1_DRAW_TEXT_OPTIONS_CLIP);
                 }
             }
@@ -322,6 +371,17 @@ mod tests {
         assert_eq!((w, h), (32.5, 130.0));
         assert_eq!((x, y), ((200.0 - 32.5) / 2.0, 0.0));
         assert_eq!(fit((50.0, 40.0), (200.0, 130.0)), (75.0, 45.0, 50.0, 40.0));
+    }
+
+    #[test]
+    fn cards_appear_one_after_another_and_settle() {
+        assert_eq!(appearing(0.0, 0), 0.0);
+        assert!(appearing(0.1, 0) > appearing(0.1, 1), "the first card leads");
+        assert_eq!(appearing(0.04, 1), 0.0, "the second has not started yet");
+        assert_eq!(appearing(CARD_FADE, 0), 1.0);
+        assert!(!appeared(CARD_FADE, 3), "the third is still on its way");
+        assert!(appeared(2.0 * STAGGER + CARD_FADE, 3));
+        assert!(appeared(CARD_FADE, 1));
     }
 
     #[test]

@@ -367,11 +367,13 @@ pub struct SwitcherSettings {
     pub alt_backtick: bool,
     /// Show the selected app's windows (two or more) under the row of apps; ` or Up/Down picks one.
     pub show_windows: bool,
+    /// How long an app stays selected before its windows appear (a window key shows them at once).
+    pub windows_delay_ms: f32,
 }
 
 impl Default for SwitcherSettings {
     fn default() -> Self {
-        Self { enabled: false, hud_delay_ms: 200.0, icon_size: 1.0, all_windows_forward: true, alt_backtick: true, show_windows: true }
+        Self { enabled: false, hud_delay_ms: 200.0, icon_size: 1.0, all_windows_forward: true, alt_backtick: true, show_windows: true, windows_delay_ms: 500.0 }
     }
 }
 
@@ -383,6 +385,7 @@ impl SwitcherSettings {
         };
         self.hud_delay_ms = finite(self.hud_delay_ms, defaults.hud_delay_ms, 0.0, 1000.0);
         self.icon_size = finite(self.icon_size, defaults.icon_size, 0.75, 1.5);
+        self.windows_delay_ms = finite(self.windows_delay_ms, defaults.windows_delay_ms, 0.0, 2000.0);
         self
     }
 }
