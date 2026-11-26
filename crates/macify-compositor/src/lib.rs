@@ -1046,7 +1046,8 @@ impl App {
     /// reaches under a strip (it was maximized while the strips were missing, e.g. before Macify started) is
     /// fitted to the work area again — not only the one in front.
     fn keep_windows_clear(&mut self) {
-        if !shell::strips_in_place() {
+        // not while the shell is still changing the work area: the windows would be resized with every round
+        if !shell::strips_settled() {
             return;
         }
         if !self.placed {
@@ -1392,7 +1393,7 @@ impl App {
             }
             WM_FRAME => Reply::Done(0),
             genie::WM_FLIGHT if hwnd == self.genie.hwnd => {
-                self.genie.event(&self.dock, HWND(wparam.0 as _), lparam.0 as u32)?;
+                self.genie.event(&self.gfx, self.capture.as_ref(), &self.dock, HWND(wparam.0 as _), lparam.0 as u32)?;
                 Reply::Done(0)
             }
             WM_SETTINGCHANGE if hwnd == self.bar.hwnd && wparam.0 as u32 == SPI_SETWORKAREA.0 => {

@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    sync::atomic::{AtomicIsize, Ordering},
+    sync::atomic::{AtomicI64, AtomicIsize, Ordering},
     time::{Duration, Instant},
 };
 use windows::{
@@ -51,6 +51,11 @@ const TRACKED: usize = 64;
 const PATIENCE: Duration = Duration::from_millis(250);
 
 static OVERLAY: AtomicIsize = AtomicIsize::new(0);
+/// The last window that began to minimize and when (the `clock` of the moment it happened), from the event hook.
+static MINIMIZED: AtomicIsize = AtomicIsize::new(0);
+static MINIMIZED_AT: AtomicI64 = AtomicI64::new(0);
+/// A captured frame this much older than a minimize surely still shows the window (100 ns units: 20 ms).
+const BEFORE: i64 = 200_000;
 
 enum Stage {
     Sampling,
@@ -87,12 +92,18 @@ pub struct Genie {
     animation: ANIMATIONINFO,
 }
 
-unsafe extern "system" fn relay(_: HWINEVENTHOOK, event: u32, hwnd: HWND, object: i32, child: i32, _: u32, _: u32) {
+unsafe extern "system" fn relay(_: HWINEVENTHOOK, event: u32, hwnd: HWND, object: i32, child: i32, _: u32, time: u32) {
     let wanted = matches!(
         event,
         EVENT_SYSTEM_FOREGROUND | EVENT_SYSTEM_MOVESIZEEND | EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND
     );
     if wanted && object == OBJID_WINDOW.0 && child == 0 {
+        if event == EVENT_SYSTEM_MINIMIZESTART {
+            // when it happened, in the capture's clock: how long ago the event was raised, taken off now
+            let ago = unsafe { windows::Win32::System::SystemInformation::GetTickCount() }.wrapping_sub(time).min(2_000) as i64;
+            MINIMIZED.store(hwnd.0 as isize, Ordering::Relaxed);
+            MINIMIZED_AT.store(clock() - ago * 10_000, Ordering::Relaxed);
+        }
         let overlay = HWND(OVERLAY.load(Ordering::Relaxed) as _);
         let _ = unsafe { PostMessageW(Some(overlay), WM_FLIGHT, WPARAM(hwnd.0 as usize), LPARAM(event as isize)) };
     }
@@ -231,10 +242,15 @@ impl Genie {
         }
     }
 
-    pub fn event(&mut self, dock: &Dock, window: HWND, event: u32) -> Result<()> {
+    pub fn event(&mut self, gfx: &Gfx, capture: Option<&Capture>, dock: &Dock, window: HWND, event: u32) -> Result<()> {
         match event {
             EVENT_SYSTEM_MINIMIZESTART => {
-                self.begin(dock, window, false)?;
+                // Most apps (Chrome, Edge, Discord, VS Code, every Electron app) stop drawing the moment they are
+                // minimized, so the live thumbnail the Genie used to fly was empty: no animation at all. The desktop
+                // picture from just before the minimize still shows the window; it is used when there is one.
+                if !self.begin_from_frame(gfx, capture, dock, window)? {
+                    self.begin(dock, window, false)?;
+                }
             }
             EVENT_SYSTEM_MINIMIZEEND => {
                 self.kept.retain(|(kept, ..)| *kept != window.0 as isize);
@@ -243,6 +259,54 @@ impl Genie {
             _ => self.note(window),
         }
         Ok(())
+    }
+
+    /// A window that was just minimized (title bar button, Win+Down...): fly it from the last desktop picture taken
+    /// before it went, when there is one. False when there is none (the caller falls back to the live thumbnail).
+    fn begin_from_frame(&mut self, gfx: &Gfx, capture: Option<&Capture>, dock: &Dock, window: HWND) -> Result<bool> {
+        let Some(capture) = capture else { return Ok(false) };
+        let Some(target) = dock.window_target(window) else { return Ok(false) };
+        if self.flight.is_some() || !enabled() || MINIMIZED.load(Ordering::Relaxed) != window.0 as isize {
+            return Ok(false);
+        }
+        let happened = MINIMIZED_AT.load(Ordering::Relaxed);
+        if !capture.stamp().is_some_and(|stamp| stamp < happened - BEFORE) {
+            return Ok(false);
+        }
+        // where the window was: its last seen frame when that matches where it rests, else where it rests
+        let Ok(resting) = (unsafe { resting(window) }) else { return Ok(false) };
+        let close = |a: &RECT| ((a.right - a.left) - (resting.right - resting.left)).abs() <= 48 && ((a.bottom - a.top) - (resting.bottom - resting.top)).abs() <= 48;
+        let visible = self.rects.get(&(window.0 as isize)).copied().filter(close).unwrap_or(resting);
+        let source = RECT {
+            left: visible.left.max(0),
+            top: visible.top.max(0),
+            right: visible.right.min(self.canvas.width as i32),
+            bottom: visible.bottom.min(self.canvas.height as i32),
+        };
+        if source.right - source.left < 16 || source.bottom - source.top < 16 {
+            return Ok(false);
+        }
+        let Some(image) = capture.crop(gfx, source)? else { return Ok(false) };
+        let mut work = RECT::default();
+        unsafe {
+            let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut work as *mut _ as _), Default::default());
+            let _ = SetWindowPos(self.hwnd, Some(dock.hwnd), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
+        let filling = source.left <= work.left && source.right >= work.right;
+        self.flight = Some(Flight {
+            window,
+            source,
+            target,
+            thumbnail: None,
+            image: Some(image),
+            armed: 0,
+            began: Instant::now(),
+            stage: Stage::Flying,
+            opening: false,
+            hide: false,
+            radius: if filling { 0.0 } else { 8.0 * shell::scale() },
+        });
+        Ok(true)
     }
 
     pub fn minimize(&mut self, dock: &Dock, window: HWND) -> Result<bool> {

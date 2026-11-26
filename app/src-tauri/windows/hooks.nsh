@@ -39,6 +39,9 @@ FunctionEnd
 
 !macro NSIS_HOOK_PREINSTALL
   ; an update over a running copy: stop it first so its files can be replaced
+  ; first the way Quit does it (a killed Macify left its menu bar and Dock registered with Explorer, which then
+  ; fought the next one over the work area); taskkill only for one that does not answer
+  nsExec::Exec '"$INSTDIR\macify.exe" --quit'
   nsExec::Exec 'taskkill /F /IM macify.exe'
   nsExec::Exec 'taskkill /F /IM macify-guard.exe'
 !macroend
@@ -58,6 +61,7 @@ FunctionEnd
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
+  nsExec::Exec '"$INSTDIR\macify.exe" --quit'
   nsExec::Exec 'taskkill /F /IM macify.exe'
   nsExec::Exec 'taskkill /F /IM macify-guard.exe'
   ; the guard may have been killed with it: do its job here

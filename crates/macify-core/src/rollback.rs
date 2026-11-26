@@ -14,7 +14,7 @@ use windows::{
         Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
         System::Threading::{GetCurrentProcessId, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
         UI::{
-            Shell::{ABM_GETTASKBARPOS, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage},
+            Shell::{ABM_GETTASKBARPOS, ABM_REMOVE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage},
             WindowsAndMessaging::{
                 ANIMATIONINFO, FindWindowExW, FindWindowW, GetWindowRect, HWND_BROADCAST, SPI_SETANIMATION, SPI_SETWORKAREA,
                 SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
@@ -35,6 +35,10 @@ pub enum Undo {
     Taskbar { appbar_state: u32 },
     /// "Animate windows when minimizing" was switched off. `value` is the original `iMinAnimate`.
     MinAnimate { value: i32 },
+    /// The menu bar and the Dock registered these windows with Explorer as appbars (strips of the screen). A run that
+    /// is killed cannot take them out again, and Explorer kept the dead entries: the next Macify then fought it over
+    /// the work area. Undone by taking them out of Explorer's list.
+    Appbars { windows: Vec<isize> },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -95,6 +99,23 @@ impl Log {
         self.write(&journal)
     }
 
+    /// Add an appbar window to the run's `Appbars` entry (made when there is none).
+    pub fn record_appbar(&self, pid: u32, started: u64, window: isize) -> io::Result<()> {
+        let mut journal = self
+            .read()
+            .filter(|journal| journal.pid == pid && journal.started == started)
+            .unwrap_or(Journal { pid, started, entries: Vec::new() });
+        match journal.entries.iter_mut().find_map(|entry| match entry {
+            Undo::Appbars { windows } => Some(windows),
+            _ => None,
+        }) {
+            Some(windows) if windows.contains(&window) => return Ok(()),
+            Some(windows) => windows.push(window),
+            None => journal.entries.push(Undo::Appbars { windows: vec![window] }),
+        }
+        self.write(&journal)
+    }
+
     /// Drop every entry of the given kind; the file goes away when nothing is left.
     pub fn forget(&self, kind: &Undo) {
         let Some(mut journal) = self.read() else { return };
@@ -141,6 +162,21 @@ pub fn record(undo: Undo) {
 pub fn forget_taskbar() {
     let _lock = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     Log::system().forget(&Undo::Taskbar { appbar_state: 0 });
+}
+
+/// Call when an appbar window is registered with Explorer.
+pub fn record_appbar(window: isize) {
+    let _lock = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (pid, started) = this_run();
+    if let Err(error) = Log::system().record_appbar(pid, started, window) {
+        crate::log::error(format!("could not write the rollback journal: {error}"));
+    }
+}
+
+/// Call when the appbars were taken out again (a clean exit).
+pub fn forget_appbars() {
+    let _lock = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    Log::system().forget(&Undo::Appbars { windows: Vec::new() });
 }
 
 pub fn forget_min_animate() {
@@ -204,6 +240,12 @@ fn undo(entry: &Undo) {
                 }
                 settle_taskbar(FindWindowW(w!("Shell_TrayWnd"), None).unwrap_or_default(), appbar_state);
             }
+            Undo::Appbars { ref windows } => {
+                for &window in windows {
+                    let mut data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: HWND(window as _), ..Default::default() };
+                    SHAppBarMessage(ABM_REMOVE, &mut data);
+                }
+            }
             Undo::MinAnimate { value } => {
                 let mut info = ANIMATIONINFO { cbSize: size_of::<ANIMATIONINFO>() as u32, iMinAnimate: value };
                 let _ = SystemParametersInfoW(
@@ -265,6 +307,20 @@ mod tests {
             log.read().unwrap(),
             Journal { pid: 7, started: 100, entries: vec![Undo::MinAnimate { value: 1 }, Undo::Taskbar { appbar_state: 2 }] }
         );
+    }
+
+    #[test]
+    fn appbar_windows_gather_in_one_entry() {
+        let log = log("appbars");
+        log.record(7, 100, Undo::Taskbar { appbar_state: 2 }).unwrap();
+        log.record_appbar(7, 100, 0x10).unwrap();
+        log.record_appbar(7, 100, 0x20).unwrap();
+        log.record_appbar(7, 100, 0x10).unwrap();
+        assert_eq!(log.read().unwrap().entries, vec![Undo::Taskbar { appbar_state: 2 }, Undo::Appbars { windows: vec![0x10, 0x20] }]);
+        let json = serde_json::to_string(&Undo::Appbars { windows: vec![1] }).unwrap();
+        assert_eq!(json, r#"{"kind":"appbars","windows":[1]}"#);
+        log.forget(&Undo::Appbars { windows: Vec::new() });
+        assert_eq!(log.read().unwrap().entries, vec![Undo::Taskbar { appbar_state: 2 }]);
     }
 
     #[test]

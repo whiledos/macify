@@ -102,6 +102,12 @@ fn install(version: &str, name: &str, url: &str) {
     if started.0 as isize <= 32 {
         log::error(format!("could not start the setup ({})", started.0 as isize));
         macify_compositor::notify("", "The update could not be started", &format!("The setup is in {}.", folder.display()));
+        return;
+    }
+    // leave the way Quit does (the taskbar and the work area given back properly) before the setup replaces the
+    // files; it starts the new Macify when it is done
+    if let Some(app) = crate::APP.get() {
+        app.exit(0);
     }
 }
 

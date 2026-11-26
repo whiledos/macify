@@ -29,9 +29,27 @@ use windows::Win32::{
 
 /// How long the shell is given to fix the work area itself before it is set by hand.
 const SETTLE: Duration = Duration::from_millis(80);
-/// Least time between two repairs; doubled (up to 1.6 s) while repairs keep coming, which means that
-/// something else keeps taking the strips back.
+/// Least time between two repairs; doubled (up to 6.4 s) while repairs keep coming, which means that
+/// something else keeps taking the strips back. Explorer does that for a while after the taskbar was given back
+/// and taken again (Macify restarted by its setup): every repair then resized the maximized windows once more, and
+/// they flickered for as long as the two kept at it. Backing off lets Explorer settle first.
 const MIN_GAP: Duration = Duration::from_millis(400);
+/// How long the work area has to stay put before windows are fitted to it again (see `settled`).
+const STEADY: Duration = Duration::from_millis(1500);
+
+/// When the last repair was made.
+static LAST_REPAIR: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// The gap before repair number `streak + 1` of a run of repairs.
+fn backoff(streak: u32) -> Duration {
+    MIN_GAP * (1 << streak.min(4))
+}
+
+/// Whether the strips are in place and have stayed so for a moment (no repair lately): only then are windows
+/// fitted to the work area, so they are not resized again with every round of a quarrel with the shell.
+pub fn settled() -> bool {
+    in_place() && LAST_REPAIR.lock().unwrap_or_else(PoisonError::into_inner).is_none_or(|when| when.elapsed() >= STEADY)
+}
 
 /// One strip of the primary screen that an appbar window keeps for itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +76,8 @@ static STATE: Mutex<State> = Mutex::new(State { strips: Vec::new(), resend: fals
 static WAKE: Condvar = Condvar::new();
 /// Set while the dock and bar are hidden for a fullscreen program: it owns the screen then.
 static PAUSED: AtomicBool = AtomicBool::new(false);
+/// This process registered appbars (and wrote them to the rollback journal).
+static RECORDED: AtomicBool = AtomicBool::new(false);
 static START: Once = Once::new();
 static THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 
@@ -120,7 +140,12 @@ fn note(strip: Strip) {
     let mut state = state();
     match state.strips.iter_mut().find(|known| known.hwnd == strip.hwnd) {
         Some(known) => *known = strip,
-        None => state.strips.push(strip),
+        None => {
+            state.strips.push(strip);
+            // in the journal, so a run that is killed does not leave it registered with Explorer
+            macify_core::rollback::record_appbar(strip.hwnd);
+            RECORDED.store(true, Ordering::Relaxed);
+        }
     }
     state.removed.retain(|&hwnd| hwnd != strip.hwnd);
 }
@@ -222,6 +247,15 @@ pub fn stop(wait: Duration) {
             let _ = handle.join();
         }
     }
+    // whatever is still registered (a panic skips the windows' own clean-up) goes out of Explorer's list
+    let left = std::mem::take(&mut state().strips);
+    for strip in left {
+        unregister(strip.hwnd);
+    }
+    // only this run's own entry (`macify --restore` must not drop a dead run's before applying it)
+    if RECORDED.load(Ordering::Relaxed) {
+        macify_core::rollback::forget_appbars();
+    }
 }
 
 /// Sleep, unless told to stop meanwhile. False when it is time to stop.
@@ -278,34 +312,27 @@ fn work() {
         }
         if let Some(before) = last {
             streak = if before.elapsed() < Duration::from_secs(60) { streak + 1 } else { 0 };
-            if !nap((MIN_GAP * (1 << streak.min(2))).saturating_sub(before.elapsed())) || PAUSED.load(Ordering::Relaxed) {
+            if !nap(backoff(streak).saturating_sub(before.elapsed())) || PAUSED.load(Ordering::Relaxed) {
+                continue;
+            }
+            // the shell may have settled by itself meanwhile
+            if !lost(work_area(), want) {
                 continue;
             }
         }
         last = Some(Instant::now());
+        *LAST_REPAIR.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
         let have = work_area();
         macify_core::log::warn(format!(
             "the work area ({}..{}) lost the menu bar or the dock; putting it back ({}..{})",
             have.top, have.bottom, want.top, want.bottom
         ));
         // First through the shell, which then keeps the strips itself; by hand if it does not.
-        // When the shell keeps taking them back (a streak), it may have forgotten the bars: setting the area by hand
-        // then only starts the next round. They are taken out of its list and registered afresh instead.
-        let afresh = streak >= 2;
-        if afresh {
-            macify_core::log::warn("the shell keeps resetting the work area; registering the menu bar and the dock again");
-        }
         for strip in strips.iter().filter(|strip| unsafe { IsWindow(Some(HWND(strip.hwnd as _))) }.as_bool()) {
-            if afresh {
-                unregister(strip.hwnd);
-            }
             register(strip);
             if stopped() {
                 return;
             }
-        }
-        if afresh && (!nap(SETTLE) || !lost(work_area(), want)) {
-            continue;
         }
         if lost(work_area(), want) && !stopped() {
             let mut area = want;
@@ -322,6 +349,14 @@ mod tests {
 
     fn strip(edge: u32, thickness: i32) -> Strip {
         Strip { hwnd: 1, edge, thickness, message: 0 }
+    }
+
+    #[test]
+    fn repeated_repairs_wait_longer_and_longer() {
+        assert_eq!(backoff(0), Duration::from_millis(400));
+        assert_eq!(backoff(2), Duration::from_millis(1600));
+        assert_eq!(backoff(4), Duration::from_millis(6400));
+        assert_eq!(backoff(40), Duration::from_millis(6400), "capped");
     }
 
     #[test]

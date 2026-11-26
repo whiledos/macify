@@ -79,6 +79,14 @@ fn run() -> Result<(), String> {
         log::info("restore requested: system put back");
         return Ok(());
     }
+    // `macify.exe --quit` (run by the setup before it replaces the files): ask a running Macify to leave the way
+    // Quit does, and wait for it. Killed instead, it left its menu bar and Dock registered with Explorer, which then
+    // fought the next Macify over the work area (windows flickered) until Macify was restarted by hand.
+    if std::env::args().any(|arg| arg == "--quit") {
+        let asked = quit_running(std::time::Duration::from_secs(6));
+        log::info(format!("quit requested: {asked} running Macify asked to leave"));
+        return Ok(());
+    }
     let Some(_instance) = SingleInstance::acquire("Macify.SingleInstance") else {
         return Ok(());
     };
@@ -240,6 +248,49 @@ fn run() -> Result<(), String> {
             }
         });
     Ok(())
+}
+
+/// Ask every other running `macify.exe` to quit cleanly and wait (at most `limit`) until they are gone. Returns
+/// how many were asked.
+fn quit_running(limit: std::time::Duration) -> usize {
+    use windows::Win32::{
+        Foundation::{CloseHandle, WAIT_OBJECT_0},
+        System::{
+            Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS},
+            Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
+        },
+    };
+    let me = std::process::id();
+    let mut others = Vec::new();
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return 0 };
+        let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+        while more {
+            let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+            if String::from_utf16_lossy(&entry.szExeFile[..len]).eq_ignore_ascii_case("macify.exe") && entry.th32ProcessID != me {
+                others.push(entry.th32ProcessID);
+            }
+            more = Process32NextW(snapshot, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    let started = std::time::Instant::now();
+    let mut asked = 0;
+    for pid in others {
+        if !guard::request_quit(pid) {
+            continue;
+        }
+        asked += 1;
+        unsafe {
+            if let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+                let left = limit.saturating_sub(started.elapsed()).as_millis() as u32;
+                let _ = WaitForSingleObject(process, left) == WAIT_OBJECT_0;
+                let _ = CloseHandle(process);
+            }
+        }
+    }
+    asked
 }
 
 /// Every settings change reaches the WebViews and the tray, and keeps the login entry in sync.

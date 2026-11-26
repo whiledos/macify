@@ -100,6 +100,20 @@ thread_local!(static MODEL: RefCell<Model> = const { RefCell::new(Model { icons:
 static WATCHER: AtomicIsize = AtomicIsize::new(0);
 static POSTED: AtomicBool = AtomicBool::new(false);
 static ANNOUNCING: AtomicBool = AtomicBool::new(false);
+/// Explorer's tray window was found in front of ours since the programs were last asked for their icons.
+static LOST: AtomicBool = AtomicBool::new(false);
+
+/// Whether the programs may be asked for their icons again (not more than every 5 s: each one re-adds all of them).
+fn ask_again_due() -> bool {
+    thread_local!(static LAST: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) });
+    LAST.with(|last| {
+        let due = last.get().is_none_or(|when| when.elapsed() >= std::time::Duration::from_secs(5));
+        if due {
+            last.set(Some(std::time::Instant::now()));
+        }
+        due
+    })
+}
 
 pub struct TrayHost {
     hwnd: HWND,
@@ -269,8 +283,16 @@ unsafe extern "system" fn host(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 if kept { LRESULT(1) } else { passed }
             }
             WM_TIMER if wparam.0 == TIMER => {
+                // Programs find the tray as the first `Shell_TrayWnd` window; while Explorer's own one was in front
+                // (it raises itself now and then), their icons went to Explorer and never showed in the menu bar.
+                // Ours goes back in front, and once it was not for a while the programs are asked to add their
+                // icons again (as when the taskbar restarts), at most every few seconds.
                 if FindWindowW(w!("Shell_TrayWnd"), None).ok() != Some(hwnd) {
                     let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    LOST.store(true, Ordering::Relaxed);
+                } else if LOST.load(Ordering::Relaxed) && ask_again_due() {
+                    LOST.store(false, Ordering::Relaxed);
+                    announce();
                 }
                 let gone = MODEL.with_borrow_mut(|model| {
                     let before = model.icons.len();
@@ -319,7 +341,8 @@ impl TrayHost {
                 None,
             )?;
             MODEL.with_borrow_mut(|model| model.host = hwnd);
-            SetTimer(Some(hwnd), TIMER, 250, None);
+            // often: every moment Explorer's tray window is in front, new icons go to it instead
+            SetTimer(Some(hwnd), TIMER, 100, None);
             Ok(Self { hwnd })
         }
     }
