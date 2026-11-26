@@ -25,7 +25,7 @@
     },
     settings_reset: ({ section }) => { settings[section] = structuredClone(defaults[section]); emit("settings:all", settings); return settings; },
     system_info: () => ({ device: "DESKTOP-MACIFY", os: "Windows 11 Pro 25H2 (build 26200)", cpu: "AMD Ryzen 7 7800X3D", gpu: "NVIDIA GeForce RTX 4070", memory: "32 GB", uptime: "3 h 5 min" }),
-    app_info: () => ({ name: "Macify", version: "1.1.3" }),
+    app_info: () => ({ name: "Macify", version: "1.5.0" }),
     center_history: () => {
       // a fixed moment, like the real history: the list does not change between polls
       const now = (globalThis.__mockNow ??= Math.floor(Date.now() / 1000));
