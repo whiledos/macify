@@ -14,6 +14,7 @@ mod sound;
 mod spotlight;
 mod system;
 mod tray;
+mod update;
 
 use std::sync::{
     Mutex, OnceLock,
@@ -152,6 +153,8 @@ fn run() -> Result<(), String> {
             if std::env::var_os("MACIFY_OPEN_GLASS_LAB").is_some() {
                 tray::open_glass_lab(&handle);
             }
+            // a newer Macify is offered in an alert a few seconds after start
+            update::start();
             log::info("macify is up");
             Ok(())
         })

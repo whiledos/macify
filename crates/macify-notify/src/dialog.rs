@@ -247,17 +247,45 @@ pub fn destructive(label: &str) -> bool {
     WORDS.iter().any(|word| label == *word || label.starts_with(&format!("{word} ")))
 }
 
-fn wrapped(gfx: &Gfx, text: &str, weight: i32, size: f32, width: f32, max_lines: u32) -> Result<(IDWriteTextLayout, f32)> {
+/// A text wrapped to `width` pixels, as tall as it needs up to `max_height` pixels; a longer one ends with "…"
+/// on the last line that fits instead of running out of the alert. Long words (paths, links) break too.
+fn wrapped(gfx: &Gfx, text: &str, weight: i32, size: f32, width: f32, max_height: f32) -> Result<(IDWriteTextLayout, f32)> {
+    use windows::Win32::Graphics::DirectWrite::DWRITE_WORD_WRAPPING_EMERGENCY_BREAK;
     let (layout, _) = gfx.layout(text, TEXT_FONT, weight, size)?;
     unsafe {
         layout.SetMaxWidth(width)?;
+        layout.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK)?;
         let mut metrics = DWRITE_TEXT_METRICS::default();
         layout.GetMetrics(&mut metrics)?;
         let lines = metrics.lineCount.max(1);
-        let height = metrics.height / lines as f32 * lines.min(max_lines) as f32;
-        layout.SetMaxHeight(height)?;
+        let line = metrics.height / lines as f32;
+        let fit = shown_lines(lines, line, max_height);
+        let height = line * fit as f32;
+        layout.SetMaxHeight(height + 0.5)?;
+        if fit < lines {
+            gfx.ellipsis(&layout)?;
+        }
         Ok((layout, height))
     }
+}
+
+/// How many of `lines` lines `line` pixels tall fit in `max_height` (at least one).
+fn shown_lines(lines: u32, line: f32, max_height: f32) -> u32 {
+    if line <= 0.0 {
+        return lines.max(1);
+    }
+    lines.min(((max_height + 0.5) / line).floor().max(1.0) as u32).max(1)
+}
+
+/// The alert's width in points: the kit's 260 for a short text, wider (up to 520, and the screen) for a long one
+/// that would otherwise make a tall narrow column. `natural` is the text's width on one line, in points.
+fn alert_width(natural: f32, screen: f32) -> f32 {
+    const TEXT: f32 = WIDTH - 44.0;
+    const LINES: f32 = 6.0;
+    if natural <= TEXT * LINES {
+        return WIDTH;
+    }
+    (natural / LINES + 44.0).clamp(WIDTH, 520.0).min((screen - 80.0).max(WIDTH))
 }
 
 impl Alert {
@@ -277,22 +305,30 @@ impl Alert {
             let dpi = macify_winshell::shell::scale();
             // The kit's alert: 260 wide, 20 above and 16 below, 16 at the sides, 14 between the parts;
             // a bold 13 pt title, an 11 pt text, 28 pt pill buttons 6 apart.
-            let inner = WIDTH - 32.0;
-            let text_w = inner - 12.0;
             let (title_text, message_text) = if found.title.trim().is_empty() {
                 (found.message.clone(), String::new())
             } else {
                 (found.title.clone(), found.message.clone())
             };
-            let (title, title_h) = wrapped(gfx, &title_text, 700, 13.0 * dpi, text_w * dpi, 3)?;
+            let (screen_w, screen_h) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+            // a long text widens the alert, and it grows in height up to most of the screen
+            let natural = |text: &str, size: f32, weight: i32| -> Result<f32> {
+                Ok(if text.is_empty() { 0.0 } else { gfx.layout(text, TEXT_FONT, weight, size * dpi)?.1.X / dpi })
+            };
+            let width = alert_width(natural(&message_text, 11.0, 400)?.max(natural(&title_text, 13.0, 700)? * 0.85), screen_w as f32 / dpi);
+            let inner = width - 32.0;
+            let text_w = inner - 12.0;
+            let icon = found.app.as_deref().and_then(apps::icon).and_then(|pixels| gfx.bitmap(pixels.width, pixels.height, &pixels.data).ok());
+            let buttons_h = if found.buttons.len() <= 2 { BUTTON_H } else { found.buttons.len() as f32 * BUTTON_H + (found.buttons.len() as f32 - 1.0) * 6.0 };
+            let room = screen_h as f32 / dpi * 0.85 - 2.0 * MARGIN - (20.0 + if icon.is_some() { 78.0 } else { 0.0 } + 10.0 + 16.0 + buttons_h + 16.0);
+            let (title, title_h) = wrapped(gfx, &title_text, 700, 13.0 * dpi, text_w * dpi, (room * 0.3).max(40.0) * dpi)?;
+            let title_h = title_h / dpi;
             let (message, message_h) = if message_text.is_empty() {
                 (None, 0.0)
             } else {
-                let (layout, height) = wrapped(gfx, &message_text, 400, 11.0 * dpi, text_w * dpi, 14)?;
+                let (layout, height) = wrapped(gfx, &message_text, 400, 11.0 * dpi, text_w * dpi, (room - title_h).max(40.0) * dpi)?;
                 (Some(layout), height / dpi)
             };
-            let title_h = title_h / dpi;
-            let icon = found.app.as_deref().and_then(apps::icon).and_then(|pixels| gfx.bitmap(pixels.width, pixels.height, &pixels.data).ok());
 
             let mut y = 20.0;
             let icon_top = y;
@@ -325,7 +361,7 @@ impl Alert {
                 slots.push((index, Slot { label, bounds }));
             }
             y += if side { BUTTON_H } else { found.buttons.len() as f32 * BUTTON_H + (found.buttons.len() as f32 - 1.0) * 6.0 };
-            let card = (WIDTH, y + 16.0);
+            let card = (width, y + 16.0);
             // `slots` is indexed like the dialog's buttons from here on
             slots.sort_by_key(|(index, _)| *index);
             let slots: Vec<Slot> = slots.into_iter().map(|(_, slot)| slot).collect();
@@ -333,9 +369,9 @@ impl Alert {
             let margin = MARGIN * dpi;
             let win_w = ((card.0 * dpi) + 2.0 * margin).ceil() as i32;
             let win_h = ((card.1 * dpi) + 2.0 * margin).ceil() as i32;
-            let (screen_w, screen_h) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
             let x = (screen_w - win_w) / 2;
-            let top = ((screen_h as f32 * 0.4) - win_h as f32 / 2.0).max(40.0) as i32;
+            // a tall alert moves up rather than past the bottom edge
+            let top = (((screen_h as f32 * 0.4) - win_h as f32 / 2.0).max(40.0) as i32).min(screen_h - win_h).max(0);
             let hwnd = CreateWindowExW(
                 WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
                 macify_winshell::msg::CLASS,
@@ -714,7 +750,26 @@ impl Drop for Alert {
 
 #[cfg(test)]
 mod tests {
-    use super::destructive;
+    use super::{WIDTH, alert_width, destructive, shown_lines};
+
+    #[test]
+    fn a_long_text_widens_the_alert_within_the_screen() {
+        assert_eq!(alert_width(150.0, 1920.0), WIDTH, "a short text: the kit's width");
+        assert_eq!(alert_width(216.0 * 6.0, 1920.0), WIDTH, "six lines still fit the kit's width");
+        let wide = alert_width(3000.0, 1920.0);
+        assert!(wide > WIDTH && wide <= 520.0, "{wide}");
+        assert_eq!(alert_width(100_000.0, 1920.0), 520.0, "never wider than 520 pt");
+        assert_eq!(alert_width(100_000.0, 400.0), 320.0, "kept 40 pt from the sides of a small screen");
+        assert_eq!(alert_width(100_000.0, 300.0), WIDTH, "a tiny screen keeps the kit's width");
+    }
+
+    #[test]
+    fn a_text_taller_than_the_room_shows_the_lines_that_fit() {
+        assert_eq!(shown_lines(3, 14.0, 500.0), 3, "all of a short text");
+        assert_eq!(shown_lines(80, 14.0, 140.0), 10, "a long one is cut to the room");
+        assert_eq!(shown_lines(5, 14.0, 3.0), 1, "at least one line");
+        assert_eq!(shown_lines(4, 0.0, 100.0), 4);
+    }
 
     #[test]
     fn buttons_that_throw_work_away_are_destructive() {

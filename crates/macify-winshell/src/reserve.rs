@@ -289,11 +289,23 @@ fn work() {
             have.top, have.bottom, want.top, want.bottom
         ));
         // First through the shell, which then keeps the strips itself; by hand if it does not.
+        // When the shell keeps taking them back (a streak), it may have forgotten the bars: setting the area by hand
+        // then only starts the next round. They are taken out of its list and registered afresh instead.
+        let afresh = streak >= 2;
+        if afresh {
+            macify_core::log::warn("the shell keeps resetting the work area; registering the menu bar and the dock again");
+        }
         for strip in strips.iter().filter(|strip| unsafe { IsWindow(Some(HWND(strip.hwnd as _))) }.as_bool()) {
+            if afresh {
+                unregister(strip.hwnd);
+            }
             register(strip);
             if stopped() {
                 return;
             }
+        }
+        if afresh && (!nap(SETTLE) || !lost(work_area(), want)) {
+            continue;
         }
         if lost(work_area(), want) && !stopped() {
             let mut area = want;

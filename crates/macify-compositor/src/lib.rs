@@ -93,6 +93,38 @@ pub fn notify(app: &str, title: &str, body: &str) {
     }
 }
 
+/// Posted when `ask` has queued a question.
+const WM_ASK: u32 = WM_APP + 51;
+
+/// A question of Macify's own, shown as an alert: what to do with the button pressed (its index in `buttons`).
+struct Question {
+    title: String,
+    message: String,
+    /// (label, default) in the order shown; the last one is what Escape picks.
+    buttons: Vec<(String, bool)>,
+    answer: Answer,
+}
+
+/// What to do with the index of the button pressed in a question's alert.
+type Answer = Box<dyn FnOnce(usize) + Send>;
+
+static QUESTIONS: Mutex<Vec<Question>> = Mutex::new(Vec::new());
+
+/// Ask the user something in a Macify alert (from any thread). `answer` runs on the compositor thread with the
+/// index of the button pressed; keep it short (start a thread for slow work).
+pub fn ask(title: &str, message: &str, buttons: &[(&str, bool)], answer: impl FnOnce(usize) + Send + 'static) {
+    QUESTIONS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(Question {
+        title: title.to_owned(),
+        message: message.to_owned(),
+        buttons: buttons.iter().map(|(label, default)| ((*label).to_owned(), *default)).collect(),
+        answer: Box::new(answer),
+    });
+    let thread = COMPOSITOR_THREAD.load(Ordering::Acquire);
+    if thread != 0 {
+        let _ = unsafe { PostThreadMessageW(thread, WM_ASK, WPARAM(0), LPARAM(0)) };
+    }
+}
+
 struct RegionUpdate {
     target: isize,
     scale: f32,
@@ -219,6 +251,8 @@ struct App {
     dialog_scan: Instant,
     /// Alerts of Macify's own that wait for an answer: the alert's window and the shutdown arguments.
     pending_power: Vec<(isize, Vec<String>)>,
+    /// Questions asked with `ask` that wait for an answer: the alert's window and what to do with it.
+    pending_questions: Vec<(isize, Answer)>,
     /// A fullscreen program found by looking (not told by the shell): when we last looked, and whether we hid for it.
     fullscreen_check: Instant,
     fullscreen_polled: bool,
@@ -283,6 +317,7 @@ impl App {
             dialog_seen: Vec::new(),
             dialog_scan: Instant::now(),
             pending_power: Vec::new(),
+            pending_questions: Vec::new(),
             fullscreen_check: Instant::now(),
             fullscreen_polled: false,
             refitted: Vec::new(),
@@ -561,6 +596,36 @@ impl App {
                     self.banners.push(banner)
                 }
                 Err(error) => log::error(format!("could not show a notification: {error}")),
+            }
+        }
+        self.sync_backing_timer();
+    }
+
+    /// Show what `ask` queued, each as an alert of Macify's own.
+    fn take_questions(&mut self) {
+        use macify_notify::dialog::{Alert, Button, Found};
+        let questions = std::mem::take(&mut *QUESTIONS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+        for question in questions {
+            // the first button that is not the default one is what Escape picks (it gets Cancel's id)
+            let cancel = question.buttons.iter().position(|(_, default)| !default);
+            let found = Found {
+                hwnd: HWND::default(),
+                title: question.title,
+                message: question.message,
+                buttons: question
+                    .buttons
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (label, default))| Button { hwnd: HWND::default(), id: if Some(index) == cancel { 2 } else { 100 + index as i32 }, label, default })
+                    .collect(),
+                app: std::env::current_exe().ok().map(|exe| exe.to_string_lossy().into_owned()),
+            };
+            match Alert::new(&self.gfx, found) {
+                Ok(alert) => {
+                    self.pending_questions.push((alert.hwnd.0 as isize, question.answer));
+                    self.dialogs.push(alert);
+                }
+                Err(error) => log::error(format!("could not show a question: {error}")),
             }
         }
         self.sync_backing_timer();
@@ -1205,17 +1270,24 @@ impl App {
             }
         }
         if !self.dialogs.is_empty() {
+            let mut answers = Vec::new();
             for alert in &mut self.dialogs {
                 backing_drew |= alert.tick(gfx, capture, dt)?;
-                if let Some(choice) = alert.take_choice()
-                    && let Some(at) = self.pending_power.iter().position(|(window, _)| *window == alert.hwnd.0 as isize)
-                {
+                let Some(choice) = alert.take_choice() else { continue };
+                let window = alert.hwnd.0 as isize;
+                if let Some(at) = self.pending_power.iter().position(|(pending, _)| *pending == window) {
                     let (_, args) = self.pending_power.remove(at);
                     // button 1 is the action ("Shut Down", "Restart", "Log Out"), button 0 is Cancel
                     if choice == 1 {
                         let _ = Command::new("shutdown").args(args).creation_flags(CREATE_NO_WINDOW.0).spawn();
                     }
+                } else if let Some(at) = self.pending_questions.iter().position(|(pending, _)| *pending == window) {
+                    let (_, answer) = self.pending_questions.remove(at);
+                    answers.push((answer, choice));
                 }
+            }
+            for (answer, choice) in answers {
+                answer(choice);
             }
             self.dialogs.retain(|alert| !alert.finished());
         }
@@ -1992,6 +2064,13 @@ fn run(started: &mpsc::Sender<std::result::Result<u32, String>>) -> Result<bool>
                         APP.with_borrow_mut(|app| {
                             if let Some(app) = app {
                                 app.take_notes();
+                            }
+                        });
+                    }
+                    WM_ASK if msg.hwnd.is_invalid() => {
+                        APP.with_borrow_mut(|app| {
+                            if let Some(app) = app {
+                                app.take_questions();
                             }
                         });
                     }

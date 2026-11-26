@@ -272,8 +272,9 @@ pub fn name(app: &str) -> String {
         return "Settings".into();
     }
     let stem = || stem(app);
+    let app = resolve(app);
     unsafe {
-        let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem2>(&HSTRING::from(app), None) else {
+        let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem2>(&HSTRING::from(app.as_str()), None) else {
             return stem();
         };
         let described = item.GetString(&PKEY_FileDescription).map(|text| take(text)).unwrap_or_default();
@@ -409,8 +410,9 @@ pub fn icon(app: &str) -> Option<Pixels> {
     if let Some(chosen) = custom_icon(app) {
         return Some(chosen);
     }
+    let app = resolve(app);
     unsafe {
-        let factory: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(app), None).ok()?;
+        let factory: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(app.as_str()), None).ok()?;
         let bitmap = factory.GetImage(SIZE { cx: 256, cy: 256 }, SIIGBF_ICONONLY).ok()?;
         let pixels = bitmap_pixels(bitmap);
         let _ = DeleteObject(bitmap.into());
@@ -594,16 +596,88 @@ pub fn minimize(hwnd: HWND) {
 }
 
 pub fn open(target: &str) {
+    // An app that updates itself the Squirrel way (Discord, Slack, ...) deletes the folder of its old version: the
+    // path the Dock remembered no longer exists, and a click only bounced the icon. Its own launcher starts the
+    // version installed now (and shows the window of a copy already running in the tray).
+    // (A taskbar shortcut of such an app points at `Update.exe` itself, which does nothing without its arguments.)
+    if (!Path::new(target).exists() || target.to_lowercase().ends_with("\\update.exe"))
+        && let Some((root, exe)) = squirrel(target)
+    {
+        let update = root.join("Update.exe");
+        let arguments = format!("--processStart \"{exe}\"");
+        unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(update.as_os_str()), &HSTRING::from(arguments), None, SW_SHOWNORMAL) };
+        return;
+    }
     unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(target), None, None, SW_SHOWNORMAL) };
+}
+
+/// A Squirrel-installed app: `<root>\app-<version>\<exe>` (or the root itself, or its `Update.exe`), with the
+/// launcher `<root>\Update.exe`. Gives the root and the program's file name. For `Update.exe` itself (what a
+/// taskbar shortcut of such an app points at) the program is the one named like the root folder.
+fn squirrel(app: &str) -> Option<(PathBuf, String)> {
+    let (root, exe) = squirrel_parts(app)?;
+    root.join("Update.exe").is_file().then_some((root, exe))
+}
+
+/// The pure part of `squirrel`: where the root would be and the program's file name.
+fn squirrel_parts(app: &str) -> Option<(PathBuf, String)> {
+    let path = Path::new(app);
+    let file = path.file_name()?.to_string_lossy().into_owned();
+    if !file.to_lowercase().ends_with(".exe") {
+        return None;
+    }
+    let parent = path.parent()?;
+    let versioned = parent.file_name().is_some_and(|name| name.to_string_lossy().to_lowercase().starts_with("app-"));
+    let root = if versioned { parent.parent()? } else { parent }.to_path_buf();
+    let exe = if file.eq_ignore_ascii_case("update.exe") { format!("{}.exe", root.file_name()?.to_string_lossy()) } else { file };
+    Some((root, exe))
+}
+
+/// The newest `app-<version>` folder's copy of a Squirrel app's program, if there is one.
+fn squirrel_current(root: &Path, exe: &str) -> Option<PathBuf> {
+    let mut found: Vec<(Vec<u64>, PathBuf)> = std::fs::read_dir(root)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let version = name.get(..4).filter(|head| head.eq_ignore_ascii_case("app-")).map(|_| version_of(&name[4..]))?;
+            let program = entry.path().join(exe);
+            program.is_file().then_some((version, program))
+        })
+        .collect();
+    found.sort();
+    found.pop().map(|(_, program)| program)
+}
+
+/// `1.0.9213` -> [1, 0, 9213]: versions compare part by part, not as text (`1.0.10` is newer than `1.0.9`).
+pub fn version_of(text: &str) -> Vec<u64> {
+    text.trim().trim_start_matches(['v', 'V']).split(['.', '-', '+']).map_while(|part| part.parse().ok()).collect()
+}
+
+/// The program file that really exists for `app` now: the app itself, or for a Squirrel app whose remembered
+/// version folder is gone (or its `Update.exe`), the program in its newest version folder.
+pub fn resolve(app: &str) -> String {
+    if app.starts_with("shell:") || app.starts_with("macify:") || Path::new(app).is_file() && !app.to_lowercase().ends_with("\\update.exe") {
+        return app.to_owned();
+    }
+    squirrel(app)
+        .and_then(|(root, exe)| squirrel_current(&root, &exe))
+        .map_or_else(|| app.to_owned(), |program| program.to_string_lossy().into_owned())
 }
 
 fn roaming() -> PathBuf {
     PathBuf::from(std::env::var_os("APPDATA").expect("APPDATA is set for every user session"))
 }
 
+/// A remembered app as the Dock should keep it: a Squirrel app's `Update.exe` becomes its program, so the icon
+/// is the app's and its running windows gather under it.
+fn kept(app: &str) -> String {
+    if app.to_lowercase().ends_with("\\update.exe") { resolve(app) } else { app.to_owned() }
+}
+
 pub fn load_pins() -> Vec<String> {
     if let Ok(saved) = std::fs::read_to_string(folder().join("pins.txt")) {
-        return saved.lines().filter(|line| !line.is_empty()).map(String::from).collect();
+        return saved.lines().filter(|line| !line.is_empty()).map(kept).collect();
     }
     let windir = std::env::var("WINDIR").expect("WINDIR is set for every user session");
     let mut pins = vec![format!("{windir}\\explorer.exe")];
@@ -614,7 +688,7 @@ pub fn load_pins() -> Vec<String> {
                 .and_then(|item| item.GetString(&PKEY_Link_TargetParsingPath))
                 .map(|text| take(text))
         };
-        if let Ok(target) = target
+        if let Ok(target) = target.map(|target| kept(&target))
             && target.to_lowercase().ends_with(".exe")
             && !pins.iter().any(|pin| key(pin) == key(&target))
         {
@@ -633,7 +707,7 @@ pub fn save_pins(pins: &[String]) -> std::io::Result<()> {
 /// Recently used apps that are not pinned, most recent first (`recents.txt`).
 pub fn load_recents() -> Vec<String> {
     std::fs::read_to_string(folder().join("recents.txt"))
-        .map(|saved| saved.lines().filter(|line| !line.is_empty()).map(String::from).collect())
+        .map(|saved| saved.lines().filter(|line| !line.is_empty()).map(kept).collect())
         .unwrap_or_default()
 }
 
@@ -646,6 +720,42 @@ pub fn save_recents(recents: &[String]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn versions_compare_part_by_part() {
+        assert_eq!(version_of("1.0.9213"), vec![1, 0, 9213]);
+        assert_eq!(version_of("v1.1.2"), vec![1, 1, 2]);
+        assert!(version_of("1.0.10") > version_of("1.0.9"));
+        assert!(version_of("1.2") < version_of("1.2.1"));
+    }
+
+    #[test]
+    fn a_squirrel_app_is_found_from_any_of_its_paths() {
+        let root = PathBuf::from(r"C:\Users\x\AppData\Local\Discord");
+        let parts = |app: &str| squirrel_parts(app).map(|(root, exe)| (root, exe.to_lowercase()));
+        assert_eq!(parts(r"C:\Users\x\AppData\Local\Discord\app-1.0.9001\Discord.exe"), Some((root.clone(), "discord.exe".into())));
+        assert_eq!(parts(r"C:\Users\x\AppData\Local\Discord\Update.exe"), Some((root.clone(), "discord.exe".into())), "a taskbar shortcut's target");
+        assert_eq!(parts(r"C:\Users\x\AppData\Local\Discord\Discord.exe"), Some((root, "discord.exe".into())));
+        assert_eq!(parts("shell:AppsFolder\\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"), None);
+    }
+
+    #[test]
+    fn a_squirrel_app_whose_old_version_is_gone_opens_its_newest() {
+        let root = std::env::temp_dir().join(format!("macify-squirrel-{}", std::process::id())).join("Discord");
+        let _ = std::fs::remove_dir_all(&root);
+        for version in ["app-1.0.9", "app-1.0.10"] {
+            std::fs::create_dir_all(root.join(version)).unwrap();
+            std::fs::write(root.join(version).join("Discord.exe"), b"").unwrap();
+        }
+        std::fs::write(root.join("Update.exe"), b"").unwrap();
+        let newest = root.join("app-1.0.10").join("Discord.exe").to_string_lossy().into_owned();
+        let gone = root.join("app-1.0.8").join("Discord.exe").to_string_lossy().into_owned();
+        assert_eq!(resolve(&gone), newest, "the deleted version's path");
+        assert_eq!(resolve(&root.join("Update.exe").to_string_lossy()), newest, "the launcher");
+        assert_eq!(resolve(&newest), newest, "a path that exists stays");
+        assert_eq!(key(&gone), key(&newest), "one Dock icon for every version");
+        let _ = std::fs::remove_dir_all(root.parent().unwrap());
+    }
 
     #[test]
     fn store_apps_are_named_by_their_product_not_their_publisher() {

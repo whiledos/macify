@@ -254,6 +254,65 @@ pub fn restore_taskbar() {
     }
 }
 
+/// Whether an auto-hide taskbar `bar` (screen rectangle) has slid off its monitor's edge (`monitor`), leaving
+/// at most the few pixels Windows keeps for the pointer to bring it back.
+fn slid_away(bar: RECT, monitor: RECT) -> bool {
+    let tall = (bar.bottom - bar.top).min(bar.right - bar.left);
+    let showing = |overlap: i32| overlap > 4.min(tall);
+    let inside = |a0: i32, a1: i32, b0: i32, b1: i32| (a1.min(b1) - a0.max(b0)).max(0);
+    let across = inside(bar.left, bar.right, monitor.left, monitor.right);
+    let down = inside(bar.top, bar.bottom, monitor.top, monitor.bottom);
+    // a bottom or top bar shows `down` pixels, a side bar `across` pixels
+    if bar.right - bar.left >= bar.bottom - bar.top { !showing(down) } else { !showing(across) }
+}
+
+/// Wait (at most `limit`, a few polls) until the auto-hide taskbar has slid away, or until there is nothing to wait for.
+fn settle_slide(tray: HWND, limit: std::time::Duration) {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+    if tray.is_invalid() {
+        return;
+    }
+    let started = std::time::Instant::now();
+    unsafe {
+        while IsWindowVisible(tray).as_bool() {
+            let mut bar = RECT::default();
+            let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if GetWindowRect(tray, &mut bar).is_err() || !GetMonitorInfoW(MonitorFromWindow(tray, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
+                return;
+            }
+            if slid_away(bar, info.rcMonitor) {
+                return;
+            }
+            if started.elapsed() >= limit {
+                macify_core::log::info("the taskbar did not slide away by itself; hiding it anyway");
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
+        RECT { left, top, right, bottom }
+    }
+
+    #[test]
+    fn an_auto_hide_taskbar_is_away_once_only_its_edge_shows() {
+        let monitor = at(0, 0, 1920, 1080);
+        assert!(!slid_away(at(0, 1032, 1920, 1080), monitor), "up at the bottom");
+        assert!(!slid_away(at(0, 1060, 1920, 1108), monitor), "half way down");
+        assert!(slid_away(at(0, 1078, 1920, 1126), monitor), "only the 2 px edge shows");
+        assert!(slid_away(at(0, 1080, 1920, 1128), monitor), "off the screen");
+        assert!(slid_away(at(0, -46, 1920, 2), monitor), "a top bar slid up");
+        assert!(!slid_away(at(0, 0, 48, 1080), monitor), "a left bar showing");
+        assert!(slid_away(at(-46, 0, 2, 1080), monitor), "a left bar slid away");
+    }
+}
+
 fn tray() -> APPBARDATA {
     APPBARDATA {
         cbSize: size_of::<APPBARDATA>() as u32,
@@ -295,6 +354,11 @@ impl Taskbar {
                 data.lParam = LPARAM((state | ABS_AUTOHIDE) as isize);
                 SHAppBarMessage(ABM_SETSTATE, &mut data);
             }
+            // Let the bar slide away on its own before it is hidden. Hidden while still up (the pointer had not been
+            // over it since it became auto-hide), Explorer kept trying to finish the slide: it showed the bar again
+            // and again, reset the work area every second or two, and Macify kept hiding the bar and putting the
+            // area back. Moving the pointer over the taskbar before starting Macify used to be the cure.
+            settle_slide(data.hWnd, std::time::Duration::from_millis(1500));
             // Register the hook first, then hide; there is no unobserved gap.
             show_taskbar(false);
             Ok(Self { hook })

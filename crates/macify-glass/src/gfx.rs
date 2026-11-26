@@ -333,6 +333,15 @@ impl Gfx {
         }
     }
 
+    /// End a layout's text with "…" where it overflows its box (the last line that fits).
+    pub fn ellipsis(&self, layout: &windows::Win32::Graphics::DirectWrite::IDWriteTextLayout) -> Result<()> {
+        use windows::Win32::Graphics::DirectWrite::{DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER};
+        unsafe {
+            let sign = self.dwrite.CreateEllipsisTrimmingSign(layout)?;
+            layout.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, delimiter: 0, delimiterCount: 0 }, &sign)
+        }
+    }
+
     pub fn bitmap(&self, width: u32, height: u32, pixels: &[u8]) -> Result<ID2D1Bitmap1> {
         unsafe {
             self.dc.CreateBitmap(

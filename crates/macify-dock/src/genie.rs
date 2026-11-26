@@ -107,6 +107,18 @@ fn clock() -> i64 {
     (ticks as i128 * 10_000_000 / rate.max(1) as i128) as i64
 }
 
+/// Say in the log why a minimize had no animation (at most once a minute per reason), so a missing animation
+/// can be traced.
+fn skipped(reason: &'static str) {
+    thread_local!(static SAID: std::cell::RefCell<HashMap<&'static str, Instant>> = std::cell::RefCell::new(HashMap::new()));
+    SAID.with_borrow_mut(|said| {
+        if said.get(reason).is_none_or(|when| when.elapsed() > Duration::from_secs(60)) {
+            said.insert(reason, Instant::now());
+            macify_core::log::info(format!("minimize animation skipped: {reason}"));
+        }
+    });
+}
+
 fn enabled() -> bool {
     let preferences = settings::dock();
     preferences.window_effects && !preferences.reduced_motion && !capture_mode::is_active()
@@ -238,8 +250,16 @@ impl Genie {
     }
 
     fn begin(&mut self, dock: &Dock, window: HWND, hide: bool) -> Result<bool> {
-        let Some(target) = dock.window_target(window) else { return Ok(false) };
-        if self.flight.is_some() || !enabled() {
+        let Some(target) = dock.window_target(window) else {
+            skipped("the window has no icon in the Dock");
+            return Ok(false);
+        };
+        if self.flight.is_some() {
+            skipped("another window is still flying");
+            return Ok(false);
+        }
+        if !enabled() {
+            skipped(if capture_mode::is_active() { "a screenshot or recording mode is on" } else { "window effects are off in Settings" });
             return Ok(false);
         }
         unsafe {
@@ -426,6 +446,7 @@ impl Genie {
         match flight.stage {
             Stage::Sampling => {
                 if flight.began.elapsed() > PATIENCE {
+                    skipped("no picture of the desktop arrived in time");
                     return self.land(gfx, flight).map(|_| true);
                 }
                 self.canvas.clear(gfx);
