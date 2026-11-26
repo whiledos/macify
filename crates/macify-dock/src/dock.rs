@@ -246,6 +246,9 @@ pub struct Dock {
     held: bool,
     /// How far the dock is shrunk to fit the screen (1 = the size the user chose); see `fit_factor`.
     fit: f32,
+    loader: Loader,
+    /// The window is to be shown once its next drawing is presented (never with an old or empty picture).
+    reveal: bool,
 }
 
 /// The margin the Dock keeps from each side of the screen when it has to shrink, in points.
@@ -301,6 +304,35 @@ fn focus(windows: &[HWND], open: Action) -> Action {
         [only] if *only == front => Action::Minimize(vec![front]),
         [.., last] if windows.contains(&front) => Action::Activate(*last),
         [first, ..] => Action::Activate(*first),
+    }
+}
+
+/// Finds the names and icons of apps that just opened on a thread of its own: asking the shell for them took up to
+/// a fifth of a second on the Dock's thread, and the Dock froze exactly while the new app's icon bounced in.
+struct Loader {
+    ask: std::sync::mpsc::Sender<String>,
+    got: std::sync::mpsc::Receiver<(String, String, Option<macify_winshell::apps::Pixels>)>,
+}
+
+impl Loader {
+    /// `dock` is woken when an answer is ready (the Dock's loop may be idle).
+    fn start(dock: HWND) -> Self {
+        let (ask, asked) = std::sync::mpsc::channel::<String>();
+        let (found, got) = std::sync::mpsc::channel();
+        let window = dock.0 as isize;
+        let _ = std::thread::Builder::new().name("macify-dock-icons".into()).spawn(move || {
+            unsafe {
+                let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+            }
+            for app in asked {
+                let answer = (app.clone(), apps::name(&app), apps::icon(&app));
+                if found.send(answer).is_err() {
+                    return;
+                }
+                let _ = unsafe { PostMessageW(Some(HWND(window as _)), WM_NULL, windows::Win32::Foundation::WPARAM(0), LPARAM(0)) };
+            }
+        });
+        Self { ask, got }
     }
 }
 
@@ -444,6 +476,8 @@ impl Dock {
                 peek: None,
                 held: false,
                 fit: 1.0,
+                loader: Loader::start(hwnd),
+                reveal: false,
             };
             if preferences.autohide && SetTimer(Some(hwnd), AUTOHIDE_TIMER, 60, None) == 0 {
                 return Err(Error::from_thread());
@@ -663,7 +697,7 @@ impl Dock {
         }
     }
 
-    pub fn sync(&mut self, gfx: &Gfx, wins: &[Win]) -> Result<()> {
+    pub fn sync(&mut self, wins: &[Win]) -> Result<()> {
         let ids: Vec<String> = wins.iter().map(|win| apps::key(&win.app)).collect();
         let explorer = self.settings.finder_app == FinderApp::Explorer;
         let mut changed = false;
@@ -672,7 +706,9 @@ impl Dock {
                 continue; // grouped under the Finder icon
             }
             if !self.items.iter().any(|item| item.id == *id) {
-                self.items.insert(self.items.len() - 2, Item::app(gfx, &win.app)?);
+                // its name and icon come from the loader a moment later (see `take_loaded`)
+                self.items.insert(self.items.len() - 2, Item::new(Kind::App(win.app.clone()), apps::stem(&win.app), None));
+                let _ = self.loader.ask.send(win.app.clone());
                 self.note_recent(&win.app);
                 changed = true;
             }
@@ -784,26 +820,28 @@ impl Dock {
     pub fn show(&mut self, visible: bool) {
         if !visible {
             self.visible = false;
+            self.reveal = false;
             let _ = unsafe { ShowWindow(self.hwnd, SW_HIDE) };
-        } else if self.is_hidden() {
-            // Back from hiding (a fullscreen program left): show it at once. It used to wait for the next
-            // captured frame, and a desktop that does not change never sent one, so the dock stayed gone.
+        } else if self.is_hidden() && !self.reveal {
+            // Back from hiding (a fullscreen program left): drawn at once and shown with that drawing. It used to wait
+            // for the next captured frame, and a desktop that does not change never sent one, so the dock stayed gone;
+            // shown before drawing, the picture from before it hid (or an empty, black one) flashed up first.
             self.visible = true;
             self.stale = true;
-            let _ = unsafe { ShowWindow(self.hwnd, SW_SHOWNOACTIVATE) };
+            self.reveal = true;
         }
     }
 
     /// Whether the dock's window is actually on screen when it should be (a safety net for the poll).
     pub fn is_hidden(&self) -> bool {
-        !self.visible || !unsafe { IsWindowVisible(self.hwnd) }.as_bool()
+        !self.visible || (!self.reveal && !unsafe { IsWindowVisible(self.hwnd) }.as_bool())
     }
 
     pub fn frame(&mut self, gfx: &Gfx, capture: &Capture, dirty: &[RECT], own: &[RECT]) -> Result<()> {
         if !self.visible {
             self.visible = true;
             self.stale = true;
-            let _ = unsafe { ShowWindow(self.hwnd, SW_SHOWNOACTIVATE) };
+            self.reveal = true;
             return Ok(());
         }
         let focus = RECT {
@@ -848,7 +886,24 @@ impl Dock {
         Ok(())
     }
 
+    /// Names and icons the loader found: given to their items and drawn.
+    fn take_loaded(&mut self, gfx: &Gfx) {
+        while let Ok((app, name, pixels)) = self.loader.got.try_recv() {
+            let id = apps::key(&app);
+            let icon = pixels.and_then(|pixels| tile::bake(gfx, Art::Icon(&pixels)).ok());
+            for item in self.items.iter_mut().filter(|item| item.id == id) {
+                item.name = name.clone();
+                item.label = None;
+                if icon.is_some() {
+                    item.icon = icon.clone();
+                }
+            }
+            self.stale = true;
+        }
+    }
+
     pub fn tick(&mut self, gfx: &Gfx, capture: &Capture, dt: f32) -> Result<bool> {
+        self.take_loaded(gfx);
         if !self.visible {
             return Ok(false);
         }
@@ -1166,7 +1221,11 @@ impl Dock {
             }
             Ok(())
         })?;
-        self.canvas.present(0)
+        self.canvas.present(0)?;
+        if std::mem::take(&mut self.reveal) {
+            let _ = unsafe { ShowWindow(self.hwnd, SW_SHOWNOACTIVATE) };
+        }
+        Ok(())
     }
 
     /// The autohide timer: reveal the dock when the pointer touches the bottom edge, hide it a

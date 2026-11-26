@@ -259,6 +259,14 @@ unsafe fn locate(request: &Locate) -> Option<LRESULT> {
     }
 }
 
+/// Pass a message on to Explorer's own (hidden) tray, waiting at most a moment: this runs on the thread that animates
+/// the Dock, and a busy or hung Explorer froze all of Macify with it.
+fn forward(explorer: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let mut result = 0usize;
+    let answered = unsafe { SendMessageTimeoutW(explorer, msg, wparam, lparam, SMTO_ABORTIFHUNG | SMTO_NORMAL, 300, Some(&mut result)) };
+    if answered.0 == 0 { LRESULT(0) } else { LRESULT(result as isize) }
+}
+
 unsafe extern "system" fn host(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe {
         let explorer = shell::taskbar();
@@ -279,7 +287,7 @@ unsafe extern "system" fn host(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                         return answer;
                     }
                 }
-                let passed = explorer.map_or(LRESULT(0), |explorer| SendMessageW(explorer, msg, Some(wparam), Some(lparam)));
+                let passed = explorer.map_or(LRESULT(0), |explorer| forward(explorer, msg, wparam, lparam));
                 if kept { LRESULT(1) } else { passed }
             }
             WM_TIMER if wparam.0 == TIMER => {
@@ -304,7 +312,7 @@ unsafe extern "system" fn host(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 }
                 LRESULT(0)
             }
-            WM_COMMAND | WM_ACTIVATEAPP => explorer.map_or(LRESULT(0), |explorer| SendMessageW(explorer, msg, Some(wparam), Some(lparam))),
+            WM_COMMAND | WM_ACTIVATEAPP => explorer.map_or(LRESULT(0), |explorer| forward(explorer, msg, wparam, lparam)),
             WM_USER..0xC000 => {
                 if let Some(explorer) = explorer {
                     let _ = PostMessageW(Some(explorer), msg, wparam, lparam);

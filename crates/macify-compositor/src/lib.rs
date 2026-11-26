@@ -354,7 +354,7 @@ impl App {
 
     fn refresh(&mut self) -> Result<()> {
         self.wins = apps::windows();
-        self.dock.sync(&self.gfx, &self.wins)?;
+        self.dock.sync(&self.wins)?;
         let front = unsafe { GetForegroundWindow() };
         let mut owner = 0;
         unsafe { GetWindowThreadProcessId(front, Some(&mut owner)) };
@@ -654,8 +654,9 @@ impl App {
         self.restyle();
         let preferences = settings::dock();
         self.dock.apply_settings(preferences)?;
+        self.genie.sync_system_animation();
         // the Finder icon may now gather File Explorer's windows (or give them back)
-        self.dock.sync(&self.gfx, &self.wins)?;
+        self.dock.sync(&self.wins)?;
         self.dock.ensure_recents(&self.gfx)?;
         self.bar.refresh(&self.gfx)?; // the clock format may have changed
         self.sync_corner_timer();

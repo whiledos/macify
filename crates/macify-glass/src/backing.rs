@@ -87,6 +87,8 @@ pub struct GlassBacking {
     /// A change inside our own area was reported: compare the pixels behind to see if it is real.
     echo_pending: bool,
     shown: bool,
+    /// The window is back on screen; the glass is shown after its next drawing (see `follow`).
+    reveal: bool,
     _guard: SurfaceGuard,
 }
 
@@ -143,6 +145,7 @@ impl GlassBacking {
                 drawn_at: std::time::Instant::now(),
                 echo_pending: false,
                 shown: false,
+                reveal: false,
                 _guard: guard,
             })
         }
@@ -181,11 +184,11 @@ impl GlassBacking {
                 return Ok(Following::Gone);
             }
             if !IsWindowVisible(self.target).as_bool() || IsIconic(self.target).as_bool() {
-                self.show(false);
+                self.conceal(gfx);
                 return Ok(Following::Hidden);
             }
             let Some(area) = client_area(self.target).filter(|area| area.right > area.left && area.bottom > area.top) else {
-                self.show(false);
+                self.conceal(gfx);
                 return Ok(Following::Hidden);
             };
             let moved = area != self.area;
@@ -215,9 +218,27 @@ impl GlassBacking {
                     lens.reload();
                 }
             }
-            self.show(true);
+            if !self.shown {
+                // back on screen: shown by `tick` once a fresh frame is drawn, never with the last one
+                self.reveal = true;
+                self.stale = true;
+            }
         }
         Ok(Following::Visible)
+    }
+
+    /// The window went away (hidden, minimized): the glass goes with it and leaves nothing drawn behind, so the
+    /// last picture (often from the middle of a fade) does not flash up when the window comes back.
+    fn conceal(&mut self, gfx: &Gfx) {
+        self.reveal = false;
+        if self.shown {
+            if let Some(canvas) = &self.canvas {
+                canvas.clear(gfx);
+                let _ = canvas.present(0);
+            }
+            self.stale = true;
+        }
+        self.show(false);
     }
 
     /// A capture frame arrived: anything that changed behind the glass needs a redraw.
@@ -256,7 +277,7 @@ impl GlassBacking {
                 None => {}
             }
         }
-        if !self.stale || !self.shown {
+        if !self.stale || !(self.shown || self.reveal) {
             return Ok(false);
         }
         let (Some(canvas), Some(lens), Some(scene)) = (self.canvas.as_ref(), self.lens.as_ref(), self.scene()) else {
@@ -266,6 +287,9 @@ impl GlassBacking {
         self.drawn_at = std::time::Instant::now();
         lens.draw(gfx, capture, canvas, self.area, &scene)?;
         canvas.present(0)?;
+        if std::mem::take(&mut self.reveal) {
+            self.show(true);
+        }
         Ok(true)
     }
 }

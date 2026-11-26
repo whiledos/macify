@@ -1,5 +1,8 @@
 use std::{
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 use windows::{
@@ -151,6 +154,31 @@ fn ink_of(layout: &IDWriteTextLayout, extent: Vector2) -> (f32, f32) {
     if right > left && right - left < extent.X * 1.5 { (left, right - left) } else { (0.0, extent.X) }
 }
 
+/// Whether the backdrop behind the bar is dark (the bar's text is light then).
+static PALE: AtomicBool = AtomicBool::new(true);
+
+/// Look at what is behind the bar about once a second on a thread of its own, and have the bar redrawn when it
+/// turns from light to dark or back. Not while the bar is hidden (a fullscreen game). One thread per bar window.
+fn watch_backdrop(bar: HWND, strip: RECT) {
+    let window = bar.0 as isize;
+    let _ = std::thread::Builder::new().name("macify-bar-backdrop".into()).spawn(move || {
+        let bar = HWND(window as _);
+        loop {
+            std::thread::sleep(Duration::from_millis(1000));
+            if !unsafe { IsWindow(Some(bar)) }.as_bool() {
+                return;
+            }
+            if !unsafe { IsWindowVisible(bar) }.as_bool() {
+                continue;
+            }
+            let pale = !shell::bright(strip);
+            if PALE.swap(pale, Ordering::Relaxed) != pale {
+                let _ = unsafe { PostMessageW(Some(bar), macify_winshell::msg::WM_STATUS, WPARAM(0), LPARAM(0)) };
+            }
+        }
+    });
+}
+
 /// The bar's timer that watches the Notification Center while the clock is highlighted.
 const CENTER_TIMER: usize = 2;
 
@@ -187,6 +215,8 @@ impl IAudioEndpointVolumeCallback_Impl for Listener_Impl {
 
 pub struct Bar {
     pub hwnd: HWND,
+    /// Shown after its first drawing (see `draw`).
+    revealed: std::cell::Cell<bool>,
     canvas: Canvas,
     slots: Vec<Slot>,
     dpi: f32,
@@ -300,8 +330,9 @@ impl Bar {
             shell::reserve(hwnd, ABE_TOP, height, macify_winshell::msg::WM_APPBAR);
             let _ = RegisterShellHookWindow(hwnd);
             SetTimer(Some(hwnd), 1, 400, None);
-            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            // shown by its first `draw`: shown now, an empty (black) bar flashed up before the first picture
             Ok(Self {
+                revealed: std::cell::Cell::new(false),
                 hwnd,
                 canvas,
                 slots: Vec::new(),
@@ -347,6 +378,8 @@ impl Bar {
     }
 
     pub fn show(&self, visible: bool) {
+        // decided from outside now (a fullscreen program at start): the first drawing must not show it after all
+        self.revealed.set(true);
         let _ = unsafe { ShowWindow(self.hwnd, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
     }
 
@@ -451,10 +484,14 @@ impl Bar {
         let (width, height) = (self.canvas.width as i32, self.canvas.height as i32);
         let open_kind = self.open.and_then(|index| self.slots.get(index)).map(|slot| slot.kind);
         let hot_kind = self.hot.and_then(|index| self.slots.get(index)).map(|slot| slot.kind);
-        if self.sampled.is_none_or(|sampled| sampled.elapsed() > Duration::from_secs(1)) {
-            self.pale = !shell::bright(RECT { left: 0, top: 0, right: width, bottom: height });
+        // what is behind the bar, light or dark: measured by `watch_backdrop` on its own thread (reading the screen
+        // through GDI took tens of milliseconds, on the thread that animates the Dock, at every change of window)
+        if self.sampled.is_none() {
             self.sampled = Some(Instant::now());
+            PALE.store(!shell::bright(RECT { left: 0, top: 0, right: width, bottom: height }), Ordering::Relaxed);
+            watch_backdrop(self.hwnd, RECT { left: 0, top: 0, right: width, bottom: height });
         }
+        self.pale = PALE.load(Ordering::Relaxed);
         self.items = tray::icons();
         let mut pictures = Vec::with_capacity(self.items.len());
         for item in &self.items {
@@ -566,7 +603,11 @@ impl Bar {
         self.canvas.clear(gfx);
         let pictures: Vec<&ID2D1Bitmap1> = self.pictures.iter().map(|(_, bitmap)| bitmap).collect();
         self.canvas.paint(gfx, |dc| unsafe { paint(gfx, dc, &self.slots, self.open, &pictures, self.logo.as_ref(), self.pale, s) })?;
-        self.canvas.present(0)
+        self.canvas.present(0)?;
+        if !self.revealed.replace(true) {
+            let _ = unsafe { ShowWindow(self.hwnd, SW_SHOWNOACTIVATE) };
+        }
+        Ok(())
     }
 }
 

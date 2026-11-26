@@ -89,7 +89,9 @@ pub struct Genie {
     kept: Vec<(isize, ID3D11ShaderResourceView, RECT, f32)>,
     rects: HashMap<isize, RECT>,
     hook: HWINEVENTHOOK,
+    /// Windows' own animation setting as it was before Macify, and whether it is switched off now.
     animation: ANIMATIONINFO,
+    still: bool,
 }
 
 unsafe extern "system" fn relay(_: HWINEVENTHOOK, event: u32, hwnd: HWND, object: i32, child: i32, _: u32, time: u32) {
@@ -202,8 +204,6 @@ impl Genie {
             let mut animation = ANIMATIONINFO { cbSize: size_of::<ANIMATIONINFO>() as u32, iMinAnimate: 0 };
             let _ = SystemParametersInfoW(SPI_GETANIMATION, animation.cbSize, Some(&mut animation as *mut _ as _), Default::default());
             rollback::record(Undo::MinAnimate { value: animation.iMinAnimate });
-            let mut still = ANIMATIONINFO { cbSize: animation.cbSize, iMinAnimate: 0 };
-            let _ = SystemParametersInfoW(SPI_SETANIMATION, still.cbSize, Some(&mut still as *mut _ as _), Default::default());
 
             let hook = SetWinEventHook(
                 EVENT_SYSTEM_FOREGROUND,
@@ -214,7 +214,7 @@ impl Genie {
                 0,
                 WINEVENT_OUTOFCONTEXT,
             );
-            Ok(Self {
+            let mut genie = Self {
                 hwnd,
                 canvas,
                 vertex,
@@ -226,7 +226,25 @@ impl Genie {
                 rects: HashMap::new(),
                 hook,
                 animation,
-            })
+                still: false,
+            };
+            genie.sync_system_animation();
+            Ok(genie)
+        }
+    }
+
+    /// Windows' own minimize and restore animation is switched off only while the Genie replaces it: with window
+    /// effects off (or reduced motion) Windows animates again, instead of nothing animating at all.
+    pub fn sync_system_animation(&mut self) {
+        let preferences = settings::dock();
+        let still = preferences.window_effects && !preferences.reduced_motion;
+        if still == self.still {
+            return;
+        }
+        self.still = still;
+        let mut wanted = ANIMATIONINFO { cbSize: self.animation.cbSize, iMinAnimate: if still { 0 } else { self.animation.iMinAnimate } };
+        unsafe {
+            let _ = SystemParametersInfoW(SPI_SETANIMATION, wanted.cbSize, Some(&mut wanted as *mut _ as _), Default::default());
         }
     }
 

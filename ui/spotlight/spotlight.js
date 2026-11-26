@@ -28,11 +28,18 @@ let token = 0;
 
 // the window fades out first, then goes
 let hiding = false;
+// The faded state stays until the next show (`setMode` clears it): taken off right after hiding, the hidden page
+// drew its old content again, and that stale picture flashed up the next time Spotlight opened. The glass under the
+// window fades with the content (it stayed bright while the content faded, then flashed on reopening).
+const fadeOut = () => {
+  document.getElementById("root").classList.add("leaving");
+  kit.glass.follow(160);
+};
 const hide = () => {
   if (hiding) return;
   hiding = true;
-  document.getElementById("root").classList.add("leaving");
-  setTimeout(() => { invoke("spotlight_hide"); hiding = false; document.getElementById("root").classList.remove("leaving"); }, 125);
+  fadeOut();
+  setTimeout(() => { invoke("spotlight_hide"); hiding = false; }, 125);
 };
 
 async function run(hit) {
@@ -195,7 +202,7 @@ async function start() {
   kit.glass.attach(invoke);
   listen("spotlight:show", (event) => setMode(event.payload === "apps" ? "apps" : "search"));
   // the window lost focus: fade out (the app hides the window a moment later)
-  listen("spotlight:leave", () => document.getElementById("root").classList.add("leaving"));
+  listen("spotlight:leave", fadeOut);
   listen("settings:all", (event) => { settings = event.payload; applyTheme(); });
   addEventListener("focus", () => $("q").focus());
 }

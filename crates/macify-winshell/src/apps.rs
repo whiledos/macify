@@ -595,7 +595,22 @@ pub fn minimize(hwnd: HWND) {
     let _ = unsafe { ShowWindowAsync(hwnd, SW_MINIMIZE) };
 }
 
+/// Open an app, a file or a link, without waiting: starting a program can take the shell a third of a second, and
+/// the Dock (whose thread calls this) froze meanwhile, its bounce starting late.
 pub fn open(target: &str) {
+    let target = target.to_owned();
+    let started = std::thread::Builder::new().name("macify-open".into()).spawn(move || {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+        }
+        open_now(&target);
+    });
+    if let Err(error) = started {
+        macify_core::log::error(format!("could not start a thread to open something: {error}"));
+    }
+}
+
+fn open_now(target: &str) {
     // An app that updates itself the Squirrel way (Discord, Slack, ...) deletes the folder of its old version: the
     // path the Dock remembered no longer exists, and a click only bounced the icon. Its own launcher starts the
     // version installed now (and shows the window of a copy already running in the tray).
