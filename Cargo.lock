@@ -1865,7 +1865,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "macify"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "macify-compositor",
  "macify-core",
@@ -1885,7 +1885,7 @@ dependencies = [
 
 [[package]]
 name = "macify-compositor"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "macify-core",
  "macify-dock",
@@ -1900,7 +1900,7 @@ dependencies = [
 
 [[package]]
 name = "macify-core"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -1910,7 +1910,7 @@ dependencies = [
 
 [[package]]
 name = "macify-dock"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "image",
  "macify-core",
@@ -1922,7 +1922,7 @@ dependencies = [
 
 [[package]]
 name = "macify-files"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "base64 0.22.1",
  "image",
@@ -1935,7 +1935,7 @@ dependencies = [
 
 [[package]]
 name = "macify-glass"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "image",
  "macify-core",
@@ -1946,7 +1946,7 @@ dependencies = [
 
 [[package]]
 name = "macify-guard"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "macify-core",
  "windows 0.62.2",
@@ -1954,7 +1954,7 @@ dependencies = [
 
 [[package]]
 name = "macify-island"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "base64 0.22.1",
  "drag",
@@ -1969,7 +1969,7 @@ dependencies = [
 
 [[package]]
 name = "macify-menubar"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "image",
  "macify-core",
@@ -1982,7 +1982,7 @@ dependencies = [
 
 [[package]]
 name = "macify-notify"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "macify-core",
  "macify-glass",
@@ -1996,7 +1996,7 @@ dependencies = [
 
 [[package]]
 name = "macify-spaces"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "macify-core",
  "macify-glass",
@@ -2007,7 +2007,7 @@ dependencies = [
 
 [[package]]
 name = "macify-spotlight"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "macify-core",
  "serde",
@@ -2016,7 +2016,7 @@ dependencies = [
 
 [[package]]
 name = "macify-switcher"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "macify-core",
  "macify-glass",
@@ -2027,7 +2027,7 @@ dependencies = [
 
 [[package]]
 name = "macify-winshell"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "image",
  "macify-core",
