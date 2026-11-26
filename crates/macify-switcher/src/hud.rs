@@ -104,6 +104,8 @@ pub struct Hud {
     bleed: f32,
     dark: bool,
     stale: bool,
+    /// Its first picture has been presented (it stays invisible until then).
+    revealed: bool,
     shown: f32,
     fading: bool,
     reduced_motion: bool,
@@ -164,7 +166,8 @@ impl Hud {
             let canvas = gfx.canvas(hwnd, width as u32, height as u32)?;
             let lens = Lens::new(gfx, &canvas)?;
             let origin = Vector2::new(width / 2.0, height / 2.0);
-            canvas.set_presentation(gfx, 0.95, Vector2::new(0.0, 0.0), origin, if reduced_motion { 1.0 } else { 0.0 })?;
+            // invisible until its first picture is presented (see `tick`)
+            canvas.set_presentation(gfx, 0.95, Vector2::new(0.0, 0.0), origin, 0.0)?;
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             let mut hud = Self {
                 hwnd,
@@ -180,6 +183,7 @@ impl Hud {
                 bleed,
                 dark: look::current().dark,
                 stale: true,
+                revealed: false,
                 shown: if reduced_motion { 1.0 } else { 0.0 },
                 fading: !reduced_motion,
                 reduced_motion,
@@ -295,14 +299,18 @@ impl Hud {
 
     pub fn tick(&mut self, gfx: &Gfx, capture: &Capture, dt: f32) -> Result<bool> {
         let mut moving = false;
+        // the panel's presentation changes only after its picture is presented: changed first, the very first frame
+        // showed an empty (black) panel
+        let mut present = None;
         if self.fading {
             self.shown = (self.shown + dt / FADE.as_secs_f32()).min(1.0);
             self.fading = self.shown < 1.0;
-            let origin = Vector2::new(self.area.right as f32 - self.area.left as f32, self.area.bottom as f32 - self.area.top as f32);
             let ease = self.shown * self.shown * (3.0 - 2.0 * self.shown);
-            self.canvas.set_presentation(gfx, 0.95 + 0.05 * ease, Vector2::new(0.0, 0.0), Vector2::new(origin.X / 2.0, origin.Y / 2.0), ease)?;
+            present = Some(ease);
             self.place_cards();
             moving = self.fading;
+        } else if !self.revealed {
+            present = Some(1.0); // reduced motion: there at once, but not before it is drawn
         }
         if self.cards_due.is_some_and(|due| Instant::now() >= due) {
             self.load_cards();
@@ -322,6 +330,11 @@ impl Hud {
         if self.stale {
             self.stale = false;
             self.draw(gfx, capture)?;
+            self.revealed = true;
+        }
+        if let Some(ease) = present.filter(|_| self.revealed) {
+            let origin = Vector2::new(self.area.right as f32 - self.area.left as f32, self.area.bottom as f32 - self.area.top as f32);
+            self.canvas.set_presentation(gfx, 0.95 + 0.05 * ease, Vector2::new(0.0, 0.0), Vector2::new(origin.X / 2.0, origin.Y / 2.0), ease)?;
         }
         Ok(moving)
     }

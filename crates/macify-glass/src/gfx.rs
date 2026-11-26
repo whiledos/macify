@@ -97,6 +97,9 @@ pub struct Canvas {
     visual: IDCompositionVisual,
     opacity: RefCell<Option<IDCompositionEffectGroup>>,
     effect_attached: Cell<bool>,
+    composition: IDCompositionDevice,
+    /// The swap chain is the visual's content (since the first present).
+    attached: Cell<bool>,
     _target: IDCompositionTarget,
     capture_guard: crate::capture_mode::SurfaceGuard,
 }
@@ -261,7 +264,9 @@ impl Gfx {
             )?;
             let target = self.composition.CreateTargetForHwnd(hwnd, true)?;
             let visual = self.composition.CreateVisual()?;
-            visual.SetContent(&swapchain)?;
+            // The swap chain becomes the visual's content with its first present (see `present`): before that its
+            // buffers hold nothing defined, and a window shown or faded in before its first drawing flashed an empty
+            // (often black) rectangle: the Dock and the bar at start, menus, the App Switcher...
             target.SetRoot(&visual)?;
             self.composition.Commit()?;
 
@@ -284,6 +289,7 @@ impl Gfx {
             Ok(Canvas {
                 width, height, swapchain, view: view.unwrap(), bitmap,
                 visual, opacity: RefCell::new(None), effect_attached: Cell::new(false),
+                composition: self.composition.clone(), attached: Cell::new(false),
                 _target: target,
                 capture_guard: crate::capture_mode::SurfaceGuard::register(hwnd)?,
             })
@@ -421,7 +427,14 @@ impl Canvas {
 
     pub fn present(&self, sync: u32) -> Result<()> {
         PRESENTED.store(true, Ordering::Relaxed);
-        unsafe { self.swapchain.Present(sync, DXGI_PRESENT(0)).ok() }
+        unsafe {
+            self.swapchain.Present(sync, DXGI_PRESENT(0)).ok()?;
+            if !self.attached.replace(true) {
+                self.visual.SetContent(&self.swapchain)?;
+                self.composition.Commit()?;
+            }
+        }
+        Ok(())
     }
 
     pub fn view(&self) -> &ID3D11RenderTargetView {
