@@ -178,6 +178,12 @@ pub fn taken_top() -> i32 {
     wanted(&state().strips, screen()).top
 }
 
+/// Whether the work area keeps both strips clear right now (true while nothing is registered). Windows fitted to
+/// the work area only then end at the bar and the dock.
+pub fn in_place() -> bool {
+    !lost(work_area(), wanted(&state().strips, screen()))
+}
+
 /// Stop keeping the strips while a fullscreen program owns the screen, and keep them again afterwards.
 pub fn pause(paused: bool) {
     PAUSED.store(paused, Ordering::Relaxed);

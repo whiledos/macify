@@ -305,6 +305,14 @@ fn size(mode: &str) -> (f64, f64) {
 
 /// Centred horizontally; the search bar sits in the upper fifth of the screen, the Apps view in the middle.
 fn place(window: &tauri::WebviewWindow, mode: &str) {
+    if mode == "apps" {
+        // between the menu bar and the Dock, and smaller on a screen too short or narrow for it (4:3)
+        let (width, height) = size(mode);
+        let (width, height, x, y) = crate::place::in_work_area(width, height);
+        let _ = window.set_size(tauri::LogicalSize::new(width, height));
+        let _ = window.set_position(tauri::LogicalPosition::new(x, y));
+        return;
+    }
     let Ok(Some(monitor)) = window.primary_monitor() else { return };
     let scale = monitor.scale_factor();
     let (width, height) = size(mode);

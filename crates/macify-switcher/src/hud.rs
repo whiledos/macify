@@ -143,7 +143,9 @@ impl Hud {
             let width = (layout.panel_w.max(strip_w) + 2.0 * margin).ceil();
             let height = (layout.panel_h + strip_h + 2.0 * margin).ceil();
             let left = ((screen_w - width) / 2.0).round() as i32;
-            let top = (screen_h * 0.46 - height / 2.0).round() as i32;
+            // a short screen with many apps and window cards: the panel (inside the transparent margin) stays under
+            // the menu bar instead of starting above the screen
+            let top = ((screen_h * 0.46 - height / 2.0).round() as i32).max(macify_winshell::shell::taken_top() - margin as i32);
             let area = RECT { left, top, right: left + width as i32, bottom: top + height as i32 };
             let hwnd = CreateWindowExW(
                 WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,

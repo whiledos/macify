@@ -115,9 +115,11 @@ pub fn open_glass_lab(app: &AppHandle) {
     // Building a window blocks on the UI thread; do it from another one so this event handler
     // can return first.
     std::thread::spawn(move || {
+        let (width, height, x, y) = crate::place::in_work_area(1040.0, 700.0);
         let built = WebviewWindowBuilder::new(&app, "glass-lab", WebviewUrl::App("glass-lab/index.html".into()))
             .title("Macify Glass Lab")
-            .inner_size(1040.0, 700.0)
+            .inner_size(width, height)
+            .position(x, y)
             .min_inner_size(720.0, 480.0)
             .transparent(true)
             .decorations(false)
@@ -125,7 +127,6 @@ pub fn open_glass_lab(app: &AppHandle) {
             // A test bench: it stays above the windows it is held over, which is where the glass
             // is interesting (and keeps its backing in the topmost band with it).
             .always_on_top(true)
-            .center()
             .build();
         match built {
             Ok(window) => {
@@ -152,14 +153,15 @@ pub fn open_settings(app: &AppHandle, panel: Option<&str>) {
     }
     let app = app.clone();
     std::thread::spawn(move || {
+        let (width, height, x, y) = crate::place::in_work_area(900.0, 640.0);
         let built = WebviewWindowBuilder::new(&app, "settings", WebviewUrl::App(format!("settings/index.html#{panel}").into()))
             .title("Macify Settings")
-            .inner_size(900.0, 640.0)
+            .inner_size(width, height)
+            .position(x, y)
             .min_inner_size(720.0, 460.0)
             .transparent(true)
             .decorations(false)
             .shadow(false)
-            .center()
             .build();
         match built {
             Ok(window) => {

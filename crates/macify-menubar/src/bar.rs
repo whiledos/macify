@@ -122,6 +122,28 @@ fn arrange(inks: &[f32], leading: usize, width: f32, s: f32) -> Vec<f32> {
     lefts
 }
 
+/// The least room between the app's menus and the status items, in points.
+const CROWD_GAP: f32 = 24.0;
+
+/// Whether the leading items (Apple, the app, its menus) and the status items run into each other on a bar
+/// `width` pixels wide: a narrow (4:3, 5:4) screen with an app of many menus and a full tray.
+fn crowded(inks: &[f32], leading: usize, width: f32, s: f32) -> bool {
+    if leading == 0 || leading >= inks.len() {
+        return false;
+    }
+    let lefts = arrange(inks, leading, width, s);
+    lefts[leading - 1] + inks[leading - 1] + CROWD_GAP * s > lefts[leading]
+}
+
+/// Which slot gives way on a crowded bar: the app's last menu first (as on macOS, a menu that does not fit is not
+/// shown), then the leftmost tray icon. `None` when only Apple, the app and the system items are left.
+fn give_way(kinds: &[Kind], leading: usize) -> Option<usize> {
+    kinds[..leading]
+        .iter()
+        .rposition(|kind| matches!(kind, Kind::Menu(_)))
+        .or_else(|| kinds[leading..].iter().position(|kind| matches!(kind, Kind::Item(_))).map(|index| leading + index))
+}
+
 /// The ink of a text layout: its start from the layout's origin and its width (side bearings excluded).
 fn ink_of(layout: &IDWriteTextLayout, extent: Vector2) -> (f32, f32) {
     let Ok(overhang) = (unsafe { layout.GetOverhangMetrics() }) else { return (0.0, extent.X) };
@@ -478,6 +500,20 @@ impl Bar {
             // the language badge is drawn 3.6 pt around its letters
             let ink = if kind == Kind::Language { (ink.0 - 3.6 * s, ink.1 + 7.2 * s) } else { ink };
             self.slots.push(Slot { kind, symbol, layout, ink_left: 0.0, ink_width: ink.1, ink_offset: ink.0, left: 0.0, width: 0.0 });
+        }
+        // A narrow screen cannot hold everything: menus, then tray icons give way until nothing overlaps.
+        let mut leading = leading;
+        loop {
+            let inks: Vec<f32> = self.slots.iter().map(|slot| slot.ink_width).collect();
+            if !crowded(&inks, leading, width as f32, s) {
+                break;
+            }
+            let kinds: Vec<Kind> = self.slots.iter().map(|slot| slot.kind).collect();
+            let Some(index) = give_way(&kinds, leading) else { break };
+            self.slots.remove(index);
+            if index < leading {
+                leading -= 1;
+            }
         }
         // System slots can appear/disappear after keyboard or power changes;
         // retain selection by identity instead of letting an index drift.
@@ -963,7 +999,49 @@ impl Drop for Bar {
 
 #[cfg(test)]
 mod tests {
-    use super::arrange;
+    use super::{Kind, arrange, crowded, give_way};
+
+    #[test]
+    fn a_narrow_bar_drops_menus_first_then_tray_icons() {
+        // Apple, the app, 8 menus | 10 tray icons, Wi-Fi, volume, search, Control Center, clock
+        let mut kinds = vec![Kind::Logo, Kind::App];
+        kinds.extend((0..8).map(Kind::Menu));
+        let leading = kinds.len();
+        kinds.extend((0..10).map(Kind::Item));
+        kinds.extend([Kind::Network, Kind::Volume, Kind::Search, Kind::Control, Kind::Clock]);
+        let ink = |kind: &Kind| match kind {
+            Kind::App => 90.0,
+            Kind::Menu(_) => 45.0,
+            Kind::Clock => 150.0,
+            _ => 18.0,
+        };
+        let inks: Vec<f32> = kinds.iter().map(ink).collect();
+        assert!(!crowded(&inks, leading, 3440.0, 1.0), "an ultrawide screen holds everything");
+        assert!(crowded(&inks, leading, 1024.0, 1.0), "a 4:3 screen does not");
+
+        // give way until it fits, as `refresh` does
+        let (mut kinds, mut leading) = (kinds, leading);
+        while crowded(&kinds.iter().map(ink).collect::<Vec<_>>(), leading, 1024.0, 1.0) {
+            let index = give_way(&kinds, leading).expect("something can give way");
+            if index < leading {
+                leading -= 1;
+            }
+            kinds.remove(index);
+        }
+        assert!(matches!(kinds[0], Kind::Logo) && matches!(kinds[1], Kind::App), "Apple and the app stay");
+        assert!(kinds.iter().any(|kind| matches!(kind, Kind::Menu(0))), "the first menus stay");
+        assert!(!kinds.iter().any(|kind| matches!(kind, Kind::Menu(7))), "the last menu went");
+        assert!(kinds.ends_with(&[Kind::Network, Kind::Volume, Kind::Search, Kind::Control, Kind::Clock]), "system items stay");
+    }
+
+    #[test]
+    fn tray_icons_give_way_only_when_no_menu_is_left() {
+        let kinds = [Kind::Logo, Kind::App, Kind::Item(0), Kind::Item(1), Kind::Clock];
+        assert_eq!(give_way(&kinds, 2), Some(2), "the leftmost tray icon");
+        let kinds = [Kind::Logo, Kind::App, Kind::Menu(0), Kind::Item(0), Kind::Clock];
+        assert_eq!(give_way(&kinds, 3), Some(2), "a menu before any tray icon");
+        assert_eq!(give_way(&[Kind::Logo, Kind::App, Kind::Clock], 2), None);
+    }
 
     #[test]
     fn the_bar_lands_where_the_template_puts_it() {

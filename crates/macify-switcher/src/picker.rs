@@ -80,7 +80,8 @@ impl Picker {
             let below = 10.0 * dpi;
             let (width, height) = ((cards.strip.width + 2.0 * margin).ceil(), (cards.strip.height + margin + below).ceil());
             let left = ((anchor.x as f32 - width / 2.0).round() as i32).clamp(0, (screen_w - width).max(0.0) as i32);
-            let top = (anchor.y as f32 - height).round() as i32;
+            // many windows on a short screen: the frame (inside the transparent margin) stops under the menu bar
+            let top = ((anchor.y as f32 - height).round() as i32).max(macify_winshell::shell::taken_top() - margin as i32);
             let area = RECT { left, top, right: left + width as i32, bottom: top + height as i32 };
             SetWindowPos(hwnd, Some(HWND_TOPMOST), area.left, area.top, width as i32, height as i32, SWP_NOACTIVATE)?;
             let canvas = gfx.canvas(hwnd, width as u32, height as u32)?;

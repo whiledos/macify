@@ -9,6 +9,7 @@
 mod center;
 mod commands;
 mod finder;
+mod place;
 mod sound;
 mod spotlight;
 mod system;

@@ -222,8 +222,10 @@ struct App {
     /// A fullscreen program found by looking (not told by the shell): when we last looked, and whether we hid for it.
     fullscreen_check: Instant,
     fullscreen_polled: bool,
-    /// The maximized window last maximized anew because it overlapped a strip, and when.
-    refitted: Option<(HWND, Instant)>,
+    /// Maximized windows fitted again because they reached under a strip: (window, what was tried last, when).
+    refitted: Vec<(isize, Fix, Instant)>,
+    /// Windows that sat with their title bar under the menu bar when Macify started have been moved down.
+    placed: bool,
     last_volume: Option<(f32, bool)>,
     switcher_timer: usize,
     cycle: Option<(Vec<isize>, usize)>,
@@ -283,7 +285,8 @@ impl App {
             pending_power: Vec::new(),
             fullscreen_check: Instant::now(),
             fullscreen_polled: false,
-            refitted: None,
+            refitted: Vec::new(),
+            placed: false,
             last_volume: None,
             switcher_timer: 0,
             cycle: None,
@@ -973,6 +976,46 @@ impl App {
         }
     }
 
+    /// Keep other programs' windows clear of the bar and the dock once the work area has both strips:
+    /// at start every window whose title bar is under the bar comes down once, and every maximized window that
+    /// reaches under a strip (it was maximized while the strips were missing, e.g. before Macify started) is
+    /// fitted to the work area again — not only the one in front.
+    fn keep_windows_clear(&mut self) {
+        if !shell::strips_in_place() {
+            return;
+        }
+        if !self.placed {
+            self.placed = true;
+            for win in &self.wins {
+                keep_below_bar(win.hwnd);
+            }
+        }
+        let mut seen = Vec::new();
+        for win in &self.wins {
+            let key = win.hwnd.0 as isize;
+            let known = self.refitted.iter().position(|(window, _, _)| *window == key);
+            if !reaches_under_strip(win.hwnd) {
+                // fitted (or never needed it): the next loss of a strip starts afresh
+                if let Some(index) = known {
+                    self.refitted.remove(index);
+                }
+                continue;
+            }
+            seen.push(key);
+            let fix = next_fix(known.map(|index| (self.refitted[index].1, self.refitted[index].2.elapsed())));
+            match fix {
+                Fix::Move => move_maximized(win.hwnd),
+                Fix::Remaximize => remaximize(win.hwnd),
+                Fix::Wait => continue,
+            }
+            match known {
+                Some(index) => self.refitted[index] = (key, fix, Instant::now()),
+                None => self.refitted.push((key, fix, Instant::now())),
+            }
+        }
+        self.refitted.retain(|(window, _, _)| seen.contains(window));
+    }
+
     fn tick(&mut self, dt: f32) -> Result<bool> {
         self.corners_tick();
         if self.tile_window.is_some() {
@@ -1009,17 +1052,7 @@ impl App {
             // look here; when a strip is lost another thread puts it back (the shell can be slow to answer).
             if !self.fullscreen {
                 shell::check_work_area();
-                // the window in front, maximized under a strip: not more than once in 5 s per window
-                let front = unsafe { GetForegroundWindow() };
-                if self.refitted.is_none_or(|(window, when)| window != front || when.elapsed() >= Duration::from_secs(5))
-                    && unsafe { IsZoomed(front) }.as_bool()
-                {
-                    let work = shell::work_area();
-                    let wanted_top = shell::taken_top();
-                    if work.top >= wanted_top && refit_maximized(front) {
-                        self.refitted = Some((front, Instant::now()));
-                    }
-                }
+                self.keep_windows_clear();
             }
             // Macify's own fullscreen window (Mission Control) is no game: the shell reports it as one too
             let covering = !own_window_in_front() && (busy() || foreground_covers_monitor());
@@ -1293,6 +1326,11 @@ impl App {
             WM_SETTINGCHANGE if hwnd == self.bar.hwnd && wparam.0 as u32 == SPI_SETWORKAREA.0 => {
                 self.refit();
                 shell::check_work_area();
+                if !self.fullscreen {
+                    // the strips are back (Macify just started, Explorer reset them, a game left): windows that were
+                    // maximized meanwhile end at the bar and the dock again
+                    self.keep_windows_clear();
+                }
                 Reply::Done(0)
             }
             WM_TIMER if hwnd == self.dock.hwnd && wparam.0 == dock::AUTOHIDE_TIMER => {
@@ -1552,13 +1590,46 @@ impl App {
     }
 }
 
-/// A maximized window that was sized while the work area was wrong (the bar's or the dock's strip lost for a
-/// moment) keeps that size when the area is put right again. Such a window is maximized anew: restore, then
-/// maximize, posted as messages so a window that does not answer cannot stall the frame loop.
-fn refit_maximized(window: HWND) -> bool {
+/// What was done about a maximized window that reached under a strip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fix {
+    /// Moved and sized onto the work area, still maximized: nothing on screen blinks.
+    Move,
+    /// Restored and maximized again: the window blinks once, so only when moving it did not help.
+    Remaximize,
+    /// Neither helped: the window is left alone for a while (it used to blink every 5 s).
+    Wait,
+}
+
+/// After how long a window that still reaches under a strip may be tried again from the start.
+const REFIT_PAUSE: Duration = Duration::from_secs(600);
+
+/// The next thing to try on a maximized window that reaches under a strip, given the last try and how long ago.
+fn next_fix(before: Option<(Fix, Duration)>) -> Fix {
+    match before {
+        None => Fix::Move,
+        Some((_, ago)) if ago >= REFIT_PAUSE => Fix::Move,
+        Some((Fix::Move, ago)) if ago >= Duration::from_secs(1) => Fix::Remaximize,
+        Some((Fix::Move, _)) => Fix::Wait,
+        Some(_) => Fix::Wait,
+    }
+}
+
+/// The visible frame of a window (without the invisible resize border), if DWM knows it.
+fn visible_frame(window: HWND) -> Option<RECT> {
     use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+    let mut seen = RECT::default();
+    unsafe { DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &mut seen as *mut _ as _, size_of::<RECT>() as u32) }
+        .ok()
+        .map(|_| seen)
+}
+
+/// Whether a maximized window of another program on the main screen reaches above or below the work area: it was
+/// sized while the bar's or the dock's strip was missing (before Macify started, or while Explorer had reset the
+/// work area), and Windows does not size maximized windows again when the area is put right.
+fn reaches_under_strip(window: HWND) -> bool {
     unsafe {
-        if !IsZoomed(window).as_bool() || IsIconic(window).as_bool() {
+        if !IsZoomed(window).as_bool() || IsIconic(window).as_bool() || !IsWindowVisible(window).as_bool() {
             return false;
         }
         let mut owner = 0;
@@ -1566,19 +1637,46 @@ fn refit_maximized(window: HWND) -> bool {
         if owner == std::process::id() {
             return false;
         }
-        let mut seen = RECT::default();
-        if DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &mut seen as *mut _ as _, size_of::<RECT>() as u32).is_err() {
+        let Some(seen) = visible_frame(window) else { return false };
+        let screen = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        // a borderless window over the whole screen is a game in "windowed fullscreen", even when it is behind
+        let style = GetWindowLongW(window, GWL_STYLE) as u32;
+        let covers = seen.left <= 0 && seen.top <= 0 && seen.right >= screen.0 && seen.bottom >= screen.1;
+        if covers && style & WS_CAPTION.0 != WS_CAPTION.0 {
             return false;
         }
-        let work = shell::work_area();
-        let screen = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-        let on_main_screen = seen.left < screen.0 && seen.right > 0 && seen.top < screen.1 && seen.bottom > 0 && seen.top >= -1;
-        if on_main_screen && (seen.top < work.top - 1 || seen.bottom > work.bottom + 1) {
-            let _ = PostMessageW(Some(window), WM_SYSCOMMAND, WPARAM(SC_RESTORE as usize), LPARAM(0));
-            let _ = PostMessageW(Some(window), WM_SYSCOMMAND, WPARAM(SC_MAXIMIZE as usize), LPARAM(0));
-            return true;
+        overlaps_strip(seen, shell::work_area(), screen)
+    }
+}
+
+/// Whether a visible frame on the main screen reaches past the top or the bottom of the work area.
+fn overlaps_strip(seen: RECT, work: RECT, screen: (i32, i32)) -> bool {
+    let on_main_screen = seen.left < screen.0 && seen.right > 0 && seen.top < screen.1 && seen.bottom > 0 && seen.top >= -1;
+    on_main_screen && (seen.top < work.top - 1 || seen.bottom > work.bottom + 1)
+}
+
+/// Fit a maximized window onto the work area, keeping it maximized, without waiting for it to answer.
+fn move_maximized(window: HWND) {
+    let Some(seen) = visible_frame(window) else { return };
+    let work = shell::work_area();
+    let rect = |r: RECT| SRect::new(r.left, r.top, r.right, r.bottom);
+    unsafe {
+        let mut outer = RECT::default();
+        if GetWindowRect(window, &mut outer).is_err() {
+            return;
         }
-        false
+        let fitted = geo::compensate_frame(rect(work), rect(outer), rect(seen));
+        let flags = SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+        let _ = SetWindowPos(window, None, fitted.left, fitted.top, fitted.width(), fitted.height(), flags);
+    }
+}
+
+/// Maximize a window anew: restore, then maximize, posted as messages so a window that does not answer cannot
+/// stall the frame loop.
+fn remaximize(window: HWND) {
+    unsafe {
+        let _ = PostMessageW(Some(window), WM_SYSCOMMAND, WPARAM(SC_RESTORE as usize), LPARAM(0));
+        let _ = PostMessageW(Some(window), WM_SYSCOMMAND, WPARAM(SC_MAXIMIZE as usize), LPARAM(0));
     }
 }
 
@@ -1966,5 +2064,27 @@ mod tests {
         assert!(!under_bar(at(100, -300, 900, 100), 28, screen), "above the screen: another monitor, or on purpose");
         assert!(!under_bar(at(2000, 0, 2800, 600), 28, screen), "on the monitor to the right");
         assert!(!under_bar(at(0, 0, 1920, 1200), 28, screen), "taller than the screen: not ours to move");
+    }
+
+    #[test]
+    fn a_maximized_window_reaching_under_a_strip_is_noticed() {
+        let screen = (1280, 1024);
+        let work = at(0, 37, 1280, 926);
+        assert!(overlaps_strip(at(0, 0, 1280, 1024), work, screen), "maximized before the strips were there");
+        assert!(overlaps_strip(at(0, 37, 1280, 1024), work, screen), "under the dock only");
+        assert!(!overlaps_strip(work, work, screen), "fitted");
+        assert!(!overlaps_strip(at(0, 38, 1280, 925), work, screen), "a pixel off is no overlap");
+        assert!(!overlaps_strip(at(1280, 0, 2560, 1024), work, screen), "on the monitor to the right");
+        assert!(!overlaps_strip(at(0, -1024, 1280, 0), work, screen), "on the monitor above");
+    }
+
+    #[test]
+    fn a_stubborn_window_is_moved_then_remaximized_then_left_alone() {
+        let second = Duration::from_secs(1);
+        assert_eq!(next_fix(None), Fix::Move, "first a move, which does not blink");
+        assert_eq!(next_fix(Some((Fix::Move, Duration::from_millis(500)))), Fix::Wait, "the move gets a moment to land");
+        assert_eq!(next_fix(Some((Fix::Move, second))), Fix::Remaximize, "the move did not help");
+        assert_eq!(next_fix(Some((Fix::Remaximize, second * 5))), Fix::Wait, "no blinking every few seconds");
+        assert_eq!(next_fix(Some((Fix::Remaximize, REFIT_PAUSE))), Fix::Move, "tried again after a long pause");
     }
 }

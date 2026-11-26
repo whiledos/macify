@@ -71,9 +71,11 @@ pub fn open(app: &AppHandle, path: Option<String>) {
         if let Some(path) = path {
             START.lock().unwrap().get_or_insert_with(HashMap::new).insert(label.clone(), path);
         }
+        let (width, height, x, y) = crate::place::in_work_area(1060.0, 680.0);
         let built = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("finder/index.html".into()))
             .title("Finder")
-            .inner_size(1060.0, 680.0)
+            .inner_size(width, height)
+            .position(x, y)
             .min_inner_size(640.0, 400.0)
             .transparent(true)
             .decorations(false)
@@ -81,7 +83,6 @@ pub fn open(app: &AppHandle, path: Option<String>) {
             // Items are dragged inside the page (HTML5 drag and drop), which Tauri's own file-drop
             // handler would otherwise swallow on Windows.
             .disable_drag_drop_handler()
-            .center()
             .build();
         match built {
             Ok(window) => {

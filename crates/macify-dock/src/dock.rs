@@ -244,6 +244,18 @@ pub struct Dock {
     peek: Option<String>,
     /// The window picker is open over an icon: the dock stays magnified (and shown) while the pointer is on it.
     held: bool,
+    /// How far the dock is shrunk to fit the screen (1 = the size the user chose); see `fit_factor`.
+    fit: f32,
+}
+
+/// The margin the Dock keeps from each side of the screen when it has to shrink, in points.
+const SIDE: f32 = 10.0;
+
+/// How much the dock shrinks so that it fits the screen, as macOS's Dock does: 1 when it fits, less on a narrow
+/// screen (a 4:3 or 5:4 monitor with many apps open). `natural` is its width at the chosen size, `room` the width
+/// it may take.
+fn fit_factor(natural: f32, room: f32) -> f32 {
+    if natural <= room || natural <= 0.0 || room <= 0.0 { 1.0 } else { (room / natural).max(0.25) }
 }
 
 fn approach(value: &mut f32, target: f32, rate: f32, dt: f32) -> bool {
@@ -431,6 +443,7 @@ impl Dock {
                 poof: None,
                 peek: None,
                 held: false,
+                fit: 1.0,
             };
             if preferences.autohide && SetTimer(Some(hwnd), AUTOHIDE_TIMER, 60, None) == 0 {
                 return Err(Error::from_thread());
@@ -484,6 +497,18 @@ impl Dock {
         } else {
             shell::reserve_later(self.hwnd, ABE_BOTTOM, self.reserved(), macify_winshell::msg::WM_APPBAR);
         }
+    }
+
+    /// Pixels per point of the dock's drawing: the screen's scale, the chosen size, and the shrink to fit.
+    fn scale(&self) -> f32 {
+        self.dpi * self.size * self.fit
+    }
+
+    /// Shrink the dock when its icons at the chosen size would run past the screen's edges.
+    fn update_fit(&mut self) {
+        let s = self.dpi * self.size;
+        let natural = self.items.iter().map(|item| item.span(self.settings.spacing) * s).sum::<f32>() + 2.0 * EDGE * s;
+        self.fit = fit_factor(natural, self.canvas.width as f32 - 2.0 * SIDE * self.dpi);
     }
 
     fn magnify(&self) -> f32 {
@@ -578,7 +603,7 @@ impl Dock {
     pub fn peek_target(&mut self) -> Option<Peek> {
         if let Some(index) = self.peekable() {
             let item = &self.items[index];
-            let s = self.dpi * self.size;
+            let s = self.scale();
             let floor = self.canvas.height as f32 - (FLOAT + REST) * s;
             let top = item.drawn.map_or(self.area.top + (floor - ICON * s * item.scale) as i32, |drawn| drawn.top);
             return Some(Peek {
@@ -838,7 +863,7 @@ impl Dock {
             approach(&mut self.hide, slide_target, 9.0, dt)
         };
         if sliding {
-            let offset = self.hide * ((FLOAT * 2.0 + PILL + 10.0) * self.dpi * self.size);
+            let offset = self.hide * ((FLOAT * 2.0 + PILL + 10.0) * self.scale());
             self.canvas.set_presentation(gfx, 1.0, Vector2::new(0.0, offset), Vector2::new(0.0, 0.0), 1.0)?;
             if (self.hide >= 0.999) != self.region_hidden {
                 self.region_hidden = self.hide >= 0.999;
@@ -894,7 +919,7 @@ impl Dock {
     }
 
     fn arrange(&mut self) -> (f32, f32) {
-        let s = self.dpi * self.size;
+        let s = self.scale();
         let rest: f32 = self.items.iter().map(|item| item.span(self.settings.spacing) * s).sum();
         let start = (self.canvas.width as f32 - rest) / 2.0;
         // macOS 27's fisheye (fisheye.rs): the pointer, clamped to the bar, is the fish centre; every tile
@@ -920,7 +945,7 @@ impl Dock {
     }
 
     fn clip(&mut self) {
-        let s = self.dpi * self.size;
+        let s = self.scale();
         let (left, width) = self.pill;
         let height = self.canvas.height as i32;
         let lifted = self.zoom > 0.0 || self.drag.is_some() || self.reorder.is_some() || self.poof.is_some()
@@ -973,7 +998,8 @@ impl Dock {
     }
 
     fn draw(&mut self, gfx: &Gfx, capture: &Capture) -> Result<()> {
-        let (dpi, s) = (self.dpi, self.dpi * self.size);
+        self.update_fit();
+        let (dpi, s) = (self.dpi, self.scale());
         let (width, height) = (self.canvas.width as f32, self.canvas.height as f32);
         let floor = height - (FLOAT + REST) * s;
         let (left, span) = self.arrange();
@@ -1153,7 +1179,7 @@ impl Dock {
         if unsafe { GetCursorPos(&mut at) }.is_err() {
             return;
         }
-        let s = self.dpi * self.size;
+        let s = self.scale();
         let touching_edge = at.y >= self.area.bottom - 1;
         let top = self.area.bottom - ((FLOAT * 2.0 + PILL + ICON * (self.magnify() - 1.0)) * s) as i32;
         let (left, width) = self.pill;
@@ -1179,7 +1205,7 @@ impl Dock {
         self.hover = true;
         self.cursor = x;
         self.tagged = None; // indexes shift while icons trade places
-        let s = self.dpi * self.size;
+        let s = self.scale();
         let Some((id, grab)) = self.reorder.as_ref().map(|held| (held.id.clone(), held.grab)) else { return };
         let top = self.canvas.height as f32 - (FLOAT * 2.0 + PILL) * s;
         if let Some(held) = &mut self.reorder {
@@ -1232,7 +1258,7 @@ impl Dock {
     }
 
     fn menu(&self, index: Option<usize>) -> Menu {
-        let s = self.dpi * self.size;
+        let s = self.scale();
         let mut entries = Vec::new();
         let mut x = self.cursor;
         let mut lift = PILL * s;
@@ -1307,7 +1333,7 @@ impl Dock {
     }
 
     pub fn message(&mut self, gfx: &Gfx, msg: u32, lparam: LPARAM) -> Result<Reply> {
-        let s = self.dpi * self.size;
+        let s = self.scale();
         let x = (lparam.0 & 0xFFFF) as i16 as f32;
         let y = (lparam.0 >> 16 & 0xFFFF) as i16 as f32;
         let over = if self.hover { self.hit(x) } else { None };
@@ -1455,7 +1481,18 @@ mod tests {
 
 #[cfg(test)]
 mod arrangement_tests {
-    use super::{slot_for, updated_recents};
+    use super::{fit_factor, slot_for, updated_recents};
+
+    #[test]
+    fn the_dock_shrinks_only_when_it_does_not_fit() {
+        assert_eq!(fit_factor(1000.0, 3420.0), 1.0, "an ultrawide screen: the chosen size");
+        assert_eq!(fit_factor(1004.0, 1004.0), 1.0, "exactly fits");
+        // 18 icons of 68 px on a 1024 px (4:3) screen
+        let shrunk = fit_factor(18.0 * 68.0 + 24.0, 1004.0);
+        assert!(shrunk < 1.0 && (18.0 * 68.0 + 24.0) * shrunk <= 1004.0 + 1e-3, "fits the screen: {shrunk}");
+        assert_eq!(fit_factor(100_000.0, 1000.0), 0.25, "never smaller than a quarter");
+        assert_eq!(fit_factor(500.0, 0.0), 1.0, "no room known: left as it is");
+    }
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
