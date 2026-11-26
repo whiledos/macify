@@ -19,6 +19,9 @@ pub struct Note {
     pub app: String,
     pub title: String,
     pub body: String,
+    /// The app's icon, found by whoever queued the note (asking the shell for it on the thread that shows banners
+    /// froze the Dock for up to a fifth of a second at every notification).
+    pub icon: Option<macify_winshell::apps::Pixels>,
 }
 
 static QUEUE: Mutex<Vec<Note>> = Mutex::new(Vec::new());
@@ -106,8 +109,8 @@ mod tests {
 
     #[test]
     fn the_queue_hands_over_everything_once() {
-        push(Note { app: String::new(), title: "one".into(), body: String::new() });
-        push(Note { app: String::new(), title: "two".into(), body: String::new() });
+        push(Note { app: String::new(), title: "one".into(), body: String::new(), icon: None });
+        push(Note { app: String::new(), title: "two".into(), body: String::new(), icon: None });
         let got = drain();
         assert!(got.iter().any(|n| n.title == "one") && got.iter().any(|n| n.title == "two"));
         assert!(drain().iter().all(|n| n.title != "one" && n.title != "two"));

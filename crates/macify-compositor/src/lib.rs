@@ -6,7 +6,7 @@
 //! (a change is posted to this thread as a thread message).
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     os::windows::process::CommandExt,
     panic::AssertUnwindSafe,
     process::Command,
@@ -86,10 +86,25 @@ const WM_NOTE: u32 = WM_APP + 50;
 /// Show a notification banner (from any thread). `app` is what the icon is taken from (a path or
 /// `shell:AppsFolder\...`); empty means Macify itself.
 pub fn notify(app: &str, title: &str, body: &str) {
-    macify_notify::push(macify_notify::Note { app: app.to_owned(), title: macify_notify::tidy(title, 80), body: macify_notify::tidy(body, 160) });
-    let thread = COMPOSITOR_THREAD.load(Ordering::Acquire);
-    if thread != 0 {
-        let _ = unsafe { PostThreadMessageW(thread, WM_NOTE, WPARAM(0), LPARAM(0)) };
+    let (app, title, body) = (app.to_owned(), macify_notify::tidy(title, 80), macify_notify::tidy(body, 160));
+    // the icon is found off the compositor thread (the shell can take a while), then the banner is queued
+    let queue = move || {
+        let icon = if app.is_empty() {
+            std::env::current_exe().ok().and_then(|exe| apps::icon(&exe.to_string_lossy()))
+        } else {
+            apps::icon(&app)
+        };
+        macify_notify::push(macify_notify::Note { app, title, body, icon });
+        let thread = COMPOSITOR_THREAD.load(Ordering::Acquire);
+        if thread != 0 {
+            let _ = unsafe { PostThreadMessageW(thread, WM_NOTE, WPARAM(0), LPARAM(0)) };
+        }
+    };
+    if let Err(error) = thread::Builder::new().name("macify-note".into()).spawn(move || {
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        queue();
+    }) {
+        log::error(format!("could not queue a notification: {error}"));
     }
 }
 
@@ -584,12 +599,8 @@ impl App {
             {
                 oldest.dismiss();
             }
-            let icon = if note.app.is_empty() {
-                std::env::current_exe().ok().and_then(|exe| apps::icon(&exe.to_string_lossy()))
-            } else {
-                apps::icon(&note.app)
-            };
-            let top = 49.0 * shell::scale() + self.banners.iter().filter(|banner| !banner.leaving()).map(Banner::slot).sum::<f32>();
+            let icon = note.icon.clone();
+            let top =49.0 * shell::scale() + self.banners.iter().filter(|banner| !banner.leaving()).map(Banner::slot).sum::<f32>();
             match Banner::new(&self.gfx, &note, icon.as_ref(), top) {
                 Ok(banner) => {
                     macify_notify::sound::play(macify_notify::sound::Sound::Ding);
@@ -1844,10 +1855,23 @@ fn busy() -> bool {
     unsafe { SHQueryUserNotificationState() }.is_ok_and(|state| state == QUNS_BUSY || state == QUNS_RUNNING_D3D_FULL_SCREEN)
 }
 
+/// Something failed on the compositor thread: everything is built again. Two failures within 5 s used to end Macify
+/// with an error box, which a graphics driver reset (waking from sleep, a driver update) easily caused: the first
+/// rebuild could still meet the resetting GPU. Now it gives up only after many failures in a short time.
 fn recover(error: Error) {
-    thread_local!(static LAST: Cell<Option<Instant>> = const { Cell::new(None) });
-    if LAST.replace(Some(Instant::now())).is_some_and(|last| last.elapsed() < Duration::from_secs(5)) {
+    thread_local!(static RECENT: RefCell<Vec<Instant>> = const { RefCell::new(Vec::new()) });
+    let failures = RECENT.with_borrow_mut(|recent| {
+        recent.retain(|when| when.elapsed() < Duration::from_secs(30));
+        recent.push(Instant::now());
+        recent.len()
+    });
+    log::error(format!("compositor error ({failures} in 30 s), rebuilding: {error}"));
+    if failures > 6 {
         panic!("{error}");
+    }
+    // give a resetting device a moment, longer each time
+    if failures > 1 {
+        std::thread::sleep(Duration::from_millis(250 * failures as u64));
     }
     let _ = unsafe { PostMessageW(None, WM_REBUILD, WPARAM(0), LPARAM(0)) };
 }

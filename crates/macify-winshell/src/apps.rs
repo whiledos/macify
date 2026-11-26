@@ -94,6 +94,7 @@ pub struct Win {
     pub app: String,
 }
 
+#[derive(Clone, Debug, PartialEq)]
 pub struct Pixels {
     pub width: u32,
     pub height: u32,

@@ -231,7 +231,8 @@ fn run() {
                         suppress(app);
                     }
                     let icon = toast.app.as_deref().map(|app| format!("shell:AppsFolder\\{app}")).unwrap_or_default();
-                    push(Note { app: icon, title: tidy(&toast.title, 60), body: tidy(&toast.body, 160) });
+                    let pixels = macify_winshell::apps::icon(&icon);
+                    push(Note { app: icon, title: tidy(&toast.title, 60), body: tidy(&toast.body, 160), icon: pixels });
                     let _ = toast.id;
                 }
             }
