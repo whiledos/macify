@@ -15,7 +15,7 @@
   <a href="#install">Install</a> ·
   <a href="#keyboard">Keyboard</a> ·
   <a href="#build">Build</a> ·
-  <a href="CREDITS.md">Credits</a>
+  <a href="https://git.whiledo.xyz/whileAI/macify/src/branch/main/CREDITS.md">Credits</a>
 </p>
 
 ---
