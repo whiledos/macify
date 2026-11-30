@@ -3,6 +3,7 @@
 //! See PLAN.md section 2.4 (settings) and 2.5 (system safety).
 
 pub mod autostart;
+pub mod diagnostics;
 pub mod guard;
 pub mod instance;
 pub mod legacy;
