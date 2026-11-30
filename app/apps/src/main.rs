@@ -4,6 +4,8 @@
 
 #![windows_subsystem = "windows"]
 
+mod demo;
+
 use macify_core::log;
 use macify_ipc::{AppId, Client, Role, args::Args};
 use windows::{Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID, core::HSTRING};
@@ -22,6 +24,11 @@ fn app_of(args: &Args) -> Result<AppId, String> {
 
 fn main() {
     std::panic::set_hook(Box::new(|info| fail(format!("panic: {info}"))));
+    let mut words = std::env::args().skip(1);
+    if words.next().as_deref() == Some("--demo") {
+        demo::run(words.next().as_deref().unwrap_or("prototype")).unwrap_or_else(|error| fail(error));
+        return;
+    }
     let args = Args::from_env().unwrap_or_else(|error| fail(error));
     let app = app_of(&args).unwrap_or_else(|error| fail(error));
     // before any window: Windows groups the windows and the shortcut by this

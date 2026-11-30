@@ -61,7 +61,7 @@ export const uk = {
   "Reset Dynamic Island Settings…": "Скинути налаштування Dynamic Island…", "Reset all Dynamic Island settings to their defaults?": "Скинути всі налаштування Dynamic Island?",
   "Accessibility": "Універсальний доступ", "Reduce Motion": "Зменшити рух", "Dock and menus skip their spring animations.": "Dock і меню без пружинних анімацій.",
   "Reduce Transparency": "Зменшити прозорість", "Glass becomes a matte fill.": "Скло стає матовою заливкою.",
-  "Increase Contrast": "Підвищити контраст", "Glass gets an outline and a stronger tint.": "Скло отримує контур і сильніший відтінок.",
+  "Increase Contrast": "Підвищити контраст", "Show Borders": "Показувати межі", "Outline translucent surfaces and controls in Macify's windows.": "Обводити напівпрозорі поверхні та елементи у вікнах Macify.", "Glass gets an outline and a stronger tint.": "Скло отримує контур і сильніший відтінок.",
   "About": "Про програму",
   "Search": "Пошук", "Cancel": "Скасувати", "Reset": "Скинути", "Version": "Версія", "About This PC": "Про цей комп’ютер",
   "Device": "Пристрій", "System": "Система", "Processor": "Процесор", "Graphics": "Графіка", "Memory": "Пам’ять", "Uptime": "Час роботи",

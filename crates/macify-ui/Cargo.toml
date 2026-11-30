@@ -1,0 +1,22 @@
+[package]
+name = "macify-ui"
+description = "Macify's native UI engine: windows, layout, controls, text, accessibility and animations on Direct2D"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+# No doctests here, and a doctest run needs rustdoc.exe, which not every setup has.
+doctest = false
+
+[dependencies]
+macify-core.workspace = true
+macify-glass.workspace = true
+macify-winshell.workspace = true
+windows.workspace = true
+windows-core.workspace = true
+windows-numerics.workspace = true
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }

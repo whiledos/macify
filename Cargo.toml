@@ -4,6 +4,7 @@ members = [
     "crates/macify-core",
     "crates/macify-ipc",
     "crates/macify-store",
+    "crates/macify-ui",
     "crates/macify-winshell",
     "crates/macify-glass",
     "crates/macify-dock",
@@ -32,6 +33,7 @@ publish = false
 macify-core = { path = "crates/macify-core" }
 macify-ipc = { path = "crates/macify-ipc" }
 macify-store = { path = "crates/macify-store" }
+macify-ui = { path = "crates/macify-ui" }
 macify-winshell = { path = "crates/macify-winshell" }
 macify-glass = { path = "crates/macify-glass" }
 macify-dock = { path = "crates/macify-dock" }
@@ -96,6 +98,7 @@ features = [
     "Win32_System_Variant",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
+    "Win32_System_Ole",
     "Win32_System_Performance",
     "Win32_System_Pipes",
     "Win32_System_Power",
@@ -112,6 +115,7 @@ features = [
     "Win32_UI_Controls",
     "Win32_UI_HiDpi",
     "Win32_UI_Input",
+    "Win32_UI_Input_Ime",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",

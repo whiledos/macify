@@ -1887,6 +1887,7 @@ version = "2.0.0-alpha.1"
 dependencies = [
  "macify-core",
  "macify-ipc",
+ "macify-ui",
  "windows 0.62.2",
 ]
 
@@ -2063,6 +2064,19 @@ dependencies = [
  "macify-glass",
  "macify-winshell",
  "windows 0.62.2",
+ "windows-numerics",
+]
+
+[[package]]
+name = "macify-ui"
+version = "2.0.0-alpha.1"
+dependencies = [
+ "image",
+ "macify-core",
+ "macify-glass",
+ "macify-winshell",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
  "windows-numerics",
 ]
 

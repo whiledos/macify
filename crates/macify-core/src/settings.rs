@@ -155,6 +155,8 @@ pub struct AccessibilitySettings {
     pub reduce_transparency: bool,
     /// Glass gets an outline and a stronger tint.
     pub increase_contrast: bool,
+    /// Outline translucent surfaces and controls in Macify's windows (macOS 27 "Show Borders").
+    pub show_borders: bool,
 }
 
 /// What a hot corner does.

@@ -41,7 +41,8 @@
         { "rows": [
           {"label": "Reduce Motion", "help": "Dock and menus skip their spring animations.", "path": "dock.reducedMotion", "control": "toggle", "keywords": "animation"},
           {"label": "Reduce Transparency", "help": "Glass becomes a matte fill.", "path": "accessibility.reduceTransparency", "control": "toggle", "keywords": "glass blur"},
-          {"label": "Increase Contrast", "help": "Glass gets an outline and a stronger tint.", "path": "accessibility.increaseContrast", "control": "toggle", "keywords": "outline"}
+          {"label": "Increase Contrast", "help": "Glass gets an outline and a stronger tint.", "path": "accessibility.increaseContrast", "control": "toggle", "keywords": "outline"},
+          {"label": "Show Borders", "help": "Outline translucent surfaces and controls in Macify's windows.", "path": "accessibility.showBorders", "control": "toggle", "keywords": "outline border edges"}
         ] }
       ]
     },

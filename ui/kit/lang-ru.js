@@ -61,7 +61,7 @@ export const ru = {
   "Reset Dynamic Island Settings…": "Сбросить настройки Dynamic Island…", "Reset all Dynamic Island settings to their defaults?": "Сбросить все настройки Dynamic Island?",
   "Accessibility": "Универсальный доступ", "Reduce Motion": "Уменьшить движение", "Dock and menus skip their spring animations.": "Dock и меню без пружинных анимаций.",
   "Reduce Transparency": "Уменьшить прозрачность", "Glass becomes a matte fill.": "Стекло становится матовой заливкой.",
-  "Increase Contrast": "Повысить контраст", "Glass gets an outline and a stronger tint.": "Стекло получает контур и более сильный оттенок.",
+  "Increase Contrast": "Повысить контраст", "Show Borders": "Показывать границы", "Outline translucent surfaces and controls in Macify's windows.": "Обводить полупрозрачные поверхности и элементы в окнах Macify.", "Glass gets an outline and a stronger tint.": "Стекло получает контур и более сильный оттенок.",
   "About": "О программе",
   // the Settings window
   "Search": "Поиск", "Cancel": "Отмена", "Reset": "Сбросить", "Version": "Версия", "About This PC": "Об этом компьютере",
