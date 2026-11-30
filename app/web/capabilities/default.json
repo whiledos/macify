@@ -1,7 +1,7 @@
 {
   "identifier": "default",
-  "description": "Event access for the island, the Glass Lab, Settings and the Finder windows",
-  "windows": ["island", "glass-lab", "settings", "finder", "finder-*", "spotlight", "center", "sound"],
+  "description": "Event access for the Glass Lab, Settings, Spotlight, the centers and the Finder windows",
+  "windows": ["glass-lab", "settings", "finder", "finder-*", "spotlight", "center", "sound"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",

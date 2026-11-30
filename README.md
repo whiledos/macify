@@ -20,6 +20,10 @@
 
 ---
 
+> **This is the `v2` branch**, the work towards Macify 2.0. It is not released and has no setup yet; what
+> [Releases](https://git.whiledo.xyz/whileAI/macify/releases) offer is 1.5. So far Macify is split into separate
+> processes (see [Build](#build)); the windows are still web pages and the new apps are not written yet.
+
 ## What you get
 
 | | |
@@ -90,28 +94,34 @@ From a command line, `macify.exe --restore` puts the system back after a crash.
 Rust (stable, MSVC) on Windows 11.
 
 ```bash
-cargo build --profile quick -p macify -p macify-guard
+cargo build --profile quick -p macify -p macify-island -p macify-web -p macify-apps -p macify-guard
 ```
 
-`scripts\build-run.bat` builds, updates the installed copy and starts it; `scripts\test-all.bat` runs the Rust and UI
-tests.
+`scripts\build-run.bat` builds every program and starts the new `macify.exe` from `target\quick` (the installed
+Macify is left alone); `scripts\test-all.bat` runs the Rust tests, a smoke test of the built programs and the UI tests.
+`cargo run --release -p macify-measure` measures what a running Macify uses.
 
-The setup (`target\release\bundle\nsis\Macify-X.X.exe`) needs the Tauri CLI:
+The 2.0 setup is not built yet. Setups of 1.5 are made on the `main` branch.
 
-```bash
-cargo install tauri-cli --version "^2" --locked
-```
+### Processes
 
-```bash
-powershell -File tools\build-installer.ps1 -Fonts <folder with SF-Pro-Text-*.otf>
-```
+| Program | What it does |
+|---|---|
+| `macify.exe` | The native shell: Dock, menu bar, menus, Control Center, banners, App Switcher, Mission Control, tray, Spotlight's shortcut, updates. It runs the others and restarts one that fails. |
+| `macify-island.exe` | The Dynamic Island, while it is switched on. |
+| `macify-web.exe` | Finder, Settings, Spotlight, Notification Center, Sound and the Glass Lab, still web pages; started when one is wanted, closed after two idle minutes. |
+| `macify-apps.exe` | One process per native app (none is written yet). |
+| `macify-guard.exe` | The watchdog that restores Windows if the shell dies. |
+
+They talk over a named pipe that only the current user can open; no network port is opened.
 
 ### Layout
 
 | Path | What is there |
 |---|---|
-| `app/src-tauri` | The program: the Tauri app, its windows (Settings, Spotlight, Finder, Notification Center) and the tray. |
-| `app/guard` | `macify-guard.exe`, the watchdog that restores Windows if Macify dies. |
+| `app/shell`, `app/island`, `app/web`, `app/apps`, `app/guard` | The programs above. |
+| `crates/macify-ipc` | The messages between them. |
+| `crates/macify-store` | Data: SQLite with migrations and backups, the copy of 1.5's settings, secrets. |
 | `crates/macify-compositor` | The native thread that owns every glass surface and the frame loop. |
 | `crates/macify-glass` | Liquid Glass: desktop capture, the glass shader, the look. |
 | `crates/macify-dock` | The Dock, its icons and the Genie effect. |
@@ -119,6 +129,7 @@ powershell -File tools\build-installer.ps1 -Fonts <folder with SF-Pro-Text-*.otf
 | `crates/macify-switcher` | The App Switcher, its keyboard hook, and the window cards the Dock shares. |
 | `crates/macify-spaces` | Mission Control, Hot Corners and tiling. |
 | `crates/macify-notify` | Banners, alerts and the volume overlay. |
-| `ui/` | The web UI of the Macify windows. |
+| `ui/` | The web pages of the island and of the windows in `macify-web.exe`. |
+| `tools/measure` | `macify-measure`. |
 
 See [CREDITS.md](CREDITS.md) for whose work Macify builds on.

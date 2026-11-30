@@ -1,13 +1,13 @@
 [package]
-name = "macify"
-description = "Macify: macOS Tahoe look for Windows 11"
+name = "macify-web"
+description = "Macify's windows that are still web pages: Finder, Settings, Spotlight, Notification Center and Sound"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "macify"
+name = "macify-web"
 path = "src/main.rs"
 
 [build-dependencies]
@@ -15,13 +15,11 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 macify-core.workspace = true
+macify-ipc.workspace = true
 macify-winshell.workspace = true
-macify-compositor.workspace = true
-macify-notify.workspace = true
 macify-files.workspace = true
 macify-spotlight.workspace = true
-macify-island.workspace = true
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri = { version = "2", features = ["image-png"] }
 serde.workspace = true
 serde_json.workspace = true
 windows.workspace = true

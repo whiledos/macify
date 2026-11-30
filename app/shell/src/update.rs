@@ -1,7 +1,8 @@
 //! Updates: a few seconds after every start Macify asks its release page for the newest version. When there is a
 //! newer one, an alert says what is new and offers to update; "Update" downloads the setup and runs it quietly
 //! (`/P /UPDATE /R`: a progress bar only, no new shortcuts, Macify started again afterwards). Nothing is shown when
-//! Macify is up to date or the page cannot be reached.
+//! Macify is up to date or the page cannot be reached. A stable Macify is never offered an alpha, beta or release
+//! candidate.
 
 use std::time::Duration;
 
@@ -104,11 +105,9 @@ fn install(version: &str, name: &str, url: &str) {
         macify_compositor::notify("", "The update could not be started", &format!("The setup is in {}.", folder.display()));
         return;
     }
-    // leave the way Quit does (the taskbar and the work area given back properly) before the setup replaces the
+    // leave the way Quit does (data saved, the taskbar and the work area given back) before the setup replaces the
     // files; it starts the new Macify when it is done
-    if let Some(app) = crate::APP.get() {
-        app.exit(0);
-    }
+    crate::tray::request_quit();
 }
 
 fn client() -> Result<HttpClient, String> {
@@ -135,10 +134,49 @@ fn download(url: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// Whether the release tag (`v1.1.3`) is a newer version than `current` (`1.1.2`).
+/// `1.5.0`, `v2.0.0-beta.2`: three numbers and how finished the build is.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Version {
+    numbers: [u64; 3],
+    /// alpha 0, beta 1, release candidate 2, release 3
+    stage: u8,
+    build: u64,
+}
+
+const RELEASE: u8 = 3;
+
+fn parse(text: &str) -> Option<Version> {
+    let text = text.trim().trim_start_matches(['v', 'V']);
+    let (core, pre) = match text.split_once('-') {
+        Some((core, pre)) => (core, Some(pre)),
+        None => (text, None),
+    };
+    let mut numbers = [0; 3];
+    for (index, part) in core.split('.').enumerate() {
+        *numbers.get_mut(index)? = part.parse().ok()?;
+    }
+    let (stage, build) = match pre {
+        None => (RELEASE, 0),
+        Some(pre) => {
+            let (name, build) = pre.split_once('.').unwrap_or((pre, "0"));
+            let stage = match name {
+                "alpha" => 0,
+                "beta" => 1,
+                "rc" => 2,
+                _ => return None,
+            };
+            (stage, build.parse().ok()?)
+        }
+    };
+    Some(Version { numbers, stage, build })
+}
+
+/// Whether the release tag is an update for the version `current`.
 fn newer(tag: &str, current: &str) -> bool {
-    let (tag, current) = (macify_winshell::apps::version_of(tag), macify_winshell::apps::version_of(current));
-    !tag.is_empty() && tag > current
+    match (parse(tag), parse(current)) {
+        (Some(tag), Some(current)) => tag > current && (tag.stage == RELEASE || current.stage != RELEASE),
+        _ => false,
+    }
 }
 
 /// A file name that cannot leave the update folder.
@@ -192,6 +230,21 @@ mod tests {
         assert!(!newer("v1.1.2", "1.1.2"), "the same version");
         assert!(!newer("v1.1.1", "1.1.2"), "an older one");
         assert!(!newer("latest", "1.1.2"), "a tag that is no version");
+        assert!(!newer("v1.2.3.4", "1.1.2"));
+    }
+
+    #[test]
+    fn prereleases_go_only_to_prerelease_users() {
+        assert!(!newer("v2.0.0-alpha.1", "1.5.0"), "a stable user is not offered an alpha");
+        assert!(newer("v2.0.0", "1.5.0"));
+        assert!(newer("v2.0.0-alpha.2", "2.0.0-alpha.1"));
+        assert!(newer("v2.0.0-beta.1", "2.0.0-alpha.9"));
+        assert!(newer("v2.0.0-rc.1", "2.0.0-beta.3"));
+        assert!(newer("v2.0.0", "2.0.0-rc.4"), "the release follows its candidates");
+        assert!(newer("v1.5.1", "1.5.0"));
+        assert!(!newer("v1.5.1", "2.0.0-alpha.1"), "an older release");
+        assert!(!newer("v2.0.0-alpha.1", "2.0.0-alpha.1"));
+        assert!(!newer("v2.0.0-nightly", "2.0.0-alpha.1"), "an unknown kind of build");
     }
 
     #[test]

@@ -26,7 +26,7 @@ pub struct Item {
 #[tauri::command]
 pub async fn center_history() -> Vec<Item> {
     tauri::async_runtime::spawn_blocking(|| {
-        macify_notify::history()
+        crate::link::notifications()
             .into_iter()
             .map(|entry| {
                 let app_name = if entry.app.is_empty() {
@@ -44,7 +44,7 @@ pub async fn center_history() -> Vec<Item> {
 
 #[tauri::command]
 pub fn center_clear() {
-    macify_notify::clear_history();
+    crate::link::clear_notifications();
 }
 
 fn notes_file() -> std::path::PathBuf {

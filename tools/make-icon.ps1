@@ -1,6 +1,6 @@
-# Generates the placeholder app icon (app/src-tauri/icons/icon.ico): a rounded tile in the
+# Generates the placeholder app icon (app/icons/icon.ico): a rounded tile in the
 # Macify accent colour with a dock capsule and an island capsule. Replace with real artwork later.
-param([string]$Out = (Join-Path $PSScriptRoot '..\app\src-tauri\icons\icon.ico'))
+param([string]$Out = (Join-Path $PSScriptRoot '..\app\icons\icon.ico'))
 
 Add-Type -AssemblyName System.Drawing
 

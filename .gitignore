@@ -17,9 +17,9 @@ ui/**/dist/
 *.bad
 .claude/
 
-app/src-tauri/binaries/
-# SF Pro fonts copied in by tools/build-installer.ps1 (Apple's, not redistributed from this repository)
-app/src-tauri/fonts/
+app/web/binaries/
+# SF Pro fonts copied in by tools/build-installer.ps1 for the 1.5 setup (Apple's, not redistributed from this repository)
+app/web/fonts/
 
 # The working plan and status notes stay local
 PLAN.md

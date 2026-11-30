@@ -1,16 +1,11 @@
 @echo off
-rem Stop Macify, rebuild with the quick profile (a few seconds), copy it over the installed Macify (the Start menu
-rem shortcut runs %LOCALAPPDATA%\Programs\Macify\macify.exe) and start that. For a full release build use:
-rem cargo build --release -p macify
+rem Ask a running Macify to quit, rebuild every program with the quick profile (a few seconds) and start the new
+rem macify.exe from target\quick. The installed Macify is left as it is (use install.bat to replace it).
+rem Note: with "Open at login" on, the login entry points to this build until the installed Macify starts again.
 cd /d %~dp0..
-taskkill /f /im macify.exe >nul 2>&1
-cargo build --profile quick -p macify -p macify-guard || (echo BUILD FAILED & pause & exit /b 1)
-set "INSTALLED=%LOCALAPPDATA%\Programs\Macify"
-if exist "%INSTALLED%\macify.exe" (
-  copy /y "target\quick\macify.exe" "%INSTALLED%\macify.exe" >nul
-  copy /y "target\quick\macify-guard.exe" "%INSTALLED%\macify-guard.exe" >nul
-  start "" "%INSTALLED%\macify.exe"
-) else (
-  start "" "%cd%\target\quick\macify.exe"
-)
+if exist target\quick\macify.exe (target\quick\macify.exe --quit) else if exist target\release\macify.exe (target\release\macify.exe --quit)
+taskkill /im macify.exe >nul 2>&1
+timeout /t 2 /nobreak >nul
+cargo build --profile quick -p macify -p macify-island -p macify-web -p macify-apps -p macify-guard || (echo BUILD FAILED & pause & exit /b 1)
+start "" "%cd%\target\quick\macify.exe"
 echo Started.

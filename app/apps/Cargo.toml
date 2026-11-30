@@ -1,0 +1,16 @@
+[package]
+name = "macify-apps"
+description = "The host of Macify's native apps: one process per open app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "macify-apps"
+path = "src/main.rs"
+
+[dependencies]
+macify-core.workspace = true
+macify-ipc.workspace = true
+windows.workspace = true

@@ -1,0 +1,27 @@
+[package]
+name = "macify"
+description = "Macify: the look of macOS 27 Golden Gate on Windows 11"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "macify"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-winres = "0.3"
+
+[dependencies]
+macify-core.workspace = true
+macify-ipc.workspace = true
+macify-store.workspace = true
+macify-winshell.workspace = true
+macify-compositor.workspace = true
+macify-notify.workspace = true
+macify-spotlight.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+windows.workspace = true
+winreg.workspace = true

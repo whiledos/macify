@@ -1,4 +1,5 @@
-; Macify installer hooks (Tauri NSIS). The installer stops a running copy, then installs the SF Pro Text fonts the
+; Macify installer hooks, written for Tauri's NSIS bundler (1.x) and kept for the setup of 2.0 (PLAN.md phase 4).
+; The installer stops a running copy, then installs the SF Pro Text fonts the
 ; interface uses (only those that are not installed yet); the uninstaller stops Macify and puts the system back
 ; (taskbar, work area, anything a crashed run left in the rollback journal) before it removes files.
 
@@ -44,6 +45,10 @@ FunctionEnd
   nsExec::Exec '"$INSTDIR\macify.exe" --quit'
   nsExec::Exec 'taskkill /F /IM macify.exe'
   nsExec::Exec 'taskkill /F /IM macify-guard.exe'
+  ; they leave with macify.exe; ended here only if one is stuck
+  nsExec::Exec 'taskkill /F /IM macify-island.exe'
+  nsExec::Exec 'taskkill /F /IM macify-web.exe'
+  nsExec::Exec 'taskkill /F /IM macify-apps.exe'
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
@@ -64,6 +69,9 @@ FunctionEnd
   nsExec::Exec '"$INSTDIR\macify.exe" --quit'
   nsExec::Exec 'taskkill /F /IM macify.exe'
   nsExec::Exec 'taskkill /F /IM macify-guard.exe'
+  nsExec::Exec 'taskkill /F /IM macify-island.exe'
+  nsExec::Exec 'taskkill /F /IM macify-web.exe'
+  nsExec::Exec 'taskkill /F /IM macify-apps.exe'
   ; the guard may have been killed with it: do its job here
   nsExec::Exec '"$INSTDIR\macify.exe" --restore'
 !macroend

@@ -1,19 +1,16 @@
-//! Spotlight (PLAN.md phase 9): the hotkey, the window, and the search commands. Matching and the
+//! Spotlight's window and search commands. The shortcut and the clipboard history live in the shell; matching and the
 //! app list are in `macify-spotlight`; file search reuses `macify-files`.
 
 use std::{
     path::{Path, PathBuf},
     sync::{
-        Mutex, OnceLock,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+        Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
 
-use macify_core::{
-    log,
-    settings::{self, SpotlightHotkey},
-};
+use macify_core::{log, settings};
 use macify_files::{
     ops,
     places::{desktop, documents, downloads},
@@ -26,16 +23,8 @@ use macify_spotlight::{
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder, WindowEvent};
-use windows::Win32::{
-    System::Threading::GetCurrentThreadId,
-    UI::{
-        Input::KeyboardAndMouse::{MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_SPACE},
-        WindowsAndMessaging::{GetMessageW, MSG, PostThreadMessageW, WM_APP, WM_HOTKEY},
-    },
-};
 
 const LABEL: &str = "spotlight";
-const HOTKEY_ID: i32 = 0x4D53;
 
 #[derive(Serialize)]
 pub struct Hit {
@@ -104,7 +93,7 @@ fn run_action(app: &AppHandle, id: &str) -> Result<(), String> {
             std::process::Command::new("shutdown").args([flag, "/t", "0"]).creation_flags(0x0800_0000).spawn().map(|_| ()).map_err(|error| error.to_string())
         }
         "settings" => {
-            crate::tray::open_settings(app, None);
+            crate::views::open_settings(app, None);
             Ok(())
         }
         "finder" => {
@@ -113,8 +102,7 @@ fn run_action(app: &AppHandle, id: &str) -> Result<(), String> {
         }
         "appearance" => {
             let dark = settings::get().appearance.mode == settings::AppearanceMode::Dark;
-            settings::update(|s| s.appearance.mode = if dark { settings::AppearanceMode::Light } else { settings::AppearanceMode::Dark });
-            Ok(())
+            crate::link::settings_set("appearance.mode", if dark { "light" } else { "dark" }.into()).map(|_| ())
         }
         other => Err(format!("unknown action '{other}'")),
     }
@@ -154,9 +142,8 @@ pub async fn spotlight_query(query: String, scope: String) -> Result<Vec<Hit>, S
         let wants = |name: &str| scope == "all" || scope == name;
         let mut hits: Vec<Hit> = Vec::new();
         if scope == "clipboard" {
-            return clipboard::recent(text)
+            return crate::link::clipboard(text)
                 .into_iter()
-                .take(20)
                 .map(|clip| Hit { kind: "clip", title: first_line(&clip, 90), subtitle: format!("{} characters", clip.chars().count()), target: clip, icon: None, score: 0 })
                 .collect();
         }
@@ -323,98 +310,12 @@ fn place(window: &tauri::WebviewWindow, mode: &str) {
     let _ = window.set_position(PhysicalPosition::new(x, y));
 }
 
-// ---- hotkey -------------------------------------------------------------------------------------------
+// ---- start --------------------------------------------------------------------------------------------
 
-static HOTKEY_THREAD: AtomicU32 = AtomicU32::new(0);
-const WM_REREAD: u32 = WM_APP + 60;
-
-fn label(key: SpotlightHotkey) -> &'static str {
-    match key {
-        SpotlightHotkey::AltSpace => "Alt+Space",
-        SpotlightHotkey::CtrlSpace => "Ctrl+Space",
-        SpotlightHotkey::CtrlAltSpace => "Ctrl+Alt+Space",
-    }
-}
-
-fn try_register(key: SpotlightHotkey) -> bool {
-    let modifiers = match key {
-        SpotlightHotkey::AltSpace => MOD_ALT,
-        SpotlightHotkey::CtrlSpace => MOD_CONTROL,
-        SpotlightHotkey::CtrlAltSpace => MOD_CONTROL | MOD_ALT,
-    };
-    unsafe { RegisterHotKey(None, HOTKEY_ID, modifiers | MOD_NOREPEAT, VK_SPACE.0 as u32) }.is_ok()
-}
-
-/// The chosen key, or the next free one of the three; the setting itself is left alone and a banner
-/// says which key is in use.
-fn register() {
-    unsafe {
-        let _ = UnregisterHotKey(None, HOTKEY_ID);
-    }
-    let prefs = settings::get().spotlight;
-    // a fullscreen game (or video) in front keeps its keys: the shortcut is given back until it leaves
-    if !prefs.enabled || macify_compositor::fullscreen_in_front() {
-        return;
-    }
-    if try_register(prefs.hotkey) {
-        return;
-    }
-    log::warn(format!("Spotlight hotkey {} is taken by another app", label(prefs.hotkey)));
-    let others = [SpotlightHotkey::AltSpace, SpotlightHotkey::CtrlSpace, SpotlightHotkey::CtrlAltSpace];
-    match others.into_iter().filter(|key| *key != prefs.hotkey).find(|key| try_register(*key)) {
-        Some(key) => macify_compositor::notify("", "Spotlight", &format!("{} is used by another app. Spotlight is on {}.", label(prefs.hotkey), label(key))),
-        None => macify_compositor::notify("", "Spotlight", &format!("{} is used by another app and no other key was free.", label(prefs.hotkey))),
-    }
-}
-
-/// Start the hotkey thread, the clipboard listener and a warm-up of the app list.
-pub fn start(app: &AppHandle) {
-    static STARTED: OnceLock<()> = OnceLock::new();
-    if STARTED.set(()).is_err() {
-        return;
-    }
-    clipboard::listen();
-    clipboard::set_recording(settings::get().spotlight.clipboard_history);
+/// Read the list of installed apps ahead of the first search (it takes a moment).
+pub fn warm_up() {
     std::thread::spawn(|| {
         macify_files::ensure_com();
         all_apps();
-    });
-    let handle = app.clone();
-    std::thread::Builder::new()
-        .name("macify-hotkey".into())
-        .spawn(move || unsafe {
-            HOTKEY_THREAD.store(GetCurrentThreadId(), Ordering::Release);
-            register();
-            let mut message = MSG::default();
-            while GetMessageW(&mut message, None, 0, 0).as_bool() {
-                match message.message {
-                    WM_HOTKEY if !macify_compositor::fullscreen_in_front() => toggle(&handle, "search"),
-                    WM_REREAD => register(),
-                    _ => {}
-                }
-            }
-        })
-        .ok();
-    // A fullscreen program came or went: let go of the shortcut, or take it again.
-    macify_compositor::on_fullscreen(|_| {
-        let thread = HOTKEY_THREAD.load(Ordering::Acquire);
-        if thread != 0 {
-            let _ = unsafe { PostThreadMessageW(thread, WM_REREAD, Default::default(), Default::default()) };
-        }
-    });
-    // Settings changes: new key, on/off, clipboard recording.
-    let last = Mutex::new(settings::get().spotlight);
-    settings::global().subscribe(move |now| {
-        let mut before = last.lock().unwrap();
-        if *before != now.spotlight {
-            if before.clipboard_history != now.spotlight.clipboard_history {
-                clipboard::set_recording(now.spotlight.clipboard_history);
-            }
-            *before = now.spotlight;
-            let thread = HOTKEY_THREAD.load(Ordering::Acquire);
-            if thread != 0 {
-                let _ = unsafe { PostThreadMessageW(thread, WM_REREAD, Default::default(), Default::default()) };
-            }
-        }
     });
 }

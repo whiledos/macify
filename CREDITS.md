@@ -16,8 +16,8 @@ the dock. vexar agreed to this repository being public and helps with the projec
 ## Islet — vexar
 
 The base of the Dynamic Island: `ui/island` started as Islet's frontend (taken from `Islet.exe`) and
-`crates/macify-island` as a backend reconstructed from it; both were modified and later reworked. Same licence
-status as above.
+`app/island` (formerly `crates/macify-island`) as a backend reconstructed from it; both were modified and later
+reworked. Same licence status as above.
 
 ## MacOS Minimize Animation 3.2.1 — Abdullah Masood
 
