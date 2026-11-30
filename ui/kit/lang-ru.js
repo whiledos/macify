@@ -54,7 +54,7 @@ export const ru = {
   "Windows appear after": "Окна появляются через", "How long an app stays selected before its windows appear. ` shows them at once.": "Сколько приложение должно быть выбрано, прежде чем появятся его окна. ` показывает их сразу.",
   "Show the windows of the selected app": "Показывать окна выбранного приложения", "While Alt is held: Tab picks the app, ` (or ↑ ↓) one of its windows.": "Пока зажат Alt: Tab выбирает приложение, ` (или ↑ ↓) — одно из его окон.",
   "Reset App Switcher Settings…": "Сбросить настройки переключателя…", "Reset all App Switcher settings to their defaults?": "Сбросить все настройки переключателя приложений?",
-  "Dynamic Island": "Dynamic Island", "Hide when idle": "Скрывать в простое", "Hide Windows volume popup": "Скрывать всплывающую громкость Windows",
+  "Dynamic Island": "Dynamic Island", "Show the Dynamic Island": "Показывать Dynamic Island", "Off, Macify runs no web view for it.": "Если выключен, Macify не запускает для него веб-страницу.", "Hide when idle": "Скрывать в простое", "Hide Windows volume popup": "Скрывать всплывающую громкость Windows",
   "Show calls": "Показывать звонки", "Discord, Telegram, Teams and others.": "Discord, Telegram, Teams и другие.", "Show over fullscreen apps": "Показывать поверх полноэкранных приложений",
   "Artwork glow": "Свечение обложки", "Explicit badge": "Значок Explicit", "Looks songs up online to show the E badge.": "Ищет песни в интернете, чтобы показать значок E.",
   "Compact style": "Компактный стиль", "Inline": "В строку", "Stacked": "В два ряда", "Minimal": "Минимальный",

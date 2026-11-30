@@ -54,7 +54,7 @@ export const uk = {
   "Windows appear after": "Вікна з'являються через", "How long an app stays selected before its windows appear. ` shows them at once.": "Скільки застосунок має бути вибраним, перш ніж з'являться його вікна. ` показує їх одразу.",
   "Show the windows of the selected app": "Показувати вікна вибраного застосунку", "While Alt is held: Tab picks the app, ` (or ↑ ↓) one of its windows.": "Поки затиснуто Alt: Tab вибирає застосунок, ` (або ↑ ↓) — одне з його вікон.",
   "Reset App Switcher Settings…": "Скинути налаштування перемикача…", "Reset all App Switcher settings to their defaults?": "Скинути всі налаштування перемикача застосунків?",
-  "Dynamic Island": "Dynamic Island", "Hide when idle": "Ховати в простої", "Hide Windows volume popup": "Ховати спливне вікно гучності Windows",
+  "Dynamic Island": "Dynamic Island", "Show the Dynamic Island": "Показувати Dynamic Island", "Off, Macify runs no web view for it.": "Якщо вимкнено, Macify не запускає для нього вебсторінку.", "Hide when idle": "Ховати в простої", "Hide Windows volume popup": "Ховати спливне вікно гучності Windows",
   "Show calls": "Показувати дзвінки", "Discord, Telegram, Teams and others.": "Discord, Telegram, Teams та інші.", "Show over fullscreen apps": "Показувати поверх повноекранних застосунків",
   "Artwork glow": "Сяйво обкладинки", "Explicit badge": "Значок Explicit", "Looks songs up online to show the E badge.": "Шукає пісні в інтернеті, щоб показати значок E.",
   "Compact style": "Компактний стиль", "Inline": "В один рядок", "Stacked": "У два рядки", "Minimal": "Мінімальний",

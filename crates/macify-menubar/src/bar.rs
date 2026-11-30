@@ -186,13 +186,13 @@ fn slot_kind_is_clock(slots: &[Slot], index: usize) -> bool {
     slots.get(index).is_some_and(|slot| slot.kind == Kind::Clock)
 }
 
-/// Whether the Notification Center window (a window of this process titled so) is on screen.
+/// Whether the Notification Center window (a window of Macify titled so) is on screen.
 fn center_visible() -> bool {
     unsafe {
         let Ok(window) = FindWindowW(PCWSTR::null(), w!("Notification Center")) else { return false };
         let mut pid = 0;
         GetWindowThreadProcessId(window, Some(&mut pid));
-        pid == std::process::id() && IsWindowVisible(window).as_bool()
+        macify_winshell::apps::is_macify_process(pid) && IsWindowVisible(window).as_bool()
     }
 }
 

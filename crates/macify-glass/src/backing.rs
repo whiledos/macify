@@ -7,12 +7,13 @@
 //! same pipeline.
 //!
 //! The WebView window itself is excluded from desktop capture while it is backed: otherwise the
-//! glass would blur the page's own content, which is drawn on top of it.
+//! glass would blur the page's own content, which is drawn on top of it. It belongs to another
+//! process, which is asked to exclude it (`capture_mode::on_foreign_window`).
 //!
-//! Everything here runs on the compositor thread. The WebView window belongs to another thread, so
-//! it is only ever *read* with calls that send it no messages (`GetClientRect`, `ClientToScreen`,
-//! `IsWindowVisible`, `GetWindow`, `SetWindowDisplayAffinity`) - asking it for its title or text
-//! would block this thread whenever that one is busy.
+//! Everything here runs on the compositor thread. The WebView window is only ever *read*, with
+//! calls that send it no messages (`GetClientRect`, `ClientToScreen`, `IsWindowVisible`,
+//! `GetWindow`) - asking it for its title or text would block this thread whenever its own thread
+//! is busy.
 
 use windows::{
     Win32::{
@@ -299,11 +300,8 @@ impl Drop for GlassBacking {
     fn drop(&mut self) {
         self.lens = None;
         self.canvas = None;
+        // the guard, dropped after this, gives the page back to screen capture
         unsafe {
-            if IsWindow(Some(self.target)).as_bool() {
-                // Give the page back to screen capture; `guard` unregisters itself.
-                let _ = SetWindowDisplayAffinity(self.target, WDA_NONE);
-            }
             let _ = DestroyWindow(self.hwnd);
         }
     }

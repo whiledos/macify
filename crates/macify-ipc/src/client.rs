@@ -7,6 +7,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
+    thread,
     time::Duration,
 };
 
@@ -22,6 +23,17 @@ use crate::{
 const CONNECT: Duration = Duration::from_secs(5);
 const WELCOME: Duration = Duration::from_secs(10);
 const ANSWER: Duration = Duration::from_secs(5);
+/// A child that has been told to leave and is still running after this long is ended.
+const LEAVE: Duration = Duration::from_secs(6);
+
+/// Call when the shell said to quit or went away: whatever a stuck window thread does, the process is gone soon.
+pub fn leave_soon() {
+    thread::spawn(|| {
+        thread::sleep(LEAVE);
+        macify_core::log::warn("did not leave in time; ending");
+        std::process::exit(0);
+    });
+}
 
 /// What comes from the shell after the welcome, in order. `Closed` is last: the shell is gone or let this process go.
 #[derive(Debug, PartialEq)]

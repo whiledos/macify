@@ -61,12 +61,38 @@ pub(crate) struct SurfaceGuard {
     id: u64,
 }
 
+type Foreign = Box<dyn Fn(isize, bool) + Send + Sync>;
+static FOREIGN: std::sync::OnceLock<Foreign> = std::sync::OnceLock::new();
+
+/// Windows only lets a process change the capture affinity of its own windows. For a window of another process that
+/// glass is drawn under, `change(window, excluded)` is called instead, and has that process do it.
+pub fn on_foreign_window(change: impl Fn(isize, bool) + Send + Sync + 'static) {
+    let _ = FOREIGN.set(Box::new(change));
+}
+
+fn is_foreign(hwnd: HWND) -> bool {
+    let mut owner = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut owner)) };
+    owner != 0 && owner != unsafe { windows::Win32::System::Threading::GetCurrentProcessId() }
+}
+
+/// Keep a surface out of screen capture, or let it back in.
+fn set_excluded(hwnd: HWND, excluded: bool) -> Result<()> {
+    if is_foreign(hwnd) {
+        if let Some(change) = FOREIGN.get() {
+            change(hwnd.0 as isize, excluded);
+        }
+        return Ok(());
+    }
+    unsafe { SetWindowDisplayAffinity(hwnd, if excluded { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }) }
+}
+
 fn apply(shown: bool) {
     let targets: Vec<HWND> = STATE.with_borrow(|state| {
         state.surfaces.iter().filter(|surface| surface.excluded).map(|surface| surface.hwnd).collect()
     });
     for hwnd in targets {
-        let _ = unsafe { SetWindowDisplayAffinity(hwnd, if shown { WDA_NONE } else { WDA_EXCLUDEFROMCAPTURE }) };
+        let _ = set_excluded(hwnd, !shown);
     }
 }
 
@@ -229,7 +255,7 @@ impl SurfaceGuard {
             })
         });
         if let Some((hwnd, shown)) = target {
-            unsafe { SetWindowDisplayAffinity(hwnd, if shown { WDA_NONE } else { WDA_EXCLUDEFROMCAPTURE })? };
+            set_excluded(hwnd, !shown)?;
         }
         Ok(())
     }
@@ -237,7 +263,17 @@ impl SurfaceGuard {
 
 impl Drop for SurfaceGuard {
     fn drop(&mut self) {
-        STATE.with_borrow_mut(|state| state.surfaces.retain(|surface| surface.id != self.id));
+        let removed = STATE.with_borrow_mut(|state| {
+            let index = state.surfaces.iter().position(|surface| surface.id == self.id)?;
+            Some(state.surfaces.remove(index))
+        });
+        // Another process's window stays (our own surfaces go away with their guard): it is given back to capture.
+        if let Some(surface) = removed
+            && surface.excluded
+            && is_foreign(surface.hwnd)
+        {
+            let _ = set_excluded(surface.hwnd, false);
+        }
     }
 }
 

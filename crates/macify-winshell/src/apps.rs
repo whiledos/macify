@@ -71,6 +71,30 @@ fn own_kind(hwnd: HWND) -> usize {
     unsafe { GetPropW(hwnd, w!("Macify.Window")).0 as usize }
 }
 
+/// The other processes of Macify that only show surfaces of its own (the island, the host of the web windows). Their
+/// windows are not apps, unless marked as document windows, and are treated like this process's own.
+static SURFACES: std::sync::RwLock<Vec<u32>> = std::sync::RwLock::new(Vec::new());
+
+/// Say which processes those are now.
+pub fn set_surface_processes(processes: &[u32]) {
+    *SURFACES.write().unwrap_or_else(PoisonError::into_inner) = processes.to_vec();
+}
+
+fn is_surface_process(pid: u32) -> bool {
+    pid != 0 && SURFACES.read().unwrap_or_else(PoisonError::into_inner).contains(&pid)
+}
+
+/// Whether the process `pid` is Macify: this process, or one of its surface processes.
+pub fn is_macify_process(pid: u32) -> bool {
+    pid == std::process::id() || is_surface_process(pid)
+}
+
+fn process_of(hwnd: HWND) -> u32 {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    pid
+}
+
 /// A window of this process that lives on another thread: asking it for text sends it a message,
 /// which can block this thread for as long as that one waits for us.
 fn foreign_thread_own(hwnd: HWND) -> bool {
@@ -202,11 +226,11 @@ unsafe fn listed(hwnd: HWND) -> bool {
 unsafe extern "system" fn collect(hwnd: HWND, out: LPARAM) -> BOOL {
     unsafe {
         let wins = &mut *(out.0 as *mut Vec<Win>);
-        // Windows this process created on *other* threads (the Tauri island, Settings, Finder) are
-        // off limits unless they are marked document windows, and even those are read without
-        // sending them a message (`title_length`): a message would block this thread whenever theirs
-        // is busy or waiting for us.
-        if foreign_thread_own(hwnd) && own_kind(hwnd) == 0 {
+        // Windows this process created on *other* threads, and those of Macify's surface processes (the
+        // island, the web windows), are not apps unless they are marked document windows. This
+        // process's own are read without sending them a message (`title_length`): a message would
+        // block this thread whenever theirs is busy or waiting for us.
+        if (foreign_thread_own(hwnd) || is_surface_process(process_of(hwnd))) && own_kind(hwnd) == 0 {
             return true.into();
         }
         if listed(hwnd)

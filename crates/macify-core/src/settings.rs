@@ -516,6 +516,8 @@ impl DockSettings {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct IslandSettings {
+    /// Run the island at all. Off, its process (and its web view) does not exist.
+    pub enabled: bool,
     /// Hide the island completely while nothing is going on.
     pub hide_idle: bool,
     /// Suppress the native Windows volume flyout.
@@ -537,6 +539,7 @@ pub const COMPACT_STYLES: [&str; 3] = ["inline", "stacked", "minimal"];
 impl Default for IslandSettings {
     fn default() -> Self {
         Self {
+            enabled: true,
             hide_idle: false,
             hide_popup: true,
             show_calls: true,
@@ -569,7 +572,8 @@ struct Inner {
 }
 
 struct Shared {
-    path: PathBuf,
+    /// `None` for a mirror: the settings of another process, never read from or written to a file.
+    path: Option<PathBuf>,
     inner: Mutex<Inner>,
     wake: Condvar,
     /// Serialises snapshot-and-write so an older snapshot can never land after a newer one.
@@ -605,23 +609,53 @@ impl Store {
             },
             Err(_) => (initial().sanitized(), Some(Instant::now())),
         };
-        let shared = Arc::new(Shared {
+        let shared = Self::shared(Some(path), settings, dirty);
+        let worker = shared.clone();
+        let saver = thread::Builder::new().name("macify-settings".into()).spawn(move || saver(worker)).ok();
+        Self { shared, saver }
+    }
+
+    fn shared(path: Option<PathBuf>, settings: Settings, dirty: Option<Instant>) -> Arc<Shared> {
+        Arc::new(Shared {
             path,
             inner: Mutex::new(Inner { settings, dirty, closed: false, listeners: Vec::new(), next_listener: 1 }),
             wake: Condvar::new(),
             write: Mutex::new(()),
-        });
-        let worker = shared.clone();
-        let saver = thread::Builder::new().name("macify-settings".into()).spawn(move || saver(worker)).ok();
-        Self { shared, saver }
+        })
+    }
+
+    /// A copy of the shell's settings for another Macify process. It changes only through [`Store::replace`] with
+    /// what the shell sends; the shell is the one writer of the file.
+    pub fn mirror(settings: Settings) -> Self {
+        Self { shared: Self::shared(None, settings.sanitized(), None), saver: None }
+    }
+
+    pub fn is_mirror(&self) -> bool {
+        self.shared.path.is_none()
+    }
+
+    /// Take over the shell's settings in a mirror. Does nothing in a store that owns its file.
+    pub fn replace(&self, next: Settings) {
+        if self.is_mirror() {
+            self.apply(|settings| *settings = next);
+        }
     }
 
     pub fn get(&self) -> Settings {
         self.shared.inner.lock().unwrap().settings.clone()
     }
 
-    /// Change settings. The result is sanitized; a change that alters nothing is dropped.
+    /// Change settings. The result is sanitized; a change that alters nothing is dropped. A mirror is left as it is
+    /// (the change has to go through the shell).
     pub fn update(&self, change: impl FnOnce(&mut Settings)) -> Settings {
+        if self.is_mirror() {
+            crate::log::error("a settings change in a mirror was ignored: it has to go through the shell");
+            return self.get();
+        }
+        self.apply(change)
+    }
+
+    fn apply(&self, change: impl FnOnce(&mut Settings)) -> Settings {
         let (next, listeners) = {
             let mut inner = self.shared.inner.lock().unwrap();
             let mut next = inner.settings.clone();
@@ -631,7 +665,7 @@ impl Store {
                 return next;
             }
             inner.settings = next.clone();
-            inner.dirty = Some(Instant::now());
+            inner.dirty = self.shared.path.as_ref().map(|_| Instant::now());
             (next, inner.listeners.iter().map(|(_, listener)| listener.clone()).collect::<Vec<_>>())
         };
         self.shared.wake.notify_all();
@@ -648,6 +682,9 @@ impl Store {
         if path.is_empty() || path == "version" {
             return Err(format!("'{path}' cannot be set"));
         }
+        if self.is_mirror() {
+            return Err("the settings are changed through Macify".into());
+        }
         let mut json = serde_json::to_value(self.get()).map_err(|error| error.to_string())?;
         let pointer = format!("/{}", path.replace('.', "/"));
         *json.pointer_mut(&pointer).ok_or_else(|| format!("unknown setting '{path}'"))? = value;
@@ -662,6 +699,9 @@ impl Store {
         let known = ["general", "appearance", "accessibility", "switcher", "menuBar", "tiling", "hotCorners", "finder", "spotlight", "dock", "island"];
         if !known.contains(&section) {
             return Err(format!("unknown section '{section}'"));
+        }
+        if self.is_mirror() {
+            return Err("the settings are changed through Macify".into());
         }
         Ok(self.update(|s| match section {
             "general" => s.general = defaults.general,
@@ -784,7 +824,10 @@ fn persist(shared: &Shared) -> io::Result<()> {
         }
         inner.settings.clone()
     };
-    write_file(&shared.path, &snapshot)
+    match &shared.path {
+        Some(path) => write_file(path, &snapshot),
+        None => Ok(()),
+    }
 }
 
 fn saver(shared: Arc<Shared>) {
@@ -799,7 +842,8 @@ fn saver(shared: Arc<Shared>) {
                 if inner.closed || now >= due {
                     drop(inner);
                     if let Err(error) = persist(&shared) {
-                        crate::log::error(format!("could not save {}: {error}", shared.path.display()));
+                        let path = shared.path.as_deref().unwrap_or(Path::new("the settings"));
+                        crate::log::error(format!("could not save {}: {error}", path.display()));
                     }
                     inner = shared.inner.lock().unwrap();
                 } else {
@@ -816,6 +860,16 @@ static STORE: OnceLock<Store> = OnceLock::new();
 /// Tahoe Dock / Islet files on the very first run.
 pub fn init() -> &'static Store {
     STORE.get_or_init(|| Store::open(paths::settings_file(), || legacy::import(&legacy::Dirs::system())))
+}
+
+/// In a process other than the shell: use the shell's settings, as given, from now on.
+pub fn init_mirror(settings: Settings) -> &'static Store {
+    STORE.get_or_init(|| Store::mirror(settings))
+}
+
+/// The settings the shell sent (JSON): sections this build cannot read fall back to their defaults.
+pub fn from_value(value: &Value) -> Option<Settings> {
+    read_lenient(&value.to_string()).map(|(settings, _)| settings.sanitized())
 }
 
 pub fn global() -> &'static Store {
@@ -1103,6 +1157,44 @@ mod tests {
         for section in resets {
             store.reset_section(&section).expect("reset sections exist");
         }
+    }
+
+    #[test]
+    fn a_mirror_changes_only_with_what_the_shell_sends() {
+        let store = Store::mirror(Settings::default());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        store.subscribe(move |_| {
+            seen.fetch_add(1, Ordering::SeqCst);
+        });
+        store.update(|settings| settings.dock.size = 1.3);
+        assert_eq!(store.get(), Settings::default(), "a local change is ignored");
+        assert!(store.set_path("dock.size", serde_json::json!(1.3)).is_err());
+        assert!(store.reset_section("dock").is_err());
+        let mut sent = Settings::default();
+        sent.dock.size = 1.3;
+        store.replace(sent.clone());
+        store.replace(sent.clone());
+        assert_eq!(store.get(), sent);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        store.flush().unwrap();
+    }
+
+    #[test]
+    fn settings_sent_as_json_are_read_section_by_section() {
+        let settings = from_value(&serde_json::json!({ "dock": { "size": 9.0 }, "island": { "compactStyle": 4 }, "new": 1 })).unwrap();
+        assert_eq!(settings.dock.size, 1.6, "clamped");
+        assert_eq!(settings.island, IslandSettings::default());
+        assert!(from_value(&serde_json::json!([1])).is_none());
+    }
+
+    #[test]
+    fn replacing_does_nothing_to_a_store_with_a_file() {
+        let store = Store::open(scratch("not-mirror"), Settings::default);
+        let mut other = Settings::default();
+        other.dock.size = 1.2;
+        store.replace(other);
+        assert_eq!(store.get(), Settings::default());
     }
 
     #[test]

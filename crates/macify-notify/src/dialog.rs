@@ -17,7 +17,7 @@ use windows::{
             Direct2D::{D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_ROUNDED_RECT, ID2D1Bitmap1},
             DirectWrite::{DWRITE_TEXT_METRICS, IDWriteTextLayout},
         },
-        System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentProcessId},
+        System::LibraryLoader::GetModuleHandleW,
         UI::{
             Controls::WM_MOUSELEAVE,
             Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB, VK_UP, VK_DOWN},
@@ -141,13 +141,12 @@ pub fn scan(skip: impl Fn(HWND) -> bool) -> Vec<Found> {
     unsafe {
         let mut tops: Vec<HWND> = Vec::new();
         let _ = EnumWindows(Some(collect), LPARAM(&mut tops as *mut Vec<HWND> as isize));
-        let own = GetCurrentProcessId();
         tops.into_iter()
             .filter(|&hwnd| !skip(hwnd) && IsWindowVisible(hwnd).as_bool() && class_of(hwnd) == "#32770")
             .filter(|&hwnd| {
                 let mut pid = 0;
                 GetWindowThreadProcessId(hwnd, Some(&mut pid));
-                pid != own
+                !apps::is_macify_process(pid)
             })
             .filter_map(|hwnd| {
                 let key = hwnd.0 as isize;

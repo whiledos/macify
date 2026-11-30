@@ -16,8 +16,8 @@ pub const PROTOCOL: u32 = 1;
 pub enum Role {
     /// `macify-island.exe`: the Dynamic Island.
     Island,
-    /// `macify-windows.exe`: the host of the windows that are still web pages (until they are native).
-    Windows,
+    /// `macify-web.exe`: the host of the windows that are still web pages (until they are native).
+    Web,
     /// `macify-apps.exe --app <id>`: one native app.
     App,
 }
@@ -84,6 +84,9 @@ pub enum Command {
     Open { window: Window },
     /// Start the island's timer, or cancel it with 0.
     IslandTimer { seconds: u32 },
+    /// Keep the child's window `window` (a raw handle) out of screen capture while the shell draws glass under it,
+    /// or let it back in. Only the process that owns a window can do that.
+    Exclude { window: i64, excluded: bool },
     /// Save and leave.
     Quit,
 }

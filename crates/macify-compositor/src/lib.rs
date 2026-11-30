@@ -64,7 +64,7 @@ use macify_spaces::{
     preview::Preview,
     watch::{self, WM_MOVESIZE},
 };
-pub use macify_glass::{backing::Region, engine::Variant};
+pub use macify_glass::{backing::Region, capture_mode::on_foreign_window, engine::Variant};
 use macify_menubar::{bar::Bar, control::ControlCenter, popup::Popup};
 use macify_winshell::{
     apps::{self, Win},
@@ -373,14 +373,14 @@ impl App {
         let front = unsafe { GetForegroundWindow() };
         let mut owner = 0;
         unsafe { GetWindowThreadProcessId(front, Some(&mut owner)) };
-        if (owner != std::process::id() || self.wins.iter().any(|win| win.hwnd == front))
+        if (!apps::is_macify_process(owner) || self.wins.iter().any(|win| win.hwnd == front))
             && let Some(app) = apps::app_of(front)
         {
             let name = self.dock.name(&app).map_or_else(|| apps::name(&app), String::from);
             self.mru.touch_app(&apps::key(&app));
             self.mru.touch_window(front.0 as isize);
             self.bar.focus(&self.gfx, front, app, name)?;
-            if !self.fullscreen && owner != std::process::id() && self.wins.iter().any(|win| win.hwnd == front) {
+            if !self.fullscreen && !apps::is_macify_process(owner) && self.wins.iter().any(|win| win.hwnd == front) {
                 keep_below_bar(front);
             }
         }
@@ -772,7 +772,7 @@ impl App {
             }
             let mut owner = 0;
             GetWindowThreadProcessId(window, Some(&mut owner));
-            if owner == std::process::id() {
+            if apps::is_macify_process(owner) {
                 return false;
             }
             let style = WINDOW_STYLE(GetWindowLongW(window, GWL_STYLE) as u32);
@@ -1719,7 +1719,7 @@ fn reaches_under_strip(window: HWND) -> bool {
         }
         let mut owner = 0;
         GetWindowThreadProcessId(window, Some(&mut owner));
-        if owner == std::process::id() {
+        if apps::is_macify_process(owner) {
             return false;
         }
         let Some(seen) = visible_frame(window) else { return false };
@@ -1801,7 +1801,7 @@ fn own_window_in_front() -> bool {
         let front = GetForegroundWindow();
         let mut pid = 0;
         GetWindowThreadProcessId(front, Some(&mut pid));
-        !front.0.is_null() && pid == windows::Win32::System::Threading::GetCurrentProcessId()
+        !front.0.is_null() && apps::is_macify_process(pid)
     }
 }
 
@@ -1814,7 +1814,7 @@ fn foreground_covers_monitor() -> bool {
         }
         let mut pid = 0;
         GetWindowThreadProcessId(front, Some(&mut pid));
-        if pid == windows::Win32::System::Threading::GetCurrentProcessId() {
+        if apps::is_macify_process(pid) {
             return false;
         }
         let mut class = [0u16; 64];

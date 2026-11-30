@@ -102,6 +102,7 @@
       "id": "island", "title": "Dynamic Island", "section": "desktop", "blurb": "Music, calls and volume in a living island at the top of the screen.",
       "groups": [
         { "rows": [
+          {"label": "Show the Dynamic Island", "help": "Off, Macify runs no web view for it.", "path": "island.enabled", "control": "toggle", "keywords": "island enable off"},
           {"label": "Hide when idle", "path": "island.hideIdle", "control": "toggle", "keywords": "island"},
           {"label": "Hide Windows volume popup", "path": "island.hidePopup", "control": "toggle", "keywords": "flyout"},
           {"label": "Show calls", "help": "Discord, Telegram, Teams and others.", "path": "island.showCalls", "control": "toggle", "keywords": "microphone call"},

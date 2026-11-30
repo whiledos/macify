@@ -5,6 +5,7 @@
 //! child sends calls (which are answered) and events. No network port is opened.
 
 pub mod apps;
+pub mod args;
 pub mod client;
 pub mod connection;
 pub mod frame;

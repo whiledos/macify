@@ -85,7 +85,7 @@ fn child_process() {
     let Ok(spec) = std::env::var(CHILD) else { return };
     let mut words = spec.splitn(3, ' ');
     let (mode, shell, pipe) = (words.next().unwrap(), words.next().unwrap().parse().unwrap(), words.next().unwrap());
-    let connected = macify_ipc::Client::connect(pipe, shell, Role::Windows, None);
+    let connected = macify_ipc::Client::connect(pipe, shell, Role::Web, None);
     if mode == "refused" {
         assert!(connected.err().unwrap().contains("not expected"));
         return;
@@ -110,7 +110,7 @@ fn child_process() {
 
 #[test]
 fn a_child_calls_reports_and_obeys() {
-    let (server, handler, seen) = shell(Role::Windows);
+    let (server, handler, seen) = shell(Role::Web);
     let mut process = child("talk", server.name());
     assert_eq!(seen.recv_timeout(WAIT).unwrap(), Seen::Connected(process.id()));
     assert_eq!(seen.recv_timeout(WAIT).unwrap(), Seen::Call(Call::ClipboardRecent { query: "x".into() }));
@@ -126,7 +126,7 @@ fn a_child_calls_reports_and_obeys() {
 
 #[test]
 fn a_child_that_dies_is_noticed_and_the_shell_keeps_serving() {
-    let (server, _handler, seen) = shell(Role::Windows);
+    let (server, _handler, seen) = shell(Role::Web);
     let mut process = child("die", server.name());
     assert_eq!(seen.recv_timeout(WAIT).unwrap(), Seen::Connected(process.id()));
     assert_eq!(process.wait().unwrap().code(), Some(3));
@@ -147,7 +147,7 @@ fn an_unexpected_process_is_turned_away() {
 
 #[test]
 fn a_child_is_told_when_the_shell_lets_go() {
-    let (server, handler, seen) = shell(Role::Windows);
+    let (server, handler, seen) = shell(Role::Web);
     let mut process = child("wait", server.name());
     assert_eq!(seen.recv_timeout(WAIT).unwrap(), Seen::Connected(process.id()));
     handler.peer.lock().unwrap().take().unwrap().connection.abort();
