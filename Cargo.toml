@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/macify-core",
     "crates/macify-ipc",
+    "crates/macify-store",
     "crates/macify-winshell",
     "crates/macify-glass",
     "crates/macify-dock",
@@ -28,6 +29,7 @@ publish = false
 [workspace.dependencies]
 macify-core = { path = "crates/macify-core" }
 macify-ipc = { path = "crates/macify-ipc" }
+macify-store = { path = "crates/macify-store" }
 macify-winshell = { path = "crates/macify-winshell" }
 macify-glass = { path = "crates/macify-glass" }
 macify-dock = { path = "crates/macify-dock" }
