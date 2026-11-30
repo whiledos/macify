@@ -1953,6 +1953,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "macify-ipc"
+version = "1.5.0"
+dependencies = [
+ "macify-core",
+ "serde",
+ "serde_json",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "macify-island"
 version = "1.5.0"
 dependencies = [
