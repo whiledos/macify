@@ -211,6 +211,9 @@ struct State {
     regions: Vec<Region>,
     /// When it was last hidden.
     hidden: Option<Instant>,
+    /// Shown, or being shown: only then does the shell draw glass under a panel (a window drawn ahead of time
+    /// asks for none).
+    showing: bool,
     /// What a screen reader was last told.
     told: a11y::Told,
 }
@@ -443,6 +446,7 @@ impl Ui {
                 ime: true,
                 regions: Vec::new(),
                 hidden: None,
+                showing: false,
                 told: a11y::Told::default(),
             }),
             created: hooks.created,
@@ -842,7 +846,7 @@ impl Window {
     fn report_glass(&self, none: bool) {
         let Some(report) = &self.glass else { return };
         let Ok(mut state) = self.state.try_borrow_mut() else { return };
-        let regions = if none { Vec::new() } else { glass_regions(state.engine.layout(), state.scale) };
+        let regions = if none || !state.showing { Vec::new() } else { glass_regions(state.engine.layout(), state.scale) };
         if regions == state.regions {
             return;
         }
@@ -855,6 +859,9 @@ impl Window {
     fn show(&self) {
         let hwnd = self.handle();
         let appears = unsafe { !IsWindowVisible(hwnd).as_bool() };
+        if let Ok(mut state) = self.state.try_borrow_mut() {
+            state.showing = true;
+        }
         if appears {
             if self.style == Style::Panel
                 && let Ok(mut state) = self.state.try_borrow_mut()
@@ -882,6 +889,9 @@ impl Window {
     fn hide(&self) {
         unsafe {
             let _ = ShowWindow(self.handle(), SW_HIDE);
+        }
+        if let Ok(mut state) = self.state.try_borrow_mut() {
+            state.showing = false;
         }
         self.report_glass(true);
         if let Ok(mut state) = self.state.try_borrow_mut() {

@@ -172,6 +172,21 @@ fn other_threads_reach_the_window_and_closing_it_tells_the_program() {
     assert!(ui.windows().is_empty());
 }
 
+#[test]
+fn a_lost_graphics_device_is_made_again() {
+    let ui = Ui::new(Driver::Warp).unwrap();
+    let (id, seen) = open(&ui);
+    click(&ui, id, "name");
+    send(&ui, id, WM_CHAR, usize::from(u16::from(b'a')), 0);
+    // a driver update or a reset: everything on the device goes
+    ui.lost_device();
+    assert!(ui.window(id).unwrap().state.borrow().swap.is_none());
+    assert!(ui.render(id), "made again and drawn");
+    // the window keeps what it had
+    send(&ui, id, WM_CHAR, usize::from(u16::from(b'b')), 0);
+    assert_eq!(seen.borrow().text(), Some("ab"));
+}
+
 struct Panel;
 
 impl App for Panel {
@@ -187,6 +202,10 @@ fn a_panel_asks_for_glass_under_it_and_gives_it_up_when_hidden() {
     let seen = reports.clone();
     let hooks = Hooks { glass: Some(Box::new(move |_, _, regions| seen.borrow_mut().push(regions))), ..Hooks::default() };
     let id = ui.open(Spec::panel("Macify panel", Size::new(300.0, 200.0)), Box::new(Panel), theme(), Lang::English, hooks).unwrap();
+    assert!(ui.render(id));
+    assert!(reports.borrow().is_empty(), "drawn ahead of time, a panel asks for no glass");
+    // as while it is shown (without putting it on the screen)
+    ui.window(id).unwrap().state.borrow_mut().showing = true;
     assert!(ui.render(id));
     let scale = ui.window(id).unwrap().state.borrow().scale;
     {

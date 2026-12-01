@@ -20,9 +20,10 @@
 
 ---
 
-> **This is the `v2` branch**, the work towards Macify 2.0. It is not released and has no setup yet; what
-> [Releases](https://git.whiledo.xyz/whileAI/macify/releases) offer is 1.5. So far Macify is split into separate
-> processes (see [Build](#build)); the windows are still web pages and the new apps are not written yet.
+> **This is the `v2` branch**, the work towards Macify 2.0 (now **alpha 2**). It is not released and has no setup
+> yet; what [Releases](https://git.whiledo.xyz/whileAI/macify/releases) offer is 1.5. Macify is split into separate
+> processes (see [Build](#build)) and draws its windows with its own native engine: Settings, Spotlight, Sound, the
+> Notification Center and the Glass Lab are native; Finder is still a web page, and the new apps are not written yet.
 
 ## What you get
 
@@ -39,7 +40,7 @@
 | **Mission Control** | Every window as a live thumbnail; App Exposé for one app; Hot Corners. |
 | **Tiling** | Drag a window to an edge or a corner of the screen to tile it. |
 | **Dynamic Island** | Music, calls and volume in an island at the top of the screen. |
-| **Settings** | One window for all of it, in English, Russian or Ukrainian. |
+| **Settings** | One window for all of it, in English, Russian or Ukrainian, with search; Windows' own pages show their current state. |
 
 ## Install
 
@@ -99,7 +100,9 @@ cargo build --profile quick -p macify -p macify-island -p macify-web -p macify-a
 
 `scripts\build-run.bat` builds every program and starts the new `macify.exe` from `target\quick` (the installed
 Macify is left alone); `scripts\test-all.bat` runs the Rust tests, a smoke test of the built programs and the UI tests.
-`cargo run --release -p macify-measure` measures what a running Macify uses.
+`scripts\kit-demo.bat` shows the control gallery of the UI engine (`kit-demo prototype` its test window).
+`cargo run --release -p macify-measure` measures what a running Macify uses. `MACIFY_WEB_UI=1` shows the old web
+screens instead of the native ones, for comparing them.
 
 The 2.0 setup is not built yet. Setups of 1.5 are made on the `main` branch.
 
@@ -107,10 +110,10 @@ The 2.0 setup is not built yet. Setups of 1.5 are made on the `main` branch.
 
 | Program | What it does |
 |---|---|
-| `macify.exe` | The native shell: Dock, menu bar, menus, Control Center, banners, App Switcher, Mission Control, tray, Spotlight's shortcut, updates. It runs the others and restarts one that fails. |
+| `macify.exe` | The native shell: Dock, menu bar, menus, Control Center, banners, App Switcher, Mission Control, tray, updates, and the panels: Spotlight, Sound, Notification Center and the Glass Lab. It runs the others and restarts one that fails. |
 | `macify-island.exe` | The Dynamic Island, while it is switched on. |
-| `macify-web.exe` | Finder, Settings, Spotlight, Notification Center, Sound and the Glass Lab, still web pages; started when one is wanted, closed after two idle minutes. |
-| `macify-apps.exe` | One process per native app (none is written yet). |
+| `macify-web.exe` | Finder, still a web page; started when wanted, closed after two idle minutes. |
+| `macify-apps.exe` | One process per native app: Settings so far. |
 | `macify-guard.exe` | The watchdog that restores Windows if the shell dies. |
 
 They talk over a named pipe that only the current user can open; no network port is opened.
@@ -120,6 +123,10 @@ They talk over a named pipe that only the current user can open; no network port
 | Path | What is there |
 |---|---|
 | `app/shell`, `app/island`, `app/web`, `app/apps`, `app/guard` | The programs above. |
+| `apps/settings` | The Settings app. |
+| `crates/macify-ui` | The native UI engine: windows, layout, controls, text and IME, animations, accessibility. |
+| `crates/macify-panels` | Spotlight, Sound, the Notification Center and the Glass Lab on that engine. |
+| `crates/macify-audio` | Windows' sound devices and levels. |
 | `crates/macify-ipc` | The messages between them. |
 | `crates/macify-store` | Data: SQLite with migrations and backups, the copy of 1.5's settings, secrets. |
 | `crates/macify-compositor` | The native thread that owns every glass surface and the frame loop. |
@@ -129,7 +136,7 @@ They talk over a named pipe that only the current user can open; no network port
 | `crates/macify-switcher` | The App Switcher, its keyboard hook, and the window cards the Dock shares. |
 | `crates/macify-spaces` | Mission Control, Hot Corners and tiling. |
 | `crates/macify-notify` | Banners, alerts and the volume overlay. |
-| `ui/` | The web pages of the island and of the windows in `macify-web.exe`. |
+| `ui/` | The web pages of the island and of Finder (and the old screens kept for comparison until Finder is native). |
 | `tools/measure` | `macify-measure`. |
 
 See [CREDITS.md](CREDITS.md) for whose work Macify builds on.
