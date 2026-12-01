@@ -19,6 +19,7 @@ macify-ipc.workspace = true
 macify-winshell.workspace = true
 macify-files.workspace = true
 macify-spotlight.workspace = true
+macify-audio.workspace = true
 tauri = { version = "2", features = ["image-png"] }
 serde.workspace = true
 serde_json.workspace = true

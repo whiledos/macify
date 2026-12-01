@@ -72,10 +72,13 @@ pub enum Symbol {
     SidebarToggle,
     Sparkle,
     Drag,
+    Message,
+    Compass,
+    Music,
 }
 
 impl Symbol {
-    pub const ALL: [Symbol; 56] = [
+    pub const ALL: [Symbol; 59] = [
         Symbol::Gear,
         Symbol::Appearance,
         Symbol::Bell,
@@ -132,6 +135,9 @@ impl Symbol {
         Symbol::SidebarToggle,
         Symbol::Sparkle,
         Symbol::Drag,
+        Symbol::Message,
+        Symbol::Compass,
+        Symbol::Music,
     ];
 
     pub fn parts(self) -> &'static [Part] {
@@ -233,6 +239,9 @@ impl Symbol {
             Symbol::SidebarToggle => &[Rect(3.5, 5.0, 17.0, 14.0, 3.0, false), Stroke("M9.5 5V19")],
             Symbol::Sparkle => &[Fill("M12 3C13 8.5 15.5 11 21 12C15.5 13 13 15.5 12 21C11 15.5 8.5 13 3 12C8.5 11 11 8.5 12 3Z")],
             Symbol::Drag => &[Circle(9.0, 7.0, 1.4, true), Circle(15.0, 7.0, 1.4, true), Circle(9.0, 12.0, 1.4, true), Circle(15.0, 12.0, 1.4, true), Circle(9.0, 17.0, 1.4, true), Circle(15.0, 17.0, 1.4, true)],
+            Symbol::Message => &[Fill("M12 5C16.4 5 20 7.8 20 11.3C20 14.8 16.4 17.6 12 17.6C11.1 17.6 10.2 17.5 9.4 17.2L5.6 19L6.6 15.8C5 14.6 4 13 4 11.3C4 7.8 7.6 5 12 5Z")],
+            Symbol::Compass => &[Circle(12.0, 12.0, 7.5, false), Fill("M15.2 8.8L13.2 13.2L8.8 15.2L10.8 10.8Z")],
+            Symbol::Music => &[Stroke("M10 17.5V7.2L18 5.5V15.3"), Circle(8.0, 17.5, 2.0, true), Circle(16.0, 15.3, 2.0, true)],
         }
     }
 }

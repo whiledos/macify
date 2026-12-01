@@ -13,4 +13,6 @@ doctest = false
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
 macify-core.workspace = true
+serde.workspace = true
 windows.workspace = true
+winreg.workspace = true

@@ -1887,8 +1887,22 @@ version = "2.0.0-alpha.1"
 dependencies = [
  "macify-core",
  "macify-ipc",
+ "macify-settings",
  "macify-ui",
+ "macify-winshell",
+ "serde_json",
+ "tauri-winres",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "macify-audio"
+version = "2.0.0-alpha.1"
+dependencies = [
+ "macify-winshell",
+ "serde",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
@@ -2026,6 +2040,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "macify-settings"
+version = "2.0.0-alpha.1"
+dependencies = [
+ "image",
+ "macify-audio",
+ "macify-core",
+ "macify-ui",
+ "macify-winshell",
+ "serde",
+ "serde_json",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "macify-spaces"
 version = "2.0.0-alpha.1"
 dependencies = [
@@ -2084,6 +2112,7 @@ dependencies = [
 name = "macify-web"
 version = "2.0.0-alpha.1"
 dependencies = [
+ "macify-audio",
  "macify-core",
  "macify-files",
  "macify-ipc",
@@ -2104,7 +2133,9 @@ version = "2.0.0-alpha.1"
 dependencies = [
  "image",
  "macify-core",
+ "serde",
  "windows 0.62.2",
+ "winreg",
 ]
 
 [[package]]

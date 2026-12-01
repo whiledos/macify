@@ -126,4 +126,11 @@ Object.assign(ru, {
   "Clear (Liquid Glass)": "Прозрачные (Liquid Glass)",
   "See-through tiles, each a lens in the Dock's glass.": "Прозрачные плитки, каждая — линза в стекле Dock.",
   "The symbols in one colour.": "Символы в одном цвете.",
+  "Network": "Сеть", "Displays": "Мониторы", "Wallpaper": "Обои", "Keyboard": "Клавиатура", "Mouse": "Мышь", "Users": "Пользователи", "Wi-Fi": "Wi-Fi", "Bluetooth": "Bluetooth", "Battery": "Аккумулятор",
+  "Custom color": "Свой цвет", "Windows keeps these settings; Macify shows them as they are now.": "Эти настройки хранит Windows; Macify показывает их текущее состояние.",
+  "Reading…": "Чтение…", "Open Windows Settings…": "Открыть параметры Windows…", "Status": "Состояние", "Connected": "Подключено", "Not connected": "Нет подключения",
+  "Network name": "Имя сети", "Connection": "Подключение", "Mobile data": "Мобильная сеть", "Ethernet": "Ethernet", "Internet access": "Доступ в интернет", "Yes": "Да", "No": "Нет", "On": "Вкл.", "Off": "Выкл.",
+  "Main display": "Основной монитор", "Display": "Монитор", "Input languages": "Языки ввода", "Pointer speed": "Скорость указателя", "Enhance pointer precision": "Повышенная точность указателя",
+  "Primary button": "Основная кнопка", "Right": "Правая", "Left": "Левая", "Picture": "Картинка", "Solid color": "Сплошной цвет", "Level": "Заряд", "Power": "Питание",
+  "Charging": "Заряжается", "Plugged in": "От сети", "On battery": "От аккумулятора", "User name": "Имя пользователя", "Computer": "Компьютер", "Close": "Закрыть", "Minimize": "Свернуть", "Zoom": "Увеличить", "Macify Settings": "Настройки Macify",
 });

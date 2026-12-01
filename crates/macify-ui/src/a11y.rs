@@ -20,7 +20,7 @@ use windows::{
     core::{BOOL, BSTR, Error, IUnknown, IUnknownImpl, Interface, PCWSTR, Result, implement},
 };
 
-use super::Window;
+use super::{Ui, Window};
 use crate::{
     app::Event,
     engine::Engine,
@@ -202,13 +202,26 @@ fn look<R>(window: &Weak<Window>, read: impl FnOnce(&Engine, &[Entry]) -> R) -> 
         .ok_or_else(gone)
 }
 
-/// Do something to the engine for the reader, then let the window act on what the app asks.
-fn act(window: &Weak<Window>, work: impl FnOnce(&mut Engine, &mut dyn crate::text::Measure)) -> Result<()> {
+/// Do something later on the UI thread, once the reader has its answer.
+fn later(window: &Weak<Window>, work: impl FnOnce(&Window) + Send + 'static) -> Result<()> {
     let window = window.upgrade().ok_or_else(gone)?;
-    window.with(|state, renderer| work(&mut state.engine, &mut renderer.text)).ok_or_else(gone)?;
-    window.after();
-    window.invalidate();
+    let ui = Ui(window.ui.upgrade().ok_or_else(gone)?);
+    let id = window.id;
+    ui.proxy().run(move |ui| {
+        if let Some(window) = ui.window(id) {
+            work(&window);
+        }
+    });
     Ok(())
+}
+
+/// Do something to the engine for the reader. What the app asks of the window in return (and what the reader is told
+/// about it) follows after the answer: a call out of this process must not start inside the reader's call.
+fn act(window: &Weak<Window>, work: impl FnOnce(&mut Engine, &mut dyn crate::text::Measure)) -> Result<()> {
+    let target = window.upgrade().ok_or_else(gone)?;
+    target.with(|state, renderer| work(&mut state.engine, &mut renderer.text)).ok_or_else(gone)?;
+    target.invalidate();
+    later(window, Window::after)
 }
 
 /// A rectangle of the client area as screen coordinates.
@@ -484,11 +497,18 @@ impl IRawElementProviderFragment_Impl for Element_Impl {
 }
 
 impl IInvokeProvider_Impl for Element_Impl {
+    /// Pressing may open a dialog or take long, so the reader is answered first (as UI Automation asks of Invoke).
     fn Invoke(&self) -> Result<()> {
         let (id, part) = (self.id.clone(), self.part);
-        act(&self.window, |engine, measure| match part {
-            Some(part) => engine.invoke_part(&id, part, measure),
-            None => engine.invoke(&id, measure),
+        // an element that is gone is told so now
+        self.facts()?;
+        later(&self.window, move |window| {
+            window.with(|state, renderer| match part {
+                Some(part) => state.engine.invoke_part(&id, part, &mut renderer.text),
+                None => state.engine.invoke(&id, &mut renderer.text),
+            });
+            window.after();
+            window.invalidate();
         })
     }
 }

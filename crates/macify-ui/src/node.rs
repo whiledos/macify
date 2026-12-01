@@ -282,6 +282,8 @@ pub struct Node {
     pub passive: bool,
     /// A control without a background of its own: it sits in something that already has one (a glass capsule).
     pub flat: bool,
+    /// Lies over everything else and keeps the keyboard and the wheel to itself (a sheet's scrim).
+    pub modal: bool,
     pub name: Option<String>,
     pub role: Option<Role>,
     pub opacity: f32,
@@ -321,6 +323,7 @@ impl Node {
             drag: false,
             passive: false,
             flat: false,
+            modal: false,
             name: None,
             role: None,
             opacity: 1.0,
@@ -514,6 +517,10 @@ impl Node {
     }
     pub fn flat(mut self) -> Self {
         self.flat = true;
+        self
+    }
+    pub fn modal(mut self) -> Self {
+        self.modal = true;
         self
     }
     pub fn name(mut self, name: impl Into<String>) -> Self {

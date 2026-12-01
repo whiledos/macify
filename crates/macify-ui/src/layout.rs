@@ -107,9 +107,11 @@ impl Layout {
 
     /// The innermost scroller under the point that has something to scroll.
     pub fn scroller(&self, at: Point) -> Option<usize> {
+        // under a sheet nothing scrolls
+        let modal = self.items.iter().any(|item| item.node.modal);
         (0..self.items.len()).rev().find(|&index| {
             let item = &self.items[index];
-            item.scrolls() && item.reach() > 0.0 && item.rect.contains(at) && item.clip.contains(at)
+            item.scrolls() && item.reach() > 0.0 && item.rect.contains(at) && item.clip.contains(at) && (!modal || item.overlay)
         })
     }
 
@@ -310,6 +312,7 @@ impl Placer<'_> {
         let named = node.id.is_some();
         let id = node.id.clone().unwrap_or(id);
         node.enabled &= inherited.enabled;
+        let overlay = inherited.overlay || node.modal;
         let index = layout.items.len();
         let glass = if node.glass.is_some() { Some(index) } else { inherited.glass };
         let content = rect.inset(node.padding);
@@ -319,7 +322,7 @@ impl Placer<'_> {
             clip: if matches!(node.kind, Kind::Scroll | Kind::List { .. }) { inherited.clip.intersect(rect) } else { inherited.clip },
             parent: Some(index),
             glass,
-            overlay: inherited.overlay,
+            overlay,
             row: inherited.row.clone(),
             enabled: node.enabled,
             opacity: inherited.opacity * node.opacity,
@@ -332,7 +335,7 @@ impl Placer<'_> {
             clip: inherited.clip,
             parent: inherited.parent,
             glass,
-            overlay: inherited.overlay,
+            overlay,
             row: inherited.row.clone(),
             content: Size::new(content.w, content.h),
             scroll: 0.0,

@@ -298,6 +298,12 @@ impl Supervisor {
                     slot.phase = Phase::Off;
                     slot.queue.clear();
                     actions.push(Action::Notify(format!("{} is not available in this version of Macify.", child.name())));
+                } else if code == Some(0) && matches!(child, Child::App(_)) && !matches!(slot.phase, Phase::Starting { .. }) {
+                    // its window was closed; asked for again while it left, it starts anew
+                    slot.phase = Phase::Off;
+                    if self.wanted(child) {
+                        actions.push(self.launch(child, now));
+                    }
                 } else {
                     // an app that was open is brought back
                     let reopen = matches!((child, slot.phase), (Child::App(_), Phase::Running { .. } | Phase::Lost { .. }));
@@ -669,6 +675,23 @@ mod tests {
         assert_eq!(s.retry(app, now), [Action::Launch(app)]);
         s.launched(app, 3);
         assert_eq!(s.connected(app, 3, settings()), [Action::Send(app, settings())]);
+    }
+
+    #[test]
+    fn a_closed_app_is_gone_and_one_asked_for_while_it_left_starts_anew() {
+        let (mut s, now) = (Supervisor::new(), Instant::now());
+        let app = Child::App(AppId::Settings);
+        running(&mut s, app, 2, now);
+        s.disconnected(app, now);
+        assert_eq!(s.exited(app, 2, Some(0), now), [Action::Surfaces], "no restart, no failure");
+        assert!(s.next_deadline().is_none());
+        running(&mut s, app, 3, now);
+        s.disconnected(app, now);
+        assert!(s.ask(app, open(FINDER), now).is_empty(), "the old one is still leaving");
+        assert_eq!(s.exited(app, 3, Some(0), now), [Action::Surfaces, Action::Launch(app)]);
+        // ending cleanly before it ever connected is still a failure
+        s.launched(app, 4);
+        assert_eq!(s.exited(app, 4, Some(0), now), [Action::Surfaces, Action::Later(app, Duration::from_secs(1))]);
     }
 
     #[test]

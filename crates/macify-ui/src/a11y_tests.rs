@@ -87,7 +87,17 @@ fn reader(window: isize) -> Result<Report> {
     unsafe {
         CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
         let automation: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
-        let root = automation.ElementFromHandle(HWND(window as *mut _))?;
+        // while other tests make and destroy windows, UI Automation now and then fails to reach one at first; a
+        // screen reader asks again too
+        let mut root = automation.ElementFromHandle(HWND(window as *mut _));
+        for _ in 0..20 {
+            if root.is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            root = automation.ElementFromHandle(HWND(window as *mut _));
+        }
+        let root = root?;
         let find = |id: &str| -> Result<IUIAutomationElement> {
             let condition = automation.CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from(BSTR::from(id)))?;
             root.FindFirst(TreeScope_Descendants, &condition)
@@ -136,6 +146,8 @@ fn a_screen_reader_finds_and_works_the_controls() {
         }
     };
     let report = report.unwrap();
+    // what Invoke asked for is done after its answer
+    assert!(ui.pump());
     for (name, kind) in [
         ("Press me", UIA_ButtonControlTypeId),
         ("Close", UIA_ButtonControlTypeId),

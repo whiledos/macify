@@ -14,7 +14,7 @@ use std::{
 };
 
 use macify_core::{log, settings};
-use macify_ipc::{Command, Message, Peer, Window, connection::Connection};
+use macify_ipc::{AppId, Command, Message, Peer, Window, connection::Connection};
 use windows::Win32::{
     Foundation::HANDLE,
     System::Threading::TerminateProcess,
@@ -77,14 +77,14 @@ impl Children {
         let _ = self.jobs.send(job);
     }
 
-    /// Show a window of the web window host, starting the host first if needed.
+    /// Show a window, starting the process that makes it first if needed.
     pub fn open(&self, window: Window) {
-        self.send(Job::Ask(Child::Web, Command::Open { window }));
+        self.send(Job::Ask(host_of(&window, web_ui()), Command::Open { window }));
     }
 
-    /// Start an app (none is built into this version; only tests ask).
+    /// Start an app (only tests ask for apps this version does not have).
     #[cfg(test)]
-    pub fn ask_app(&self, app: macify_ipc::AppId) {
+    pub fn ask_app(&self, app: AppId) {
         self.send(Job::Ask(Child::App(app), Command::Open { window: Window::Settings { panel: None } }));
     }
 
@@ -131,6 +131,20 @@ impl Children {
         let (done, finished) = mpsc::channel();
         self.send(Job::Shutdown(limit, done));
         let _ = finished.recv_timeout(limit + Duration::from_secs(2));
+    }
+}
+
+/// Whether the old web screens are shown in place of the native ones, for comparing them (until PLAN.md phase 4).
+pub fn web_ui() -> bool {
+    static WEB: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *WEB.get_or_init(|| std::env::var_os("MACIFY_WEB_UI").is_some_and(|value| value == "1"))
+}
+
+/// The process that makes a window: Settings is a native app, what is still a web page comes from the web host.
+fn host_of(window: &Window, web: bool) -> Child {
+    match window {
+        Window::Settings { .. } if !web => Child::App(AppId::Settings),
+        _ => Child::Web,
     }
 }
 
@@ -382,7 +396,15 @@ mod tests {
     use std::sync::Arc;
 
     use macify_core::settings::Settings;
-    use macify_ipc::{AppId, Call, Client, Event, Handler, Hello, Role, Server, client::Received, pipe};
+    use macify_ipc::{Call, Client, Event, Handler, Hello, Role, Server, client::Received, pipe};
+
+    #[test]
+    fn settings_is_native_unless_the_web_screens_are_asked_for() {
+        let settings = Window::Settings { panel: Some("dock".into()) };
+        assert_eq!(host_of(&settings, false), Child::App(AppId::Settings));
+        assert_eq!(host_of(&settings, true), Child::Web);
+        assert_eq!(host_of(&Window::Finder { path: None }, false), Child::Web);
+    }
 
     const CHILD: &str = "MACIFY_SHELL_TEST_CHILD";
     const WAIT: Duration = Duration::from_secs(20);
@@ -466,9 +488,8 @@ mod tests {
         let normal = starter(folder, name.clone());
         let children = Children::start(Box::new(move |child| {
             let mut program = normal(child);
-            if !matches!(child, Child::App(_)) {
-                program.arg("--smoke");
-            }
+            // nothing is shown
+            program.arg("--smoke");
             program
         }))
         .unwrap();
@@ -477,26 +498,29 @@ mod tests {
         let server = Server::start(&name, Arc::new(Watched { shell, seen: std::sync::Mutex::new(sender) })).unwrap();
 
         children.want_island(true);
+        children.open(Window::Finder { path: None });
         children.open(Window::Settings { panel: None });
         let mut roles = Vec::new();
-        while roles.len() < 2 {
-            let (role, _) = seen.recv_timeout(WAIT).expect("both connect");
-            roles.extend(role);
+        while roles.len() < 3 {
+            let (role, _) = seen.recv_timeout(WAIT).expect("all three connect");
+            roles.push(role.expect("nobody leaves yet"));
         }
-        assert!(roles.contains(&Role::Island) && roles.contains(&Role::Web), "{roles:?}");
+        assert!([Role::Island, Role::Web, Role::App].iter().all(|role| roles.contains(role)), "{roles:?}");
 
         // an app that is not in this build connects and says so by leaving
         children.ask_app(AppId::Notes);
         assert_eq!(seen.recv_timeout(WAIT).unwrap().0, Some(Role::App));
         assert_eq!(seen.recv_timeout(WAIT).unwrap().0, None);
 
-        // the island leaves when it is switched off, the window host when the shell leaves
+        // the island leaves when it is switched off, the windows when the shell leaves
         children.want_island(false);
         assert_eq!(seen.recv_timeout(WAIT).expect("the island leaves").0, None);
         let started = Instant::now();
         children.shutdown(Duration::from_secs(10));
-        assert!(started.elapsed() < Duration::from_secs(8), "the window host left by itself, not ended");
-        assert_eq!(seen.recv_timeout(WAIT).expect("the window host leaves").0, None);
+        assert!(started.elapsed() < Duration::from_secs(8), "the windows left by themselves, not ended");
+        for _ in 0..2 {
+            assert_eq!(seen.recv_timeout(WAIT).expect("Settings and the window host leave").0, None);
+        }
         drop(server);
     }
 

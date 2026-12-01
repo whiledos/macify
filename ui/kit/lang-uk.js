@@ -125,4 +125,11 @@ Object.assign(uk, {
   "Clear (Liquid Glass)": "Прозорі (Liquid Glass)",
   "See-through tiles, each a lens in the Dock's glass.": "Прозорі плитки, кожна — лінза в склі Dock.",
   "The symbols in one colour.": "Символи в одному кольорі.",
+  "Network": "Мережа", "Displays": "Монітори", "Wallpaper": "Шпалери", "Keyboard": "Клавіатура", "Mouse": "Миша", "Users": "Користувачі", "Wi-Fi": "Wi-Fi", "Bluetooth": "Bluetooth", "Battery": "Акумулятор",
+  "Custom color": "Власний колір", "Windows keeps these settings; Macify shows them as they are now.": "Ці налаштування зберігає Windows; Macify показує їхній поточний стан.",
+  "Reading…": "Читання…", "Open Windows Settings…": "Відкрити параметри Windows…", "Status": "Стан", "Connected": "Підключено", "Not connected": "Немає підключення",
+  "Network name": "Назва мережі", "Connection": "Підключення", "Mobile data": "Мобільна мережа", "Ethernet": "Ethernet", "Internet access": "Доступ до інтернету", "Yes": "Так", "No": "Ні", "On": "Увімк.", "Off": "Вимк.",
+  "Main display": "Основний монітор", "Display": "Монітор", "Input languages": "Мови введення", "Pointer speed": "Швидкість вказівника", "Enhance pointer precision": "Підвищена точність вказівника",
+  "Primary button": "Основна кнопка", "Right": "Права", "Left": "Ліва", "Picture": "Зображення", "Solid color": "Суцільний колір", "Level": "Заряд", "Power": "Живлення",
+  "Charging": "Заряджається", "Plugged in": "Від мережі", "On battery": "Від акумулятора", "User name": "Ім'я користувача", "Computer": "Комп'ютер", "Close": "Закрити", "Minimize": "Згорнути", "Zoom": "Збільшити", "Macify Settings": "Налаштування Macify",
 });

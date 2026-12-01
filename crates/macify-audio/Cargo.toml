@@ -1,0 +1,17 @@
+[package]
+name = "macify-audio"
+description = "Windows' sound: outputs and microphones, which one is used, levels and each app's share"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+# No doctests here, and a doctest run needs rustdoc.exe, which not every setup has.
+doctest = false
+
+[dependencies]
+macify-winshell.workspace = true
+serde.workspace = true
+windows.workspace = true
+windows-core.workspace = true
