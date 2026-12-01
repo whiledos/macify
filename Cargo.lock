@@ -1867,12 +1867,16 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 name = "macify"
 version = "2.0.0-alpha.1"
 dependencies = [
+ "macify-audio",
  "macify-compositor",
  "macify-core",
+ "macify-files",
  "macify-ipc",
  "macify-notify",
+ "macify-panels",
  "macify-spotlight",
  "macify-store",
+ "macify-ui",
  "macify-winshell",
  "serde",
  "serde_json",
@@ -2040,6 +2044,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "macify-panels"
+version = "2.0.0-alpha.1"
+dependencies = [
+ "image",
+ "macify-audio",
+ "macify-core",
+ "macify-spotlight",
+ "macify-ui",
+ "serde_json",
+]
+
+[[package]]
 name = "macify-settings"
 version = "2.0.0-alpha.1"
 dependencies = [
@@ -2069,6 +2085,7 @@ name = "macify-spotlight"
 version = "2.0.0-alpha.1"
 dependencies = [
  "macify-core",
+ "macify-files",
  "serde",
  "windows 0.62.2",
 ]

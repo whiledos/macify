@@ -4,6 +4,7 @@ members = [
     "apps/settings",
     "crates/macify-audio",
     "crates/macify-core",
+    "crates/macify-panels",
     "crates/macify-ipc",
     "crates/macify-store",
     "crates/macify-ui",
@@ -46,6 +47,7 @@ macify-spaces = { path = "crates/macify-spaces" }
 macify-files = { path = "crates/macify-files" }
 macify-spotlight = { path = "crates/macify-spotlight" }
 macify-notify = { path = "crates/macify-notify" }
+macify-panels = { path = "crates/macify-panels" }
 macify-settings = { path = "apps/settings" }
 macify-compositor = { path = "crates/macify-compositor" }
 
@@ -112,6 +114,7 @@ features = [
     "Win32_System_Shutdown",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_System_Time",
     "Win32_System_WinRT",
     "Win32_System_WinRT_Direct3D11",
     "Win32_System_WinRT_Graphics_Capture",

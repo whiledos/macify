@@ -284,6 +284,16 @@ pub struct Node {
     pub flat: bool,
     /// Lies over everything else and keeps the keyboard and the wheel to itself (a sheet's scrim).
     pub modal: bool,
+    /// While this has the keyboard, Tab goes to the app instead of moving the focus.
+    pub keeps_tab: bool,
+    /// The app hears when the pointer comes onto it ([`crate::Event::Hover`]).
+    pub tells_hover: bool,
+    /// Dragging it sends [`crate::Event::Drag`].
+    pub draggable: bool,
+    /// Moved from where the layout put it, DIP.
+    pub offset: (f32, f32),
+    /// The window takes the height this node needs (a panel that fits its content). Only on the root.
+    pub fits: bool,
     pub name: Option<String>,
     pub role: Option<Role>,
     pub opacity: f32,
@@ -324,6 +334,11 @@ impl Node {
             passive: false,
             flat: false,
             modal: false,
+            keeps_tab: false,
+            tells_hover: false,
+            draggable: false,
+            offset: (0.0, 0.0),
+            fits: false,
             name: None,
             role: None,
             opacity: 1.0,
@@ -523,6 +538,26 @@ impl Node {
         self.modal = true;
         self
     }
+    pub fn keeps_tab(mut self) -> Self {
+        self.keeps_tab = true;
+        self
+    }
+    pub fn tells_hover(mut self) -> Self {
+        self.tells_hover = true;
+        self
+    }
+    pub fn draggable(mut self) -> Self {
+        self.draggable = true;
+        self
+    }
+    pub fn offset(mut self, x: f32, y: f32) -> Self {
+        self.offset = (x, y);
+        self
+    }
+    pub fn fits(mut self) -> Self {
+        self.fits = true;
+        self
+    }
     pub fn name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
         self
@@ -570,6 +605,9 @@ impl Node {
 
     /// Whether the keyboard can reach it, and clicks act on it.
     pub fn interactive(&self) -> bool {
+        if self.enabled && self.draggable {
+            return true;
+        }
         self.enabled
             && matches!(
                 self.kind,

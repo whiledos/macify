@@ -24,6 +24,12 @@ pub enum Event {
     Key { key: Key, mods: Mods },
     /// A click on nothing (a panel dismisses itself).
     Outside,
+    /// The pointer came onto a node that asks to be told ([`crate::Node::tells_hover`]).
+    Hover { id: String },
+    /// A draggable node was dragged: how far from where it was pressed.
+    Drag { id: String, dx: f32, dy: f32 },
+    /// A drag ended.
+    Released { id: String },
     /// The window came to the front, or left it.
     Active(bool),
     /// The close button, Alt+F4 or Ctrl+W: the app answers with [`Cx::close`] or keeps its window.
@@ -78,6 +84,8 @@ pub enum Request {
     /// Bring row `index` of a list into view.
     Reveal { list: String, index: usize },
     ScrollTop(String),
+    /// Scroll what holds a node until it shows.
+    Show(String),
     /// The window's size in DIP (panels that fit their content).
     Resize(Size),
     Title(String),
@@ -111,6 +119,9 @@ impl Cx {
     }
     pub fn scroll_top(&mut self, id: impl Into<String>) {
         self.request(Request::ScrollTop(id.into()));
+    }
+    pub fn show(&mut self, id: impl Into<String>) {
+        self.request(Request::Show(id.into()));
     }
 }
 

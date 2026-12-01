@@ -38,7 +38,8 @@ fn main() {
         .setup(move |app| {
             let handle = app.handle().clone();
             link::emit_settings(&handle);
-            if !smoke {
+            // the web Spotlight is shown only for comparison (MACIFY_WEB_UI=1); the shell's is native
+            if !smoke && std::env::var_os("MACIFY_WEB_UI").is_some() {
                 spotlight::warm_up();
             }
             link::report_windows(handle.clone());

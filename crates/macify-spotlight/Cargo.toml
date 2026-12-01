@@ -12,5 +12,6 @@ doctest = false
 
 [dependencies]
 macify-core.workspace = true
+macify-files.workspace = true
 serde.workspace = true
 windows.workspace = true

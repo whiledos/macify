@@ -1,5 +1,5 @@
 //! Spotlight's global shortcut and the clipboard history, both kept by the shell so they work while no window of
-//! Macify is open. The Spotlight window itself is shown by the web window host.
+//! Macify is open. The Spotlight panel is the shell's own (`panels`).
 
 use std::sync::{
     Mutex, PoisonError,
@@ -20,7 +20,7 @@ use windows::Win32::{
     },
 };
 
-use crate::children::Children;
+use crate::open::Opener;
 
 const HOTKEY_ID: i32 = 0x4D53;
 const REREAD: u32 = WM_APP + 60;
@@ -74,7 +74,7 @@ fn reread() {
 }
 
 /// Start the shortcut's thread and the clipboard listener.
-pub fn start(children: Children) {
+pub fn start(opener: Opener) {
     clipboard::listen();
     clipboard::set_recording(settings::get().spotlight.clipboard_history);
     let started = std::thread::Builder::new().name("macify-hotkey".into()).spawn(move || unsafe {
@@ -84,7 +84,7 @@ pub fn start(children: Children) {
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
             match message.message {
                 WM_HOTKEY if !macify_compositor::fullscreen_in_front() => {
-                    children.open(Window::Spotlight { mode: SpotlightMode::Search });
+                    opener.open(Window::Spotlight { mode: SpotlightMode::Search });
                 }
                 REREAD => register(),
                 _ => {}

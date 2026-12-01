@@ -103,15 +103,17 @@ pub struct Spec {
     pub at: Option<(i32, i32)>,
     /// A panel that hears [`Event::Outside`] when another window comes to the front.
     pub dismiss: bool,
+    /// A panel moved by its drag regions.
+    pub movable: bool,
 }
 
 impl Spec {
     pub fn window(title: impl Into<String>, size: Size) -> Self {
-        Self { title: title.into(), style: Style::Window, material: Material::Mica, size, min: Size::new(480.0, 360.0), at: None, dismiss: false }
+        Self { title: title.into(), style: Style::Window, material: Material::Mica, size, min: Size::new(480.0, 360.0), at: None, dismiss: false, movable: false }
     }
 
     pub fn panel(title: impl Into<String>, size: Size) -> Self {
-        Self { title: title.into(), style: Style::Panel, material: Material::Glass, size, min: Size::new(0.0, 0.0), at: None, dismiss: true }
+        Self { title: title.into(), style: Style::Panel, material: Material::Glass, size, min: Size::new(0.0, 0.0), at: None, dismiss: true, movable: false }
     }
 }
 
@@ -180,6 +182,7 @@ pub struct Ui(Rc<Shared>);
 struct Window {
     id: WindowId,
     style: Style,
+    movable: bool,
     hwnd: Cell<isize>,
     ui: Weak<Shared>,
     state: RefCell<State>,
@@ -206,6 +209,8 @@ struct State {
     tracking_frame: bool,
     ime: bool,
     regions: Vec<Region>,
+    /// When it was last hidden.
+    hidden: Option<Instant>,
     /// What a screen reader was last told.
     told: a11y::Told,
 }
@@ -296,7 +301,11 @@ pub fn glass_regions(layout: &Layout, scale: f32) -> Vec<Region> {
         .filter(|(index, item)| item.node.glass.is_some() && item.glass == Some(*index) && !item.rect.is_empty() && !item.overlay)
         .filter_map(|(_, item)| {
             let glass = item.node.glass?;
-            let rect = item.rect.snap(scale);
+            // glass scrolled out of its list goes with it
+            let rect = item.rect.intersect(item.clip).snap(scale);
+            if rect.is_empty() {
+                return None;
+            }
             let radius = item.node.radius.min(rect.h / 2.0).min(rect.w / 2.0);
             let mut region = Region::new([rect.x * scale, rect.y * scale, rect.w * scale, rect.h * scale], radius * scale);
             region.variant = if glass.clear { Variant::Clear } else { Variant::Regular };
@@ -415,6 +424,7 @@ impl Ui {
         let window = Rc::new(Window {
             id,
             style: spec.style,
+            movable: spec.movable,
             hwnd: Cell::new(0),
             ui: Rc::downgrade(&self.0),
             state: RefCell::new(State {
@@ -432,6 +442,7 @@ impl Ui {
                 tracking_frame: false,
                 ime: true,
                 regions: Vec::new(),
+                hidden: None,
                 told: a11y::Told::default(),
             }),
             created: hooks.created,
@@ -495,6 +506,14 @@ impl Ui {
         self.window(id).is_some_and(|window| unsafe { IsWindowVisible(window.handle()).as_bool() })
     }
 
+    /// How long ago a window that is hidden now was hidden (a panel dismissed by the very click that asks for it
+    /// again stays closed).
+    pub fn hidden_for(&self, id: WindowId) -> Option<std::time::Duration> {
+        let window = self.window(id)?;
+        let hidden = window.state.try_borrow().ok()?.hidden?;
+        (!self.visible(id)).then(|| hidden.elapsed())
+    }
+
     /// Show a window and bring it to the front.
     pub fn show(&self, id: WindowId) {
         if let Some(window) = self.window(id) {
@@ -505,6 +524,13 @@ impl Ui {
     pub fn hide(&self, id: WindowId) {
         if let Some(window) = self.window(id) {
             window.hide();
+        }
+    }
+
+    /// Ask a window to close the way its close button does (a panel hides itself).
+    pub fn ask_close(&self, id: WindowId) {
+        if let Some(window) = self.window(id) {
+            window.notify(Event::CloseRequested);
         }
     }
 
@@ -553,9 +579,19 @@ impl Ui {
         }
     }
 
-    /// Draw a window now (it is drawn by itself when it changes; tests use this).
+    /// Draw a window now (it is drawn by itself when it changes; a hidden one before it is placed, and tests).
     pub fn render(&self, id: WindowId) -> bool {
-        self.window(id).is_some_and(|window| window.render(false).is_some())
+        let Some(window) = self.window(id) else { return false };
+        let drawn = window.render(false).is_some();
+        if drawn {
+            window.after();
+        }
+        drawn
+    }
+
+    /// The size of a window's content as asked for, DIP (a panel that fits its content asks for a new height).
+    pub fn size(&self, id: WindowId) -> Option<Size> {
+        self.window(id)?.state.try_borrow().ok().map(|state| state.spec.size)
     }
 
     /// Run until [`Ui::quit`].
@@ -696,7 +732,7 @@ impl Window {
                     }
                     Request::Quit => PostQuitMessage(0),
                     // the engine does these itself
-                    Request::Focus(_) | Request::Reveal { .. } | Request::ScrollTop(_) => {}
+                    Request::Focus(_) | Request::Reveal { .. } | Request::ScrollTop(_) | Request::Show(_) => {}
                 }
             }
         }
@@ -820,6 +856,11 @@ impl Window {
         let hwnd = self.handle();
         let appears = unsafe { !IsWindowVisible(hwnd).as_bool() };
         if appears {
+            if self.style == Style::Panel
+                && let Ok(mut state) = self.state.try_borrow_mut()
+            {
+                state.engine.appear();
+            }
             self.notify(Event::Shown);
             // the first frame is ready before the window appears
             self.render(false);
@@ -846,6 +887,7 @@ impl Window {
         if let Ok(mut state) = self.state.try_borrow_mut() {
             state.layers = None;
             state.last_frame = None;
+            state.hidden = Some(Instant::now());
         }
     }
 
@@ -963,6 +1005,12 @@ impl Window {
                 }
                 done
             }
+            WM_NCHITTEST if self.movable && !frame => {
+                let point = self.client_point(lparam);
+                let at = self.dip(point.x, point.y);
+                let drags = self.with(|state, renderer| state.engine.frame(&mut renderer.text).hit(at)).is_some_and(|hit| hit.target.is_none() && hit.drag);
+                Some(LRESULT(if drags { HTCAPTION } else { HTCLIENT } as isize))
+            }
             WM_NCHITTEST if frame => {
                 let usual = unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
                 if usual.0 != HTCLIENT as isize {
@@ -998,7 +1046,12 @@ impl Window {
                 unsafe {
                     let _ = ValidateRect(Some(hwnd), None);
                 }
-                match self.render(true) {
+                let drawn = self.render(true);
+                // a view that fits its content may ask for a new size while it is built
+                if drawn.is_some() {
+                    self.after();
+                }
+                match drawn {
                     Some(true) if unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() } => self.invalidate(),
                     Some(_) => {}
                     // in use further up the stack: draw after that

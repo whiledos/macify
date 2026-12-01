@@ -1,9 +1,10 @@
 //! `macify.exe`, the shell (PLAN.md section 3). It is native: no web view runs in this process.
 //!
 //! * the **compositor thread** (`macify-compositor`) owns the Dock, the menu bar, menus and the other glass;
+//! * the **panels thread** (`panels`) shows Spotlight, Sound, the Notification Center and the Glass Lab;
 //! * the **main thread** owns the tray icon;
-//! * the **children** run apart and talk over `macify-ipc`: `macify-island.exe` (while the island is on) and
-//!   `macify-web.exe` (the windows that are still web pages, while one is wanted);
+//! * the **children** run apart and talk over `macify-ipc`: `macify-island.exe` (while the island is on),
+//!   `macify-apps.exe` (one per open app) and `macify-web.exe` (the windows that are still web pages);
 //! * `macify-guard.exe` watches this process and undoes the system changes if it dies.
 
 #![windows_subsystem = "windows"]
@@ -11,6 +12,8 @@
 mod children;
 mod ipc;
 mod menu;
+mod open;
+mod panels;
 mod spotlight_keys;
 mod supervisor;
 mod theme;
@@ -40,7 +43,7 @@ use windows::{
     core::{HSTRING, w},
 };
 
-use crate::{children::Children, menu::Choice};
+use crate::{children::Children, menu::Choice, open::Opener, panels::Panels};
 
 /// How long the children get to save and quit before they are ended.
 const CHILDREN_QUIT: Duration = Duration::from_secs(3);
@@ -142,7 +145,14 @@ fn run() -> Result<(), String> {
         .map_err(|error| format!("could not start: {error}"))?;
     let exclude = children.clone();
     macify_compositor::on_foreign_window(move |window, excluded| exclude.exclude(window, excluded));
-    set_openers(&children);
+    // without the native panels the web screens stand in for them
+    let panels = if children::web_ui() {
+        None
+    } else {
+        Panels::start(children.clone()).map_err(|error| log::error(format!("could not start the panels: {error}"))).ok()
+    };
+    let opener = Opener::new(children.clone(), panels.clone());
+    set_openers(&opener);
 
     // the Dock and the bar first: they are the part that can fail, and they must not leave half a shell behind
     let compositor = macify_compositor::spawn(tray::request_quit)?;
@@ -168,14 +178,14 @@ fn run() -> Result<(), String> {
             None
         }
     };
-    spotlight_keys::start(children.clone());
+    spotlight_keys::start(opener.clone());
     theme::start_sync();
 
-    let chooser = children.clone();
-    let tray = tray::Tray::install(move |choice| choose(&chooser, choice))
+    let chooser = (opener.clone(), children.clone());
+    let tray = tray::Tray::install(move |choice| choose(&chooser.0, &chooser.1, choice))
         .map_err(|error| log::error(format!("could not make the tray icon: {error}")))
         .ok();
-    developer_aids(&children);
+    developer_aids(&opener);
     // a newer Macify is offered in an alert a few seconds after start
     update::start();
     log::info("macify is up");
@@ -184,6 +194,9 @@ fn run() -> Result<(), String> {
 
     // leaving: data first, then the windows and the island, the shell last
     drop(tray);
+    if let Some(panels) = &panels {
+        panels.quit();
+    }
     settings::flush();
     children.shutdown(CHILDREN_QUIT);
     drop(server);
@@ -196,17 +209,17 @@ fn run() -> Result<(), String> {
 }
 
 /// What the Dock, the bar and menus open; each only queues the request.
-fn set_openers(children: &Children) {
-    let opener = children.clone();
-    macify_compositor::set_settings_opener(move |panel| opener.open(Window::Settings { panel: Some(panel.to_owned()) }));
-    let opener = children.clone();
-    macify_compositor::set_spotlight_opener(move |mode| opener.open(Window::Spotlight { mode: SpotlightMode::from_id(mode) }));
-    let opener = children.clone();
-    macify_compositor::set_center_opener(move || opener.open(Window::NotificationCenter));
-    let opener = children.clone();
-    macify_compositor::set_sound_opener(move |x, y| opener.open(Window::Sound { x, y }));
-    let opener = children.clone();
-    macify_compositor::set_finder_opener(move || opener.open(Window::Finder { path: None }));
+fn set_openers(opener: &Opener) {
+    let open = opener.clone();
+    macify_compositor::set_settings_opener(move |panel| open.open(Window::Settings { panel: Some(panel.to_owned()) }));
+    let open = opener.clone();
+    macify_compositor::set_spotlight_opener(move |mode| open.open(Window::Spotlight { mode: SpotlightMode::from_id(mode) }));
+    let open = opener.clone();
+    macify_compositor::set_center_opener(move || open.open(Window::NotificationCenter));
+    let open = opener.clone();
+    macify_compositor::set_sound_opener(move |x, y| open.open(Window::Sound { x, y }));
+    let open = opener.clone();
+    macify_compositor::set_finder_opener(move || open.open(Window::Finder { path: None }));
 }
 
 /// Every settings change reaches the children, starts or stops the island and keeps the login entry in sync.
@@ -230,12 +243,12 @@ fn follow_settings(children: &Children, initial: &settings::Settings) {
 }
 
 /// What a choice in the tray menu does.
-fn choose(children: &Children, choice: Choice) {
+fn choose(opener: &Opener, children: &Children, choice: Choice) {
     match choice {
         Choice::Timer(seconds) => children.island_timer(seconds),
-        Choice::Finder => children.open(Window::Finder { path: None }),
-        Choice::Settings => children.open(Window::Settings { panel: None }),
-        Choice::GlassLab => children.open(Window::GlassLab),
+        Choice::Finder => opener.open(Window::Finder { path: None }),
+        Choice::Settings => opener.open(Window::Settings { panel: None }),
+        Choice::GlassLab => opener.open(Window::GlassLab),
         Choice::Quit => tray::request_quit(),
         other => {
             settings::update(|all| {
@@ -246,15 +259,15 @@ fn choose(children: &Children, choice: Choice) {
 }
 
 /// `MACIFY_OPEN_SETTINGS`, `MACIFY_OPEN_FINDER` (a path, or 1) and `MACIFY_OPEN_GLASS_LAB` open a window at start.
-fn developer_aids(children: &Children) {
+fn developer_aids(opener: &Opener) {
     if std::env::var_os("MACIFY_OPEN_SETTINGS").is_some() {
-        children.open(Window::Settings { panel: None });
+        opener.open(Window::Settings { panel: None });
     }
     if let Ok(path) = std::env::var("MACIFY_OPEN_FINDER") {
-        children.open(Window::Finder { path: Some(path).filter(|path| path.len() > 1) });
+        opener.open(Window::Finder { path: Some(path).filter(|path| path.len() > 1) });
     }
     if std::env::var_os("MACIFY_OPEN_GLASS_LAB").is_some() {
-        children.open(Window::GlassLab);
+        opener.open(Window::GlassLab);
     }
 }
 

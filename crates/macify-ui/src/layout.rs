@@ -308,6 +308,7 @@ impl Placer<'_> {
     }
 
     fn arrange(&mut self, mut node: Node, rect: Rect, id: String, inherited: &Inherited, layout: &mut Layout) {
+        let rect = rect.offset(node.offset.0, node.offset.1);
         let children = std::mem::take(&mut node.children);
         let named = node.id.is_some();
         let id = node.id.clone().unwrap_or(id);

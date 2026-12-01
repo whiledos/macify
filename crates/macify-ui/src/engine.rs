@@ -88,6 +88,8 @@ enum Grab {
     /// A scroll thumb, held this far from its top.
     Scrollbar(f32),
     Popup,
+    /// A draggable node, pressed here.
+    Drag(Point),
 }
 
 #[derive(Clone, Debug)]
@@ -126,6 +128,8 @@ pub struct Engine {
     pointer: Option<Point>,
     press: Option<Press>,
     popup: Option<Popup>,
+    /// A panel appearing, 0 .. 1.
+    appear: Option<Spring>,
     /// What the window should do.
     requests: Vec<Request>,
     clipboard: Box<dyn Clipboard>,
@@ -148,6 +152,7 @@ impl Engine {
             pointer: None,
             press: None,
             popup: None,
+            appear: None,
             requests: Vec::new(),
             clipboard: Box::new(PrivateClipboard::default()),
         }
@@ -183,6 +188,16 @@ impl Engine {
 
     /// Build the view again at the next frame.
     pub fn invalidate(&mut self) {
+        self.stale = true;
+    }
+
+    /// A panel is appearing: it fades in and settles from just above.
+    pub fn appear(&mut self) {
+        self.appear = (!self.theme.reduce_motion).then(|| {
+            let mut spring = Spring::new(0.0, motions::PANEL);
+            spring.to(1.0);
+            spring
+        });
         self.stale = true;
     }
 
@@ -230,11 +245,21 @@ impl Engine {
         let mut layout = Layout::default();
         {
             let app = &mut self.app;
-            let root = app.view(&ViewCx { size, theme: &theme, lang, focused: focused.as_deref(), scroll: &offset });
+            let mut root = app.view(&ViewCx { size, theme: &theme, lang, focused: focused.as_deref(), scroll: &offset });
+            let shown = self.appear.map_or(1.0, |spring| spring.value.clamp(0.0, 1.0));
+            root.opacity *= shown;
+            if root.fits {
+                let mut none = |_: &str, _: usize| Node::stack();
+                let wanted = Placer { measure: &mut *measure, rows: &mut none, offset: &offset }.measure(&root, size.w).h.round();
+                let asked = Request::Resize(Size::new(size.w, wanted));
+                if (wanted - size.h).abs() >= 1.0 && !self.requests.contains(&asked) {
+                    self.requests.push(asked);
+                }
+            }
             let mut rows = |list: &str, index: usize| {
                 app.row(list, index, &ViewCx { size, theme: &theme, lang, focused: focused.as_deref(), scroll: &offset })
             };
-            let bounds = Rect::new(0.0, 0.0, size.w, size.h);
+            let bounds = Rect::new(0.0, (shown - 1.0) * 10.0, size.w, size.h);
             Placer { measure: &mut *measure, rows: &mut rows, offset: &offset }.place(root, bounds, false, &mut layout);
             if let Some(popup) = &self.popup {
                 match layout.item(&popup.owner) {
@@ -362,12 +387,21 @@ impl Engine {
         if let Some(popup) = &mut self.popup {
             moving |= popup.appear.advance(seconds);
         }
+        if let Some(appear) = &mut self.appear {
+            let still = appear.advance(seconds);
+            moving |= still;
+            self.stale = true;
+            if !still {
+                self.appear = None;
+            }
+        }
         moving
     }
 
     pub fn animating(&self) -> bool {
         self.widgets.values().any(|widget| widget.scroll.is_some_and(|s| !s.settled()) || widget.animation.is_some_and(|s| !s.settled()))
             || self.popup.as_ref().is_some_and(|popup| !popup.appear.settled())
+            || self.appear.is_some()
     }
 
     pub fn popup_appearance(&self) -> f32 {
@@ -415,6 +449,10 @@ impl Engine {
                         scroll.snap(0.0);
                         self.stale = true;
                     }
+                }
+                Request::Show(id) => {
+                    self.frame(measure);
+                    self.scroll_into_view(&id);
                 }
                 other => self.requests.push(other),
             }
@@ -552,6 +590,10 @@ impl Engine {
                     self.drag_thumb(&press.id, at, held);
                     return true;
                 }
+                Grab::Drag(start) => {
+                    self.emit(Event::Drag { id: press.id, dx: at.x - start.x, dy: at.y - start.y }, measure);
+                    return true;
+                }
                 Grab::Control | Grab::Popup => {}
             }
         }
@@ -567,8 +609,14 @@ impl Engine {
             }
         }
         let changed = hover != self.hover || hit.row != self.hover_row;
+        let came = hover.as_ref().filter(|(id, _)| self.hover.as_ref().is_none_or(|(before, _)| before != id)).map(|(id, _)| id.clone());
         self.hover = hover;
         self.hover_row = hit.row;
+        if let Some(id) = came
+            && self.layout.item(&id).is_some_and(|item| item.node.tells_hover)
+        {
+            self.emit(Event::Hover { id }, measure);
+        }
         changed
     }
 
@@ -635,6 +683,10 @@ impl Engine {
         let item = &self.layout.items[index];
         let id = item.id.clone();
         let part = part_at(item, at);
+        if item.node.draggable {
+            self.press = Some(Press { id, grab: Grab::Drag(at), part });
+            return;
+        }
         match item.node.kind {
             Kind::Slider { .. } => {
                 self.press = Some(Press { id: id.clone(), grab: Grab::Slider, part });
@@ -680,6 +732,10 @@ impl Engine {
 
     fn pointer_up(&mut self, at: Point, measure: &mut dyn Measure) {
         let Some(press) = self.press.take() else { return };
+        if matches!(press.grab, Grab::Drag(_)) {
+            self.emit(Event::Released { id: press.id }, measure);
+            return;
+        }
         let hit = self.layout.hit(at);
         let on = hit.target.map(|index| &self.layout.items[index]).filter(|item| item.id == press.id);
         let Some(item) = on else { return };
@@ -697,7 +753,7 @@ impl Engine {
                 let (id, node) = (item.id.clone(), item.node.clone());
                 self.activate(id, node, part, measure);
             }
-            Grab::Slider | Grab::Field | Grab::Scrollbar(_) => {}
+            Grab::Slider | Grab::Field | Grab::Scrollbar(_) | Grab::Drag(_) => {}
         }
     }
 
@@ -884,7 +940,8 @@ impl Engine {
             self.stale = true;
             return;
         }
-        if key == Key::Tab && !mods.ctrl && !mods.alt {
+        let keeps_tab = self.focus.as_ref().and_then(|id| self.layout.item(id)).is_some_and(|item| item.node.keeps_tab);
+        if key == Key::Tab && !mods.ctrl && !mods.alt && !keeps_tab {
             self.move_focus(mods.shift);
             return;
         }

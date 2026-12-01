@@ -45,6 +45,28 @@ pub fn image_of(path: &Path, size: u32, kind: ImageKind) -> Option<Vec<u8>> {
     png(&pixels)
 }
 
+/// Like [`image_of`], as premultiplied BGRA pixels for native drawing.
+pub fn pixels_of(path: &Path, size: u32, kind: ImageKind) -> Option<Pixels> {
+    if path.is_dir() && path.parent().is_some() && !matches!(kind, ImageKind::Thumbnail)
+        && let Some(folder) = macify_winshell::apps::custom_png("folder")
+        && let Ok(picture) = image::load_from_memory_with_format(&folder, image::ImageFormat::Png)
+    {
+        // an installed macOS folder is usually much larger than it is drawn
+        let picture = picture.thumbnail(size, size).to_rgba8();
+        let (width, height) = picture.dimensions();
+        let mut data = Vec::with_capacity(picture.as_raw().len());
+        for pixel in picture.pixels() {
+            let [r, g, b, a] = pixel.0;
+            let premultiply = |c: u8| ((u32::from(c) * u32::from(a) + 127) / 255) as u8;
+            data.extend_from_slice(&[premultiply(b), premultiply(g), premultiply(r), a]);
+        }
+        return Some(Pixels { width, height, data });
+    }
+    ensure_com();
+    let pixels = shell_image(path, size.clamp(16, 1024) as i32, kind)?;
+    pixels.data.as_chunks::<4>().0.iter().any(|px| px[3] > 8).then_some(pixels)
+}
+
 pub fn data_url(path: &Path, size: u32, kind: ImageKind) -> Option<String> {
     image_of(path, size, kind).map(|bytes| data_url_of(&bytes))
 }
