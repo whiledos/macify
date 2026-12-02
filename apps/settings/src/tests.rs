@@ -77,6 +77,29 @@ fn every_setting_is_on_a_panel_that_can_be_reached() {
 }
 
 #[test]
+fn every_text_of_the_panels_is_translated() {
+    // the same in every language: shortcuts, product names, a dash, the language names themselves
+    const SAME: [&str; 10] = ["—", "Alt", "Ctrl", "Shift", "Alt+Space", "Ctrl+Space", "Ctrl+Alt+Space", "English", "Русский", "Українська"];
+    let mut texts: Vec<&str> = Vec::new();
+    for panel in &model::description().panels {
+        texts.push(&panel.title);
+        for group in &panel.groups {
+            texts.extend(group.title.as_deref());
+            for row in &group.rows {
+                texts.push(&row.label);
+                texts.extend(row.help.as_deref());
+                texts.extend(row.confirm.as_deref());
+                texts.extend(row.ends.iter().flat_map(|(low, high)| [low.as_str(), high.as_str()]));
+                texts.extend(row.options.iter().map(|(_, label)| label.as_str()));
+            }
+        }
+    }
+    let missing: Vec<&str> =
+        texts.into_iter().filter(|text| !text.is_empty() && !SAME.contains(text) && !(Lang::Russian.has(text) && Lang::Ukrainian.has(text))).collect();
+    assert!(missing.is_empty(), "{missing:?}");
+}
+
+#[test]
 fn changes_go_to_the_shell_and_show_at_once() {
     let (mut engine, asked) = engine(&Settings::default(), Size::new(900.0, 2000.0));
     click(&mut engine, "set:general.openAtLogin");

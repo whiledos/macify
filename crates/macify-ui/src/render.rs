@@ -355,6 +355,10 @@ impl Renderer {
         self.images.get(key).map(|entry| entry.0.clone())
     }
 
+    pub fn forget_image(&mut self, key: &str) {
+        self.images.remove(key);
+    }
+
     /// The geometry of one path part of a symbol, in the symbol's 24 × 24 grid.
     pub fn symbol_path(&mut self, symbol: Symbol, part: usize) -> Result<Option<ID2D1PathGeometry>> {
         if let Some(found) = self.paths.get(&(symbol, part)) {

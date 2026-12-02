@@ -6,6 +6,6 @@ cd /d %~dp0..
 if exist target\quick\macify.exe (target\quick\macify.exe --quit) else if exist target\release\macify.exe (target\release\macify.exe --quit)
 taskkill /im macify.exe >nul 2>&1
 timeout /t 2 /nobreak >nul
-cargo build --profile quick -p macify -p macify-island -p macify-web -p macify-apps -p macify-guard || (echo BUILD FAILED & pause & exit /b 1)
+cargo build --profile quick -p macify -p macify-island -p macify-apps -p macify-guard || (echo BUILD FAILED & pause & exit /b 1)
 start "" "%cd%\target\quick\macify.exe"
 echo Started.

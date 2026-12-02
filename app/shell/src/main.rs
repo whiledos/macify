@@ -4,7 +4,7 @@
 //! * the **panels thread** (`panels`) shows Spotlight, Sound, the Notification Center and the Glass Lab;
 //! * the **main thread** owns the tray icon;
 //! * the **children** run apart and talk over `macify-ipc`: `macify-island.exe` (while the island is on),
-//!   `macify-apps.exe` (one per open app) and `macify-web.exe` (the windows that are still web pages);
+//!   `macify-apps.exe` (one per open app: Finder, Settings);
 //! * `macify-guard.exe` watches this process and undoes the system changes if it dies.
 
 #![windows_subsystem = "windows"]
@@ -143,14 +143,8 @@ fn run() -> Result<(), String> {
     let pipe_name = pipe::unique_name("Macify");
     let children = Children::start(children::starter(folder, pipe_name.clone()))
         .map_err(|error| format!("could not start: {error}"))?;
-    let exclude = children.clone();
-    macify_compositor::on_foreign_window(move |window, excluded| exclude.exclude(window, excluded));
-    // without the native panels the web screens stand in for them
-    let panels = if children::web_ui() {
-        None
-    } else {
-        Panels::start(children.clone()).map_err(|error| log::error(format!("could not start the panels: {error}"))).ok()
-    };
+    // without them Spotlight, Sound and the Notification Center cannot be opened; the rest of the shell runs
+    let panels = Panels::start(children.clone()).map_err(|error| log::error(format!("could not start the panels: {error}"))).ok();
     let opener = Opener::new(children.clone(), panels.clone());
     set_openers(&opener);
 

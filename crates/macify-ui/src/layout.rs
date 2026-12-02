@@ -32,12 +32,21 @@ pub struct Item {
 
 impl Item {
     pub fn scrolls(&self) -> bool {
-        matches!(self.node.kind, Kind::Scroll | Kind::List { .. })
+        matches!(self.node.kind, Kind::Scroll | Kind::ScrollX | Kind::List { .. })
+    }
+
+    pub fn is_horizontal(&self) -> bool {
+        matches!(self.node.kind, Kind::ScrollX)
     }
 
     /// The most it can scroll.
     pub fn reach(&self) -> f32 {
-        (self.content.h - self.rect.inset(self.node.padding).h).max(0.0)
+        let view = self.rect.inset(self.node.padding);
+        if self.is_horizontal() {
+            (self.content.w - view.w).max(0.0)
+        } else {
+            (self.content.h - view.h).max(0.0)
+        }
     }
 
     /// Whether the pointer stops on it: it draws something or reacts, so what is under it is covered.
@@ -105,13 +114,22 @@ impl Layout {
         }
     }
 
-    /// The innermost scroller under the point that has something to scroll.
+    /// The innermost vertical scroller under the point that has something to scroll.
     pub fn scroller(&self, at: Point) -> Option<usize> {
         // under a sheet nothing scrolls
         let modal = self.items.iter().any(|item| item.node.modal);
         (0..self.items.len()).rev().find(|&index| {
             let item = &self.items[index];
-            item.scrolls() && item.reach() > 0.0 && item.rect.contains(at) && item.clip.contains(at) && (!modal || item.overlay)
+            item.scrolls() && !item.is_horizontal() && item.reach() > 0.0 && item.rect.contains(at) && item.clip.contains(at) && (!modal || item.overlay)
+        })
+    }
+
+    /// The innermost horizontal scroller under the point that has something to scroll.
+    pub fn scroller_x(&self, at: Point) -> Option<usize> {
+        let modal = self.items.iter().any(|item| item.node.modal);
+        (0..self.items.len()).rev().find(|&index| {
+            let item = &self.items[index];
+            item.is_horizontal() && item.reach() > 0.0 && item.rect.contains(at) && item.clip.contains(at) && (!modal || item.overlay)
         })
     }
 
@@ -179,6 +197,7 @@ impl Placer<'_> {
     fn content(&mut self, node: &Node, inner: f32) -> Size {
         match &node.kind {
             Kind::Flex(Direction::Row) => self.row_size(node, inner),
+            Kind::ScrollX => self.row_size(node, f32::INFINITY),
             Kind::Flex(Direction::Column) | Kind::Scroll | Kind::Pressable => self.column_size(node, inner),
             Kind::Stack => node.children.iter().fold(Size::default(), |size, child| {
                 let child = self.measure(child, inner);
@@ -320,7 +339,7 @@ impl Placer<'_> {
         let next = Inherited {
             // a scroller cuts at its edges, not at its padding: content passes under a toolbar the padding makes
             // room for
-            clip: if matches!(node.kind, Kind::Scroll | Kind::List { .. }) { inherited.clip.intersect(rect) } else { inherited.clip },
+            clip: if matches!(node.kind, Kind::Scroll | Kind::ScrollX | Kind::List { .. }) { inherited.clip.intersect(rect) } else { inherited.clip },
             parent: Some(index),
             glass,
             overlay,
@@ -395,6 +414,16 @@ impl Placer<'_> {
                 layout.items[index].scroll = scroll;
                 let area = Rect::new(content.x, content.y - scroll, content.w, natural.max(content.h));
                 self.arrange_column(holder, area, &id, &next, layout);
+            }
+            Kind::ScrollX => {
+                let holder = Node { children, padding: Default::default(), ..node.clone() };
+                let natural = self.row_size(&holder, f32::INFINITY).w;
+                let reach = (natural - content.w).max(0.0);
+                let scroll = (self.offset)(&id).clamp(0.0, reach);
+                layout.items[index].content = Size::new(natural, content.h);
+                layout.items[index].scroll = scroll;
+                let area = Rect::new(content.x - scroll, content.y, natural.max(content.w), content.h);
+                self.arrange_row(holder, area, &id, &next, layout);
             }
             Kind::List { count, row_height, .. } => {
                 let natural = count as f32 * row_height;

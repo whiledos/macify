@@ -348,6 +348,13 @@ impl TextEditor {
         self.last = None;
     }
 
+    pub fn select_range(&mut self, start: usize, end: usize) {
+        let len = self.text.len();
+        self.anchor = self.boundary(start.min(len));
+        self.caret = self.boundary(end.min(len));
+        self.last = None;
+    }
+
     pub fn select_word(&mut self, at: usize) {
         let at = self.boundary(at);
         let class = self.text[at..].chars().next().or_else(|| self.text[..at].chars().next_back()).map(word_class);

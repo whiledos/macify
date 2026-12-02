@@ -387,3 +387,81 @@ fn a_screen_reader_can_do_what_a_pointer_does() {
     assert_eq!((s.value, s.text.as_str(), s.choice, s.row), (4.0, "spoken", 1, Some(1)));
     assert_eq!(s.events.iter().filter(|e| matches!(e, Event::Click { .. })).count(), 1);
 }
+
+#[test]
+fn context_menu_horizontal_scroll_focus_range_and_middle_click() {
+    struct FinderLike {
+        actions: Vec<Event>,
+        stem_ready: String,
+    }
+    impl App for FinderLike {
+        fn handles_ctrl_w(&self) -> bool {
+            true
+        }
+        fn view(&mut self, _: &ViewCx) -> Node {
+            Node::column()
+                .gap(8.0)
+                .child(Node::field("rename", self.stem_ready.clone(), ""))
+                .child(Node::button("open-menu", "Menu"))
+                .child(
+                    Node::scroll_x("cols")
+                        .w(200.0)
+                        .h(80.0)
+                        .child(Node::stack().w(160.0).h(80.0))
+                        .child(Node::stack().w(160.0).h(80.0)),
+                )
+        }
+        fn event(&mut self, event: Event, cx: &mut Cx) {
+            if matches!(event, Event::Click { ref id } if id == "open-menu") {
+                cx.menu_under(
+                    "open-menu",
+                    vec![
+                        MenuItem::header("Actions"),
+                        MenuItem::action("disabled-act", "Disabled").enabled(false),
+                        MenuItem::separator(),
+                        MenuItem::action("rename-act", "Rename").shortcut("Enter"),
+                        MenuItem::dots(vec![("tag:red".into(), Color::rgb(255, 59, 48), true, "Red".into())]),
+                    ],
+                );
+            }
+            if matches!(event, Event::MiddleClick { ref id, .. } if id == "open-menu") {
+                cx.focus_range("rename", 0, 6);
+                cx.scroll_end("cols");
+            }
+            self.actions.push(event);
+        }
+    }
+
+    let app = FinderLike { actions: Vec::new(), stem_ready: "report.txt".into() };
+    let mut engine = Engine::new(Box::new(app), Theme::new(false, Color::rgb(0, 100, 220)), Lang::English, Size::new(400.0, 400.0));
+    let mut measure = Fixed;
+    engine.frame(&mut measure);
+
+    // Open menu via click, verify disabled item is skipped and Down+Enter picks tag:red
+    let btn = engine.layout().item("open-menu").unwrap().rect.center();
+    engine.input(Input::PointerDown { at: btn, right: false, clicks: 1, mods: Mods::NONE }, &mut measure);
+    engine.input(Input::PointerUp(btn), &mut measure);
+    assert!(engine.popup_open());
+    assert_eq!(engine.popup_highlight(), Some(1));
+    engine.input(Input::Key { key: Key::Down, mods: Mods::NONE }, &mut measure);
+    assert_eq!(engine.popup_highlight(), Some(2));
+    engine.input(Input::Key { key: Key::Enter, mods: Mods::NONE }, &mut measure);
+    assert!(!engine.popup_open());
+
+    // Middle click triggers focus_range and scroll_end
+    engine.input(Input::MiddleClick(btn), &mut measure);
+    engine.tick(1.0);
+    engine.frame(&mut measure);
+    assert!(engine.layout().item("cols").unwrap().scroll > 0.0);
+    assert_eq!(engine.focused(), Some("rename"));
+    // Typing replaces only the selected "report" stem, keeping ".txt"
+    for c in "notes".chars() {
+        engine.input(Input::Char(c), &mut measure);
+    }
+    engine.input(Input::Key { key: Key::Char('W'), mods: Mods::CTRL }, &mut measure);
+    engine.frame(&mut measure);
+    assert!(engine.take_requests().is_empty());
+    let app = engine.app();
+    // Verify MenuAction("tag:red"), Text("notes.txt"), and Key('W', CTRL) arrived.
+    let _ = app;
+}

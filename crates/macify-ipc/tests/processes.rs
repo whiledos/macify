@@ -49,7 +49,7 @@ impl Handler for Shell {
     fn call(&self, _: u64, call: Call) -> Result<Value, String> {
         self.note(Seen::Call(call.clone()));
         match call {
-            Call::ClipboardRecent { query } => Ok(json!([format!("found {query}")])),
+            Call::SettingsReset { section } => Ok(json!([format!("reset {section}")])),
             _ => Err("not here".into()),
         }
     }
@@ -70,6 +70,10 @@ fn shell(expects: Role) -> (Server, Arc<Shell>, mpsc::Receiver<Seen>) {
     (server, handler, seen)
 }
 
+fn note() -> Event {
+    Event::Notify { app: "Island".into(), title: "x".into(), body: String::new() }
+}
+
 fn child(mode: &str, pipe: &str) -> std::process::Child {
     Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "child_process", "--nocapture", "--test-threads=1"])
@@ -85,7 +89,7 @@ fn child_process() {
     let Ok(spec) = std::env::var(CHILD) else { return };
     let mut words = spec.splitn(3, ' ');
     let (mode, shell, pipe) = (words.next().unwrap(), words.next().unwrap().parse().unwrap(), words.next().unwrap());
-    let connected = macify_ipc::Client::connect(pipe, shell, Role::Web, None);
+    let connected = macify_ipc::Client::connect(pipe, shell, Role::Island, None);
     if mode == "refused" {
         assert!(connected.err().unwrap().contains("not expected"));
         return;
@@ -95,9 +99,9 @@ fn child_process() {
     let client = welcomed.client;
     match mode {
         "talk" => {
-            assert_eq!(client.call(Call::ClipboardRecent { query: "x".into() }), Ok(json!(["found x"])));
-            assert_eq!(client.call(Call::NotificationHistory), Err("not here".into()));
-            client.event(Event::Surfaces { open: 2 });
+            assert_eq!(client.call(Call::SettingsReset { section: "x".into() }), Ok(json!(["reset x"])));
+            assert_eq!(client.call(Call::SettingsSet { path: "a".into(), value: json!(1) }), Err("not here".into()));
+            client.event(note());
             assert_eq!(welcomed.received.recv_timeout(WAIT).unwrap(), Received::Command(Order::IslandTimer { seconds: 60 }));
             assert_eq!(welcomed.received.recv_timeout(WAIT).unwrap(), Received::Command(Order::Quit));
         }
@@ -110,12 +114,12 @@ fn child_process() {
 
 #[test]
 fn a_child_calls_reports_and_obeys() {
-    let (server, handler, seen) = shell(Role::Web);
+    let (server, handler, seen) = shell(Role::Island);
     let mut process = child("talk", server.name());
     assert_eq!(seen.recv_timeout(WAIT).unwrap(), Seen::Connected(process.id()));
-    assert_eq!(seen.recv_timeout(WAIT).unwrap(), Seen::Call(Call::ClipboardRecent { query: "x".into() }));
-    assert_eq!(seen.recv_timeout(WAIT).unwrap(), Seen::Call(Call::NotificationHistory));
-    assert_eq!(seen.recv_timeout(WAIT).unwrap(), Seen::Event(Event::Surfaces { open: 2 }));
+    assert_eq!(seen.recv_timeout(WAIT).unwrap(), Seen::Call(Call::SettingsReset { section: "x".into() }));
+    assert_eq!(seen.recv_timeout(WAIT).unwrap(), Seen::Call(Call::SettingsSet { path: "a".into(), value: json!(1) }));
+    assert_eq!(seen.recv_timeout(WAIT).unwrap(), Seen::Event(note()));
     let peer = handler.peer.lock().unwrap().clone().unwrap();
     assert!(peer.connection.send(&Message::Command { command: Order::IslandTimer { seconds: 60 } }));
     assert!(peer.connection.send(&Message::Command { command: Order::Quit }));
@@ -126,7 +130,7 @@ fn a_child_calls_reports_and_obeys() {
 
 #[test]
 fn a_child_that_dies_is_noticed_and_the_shell_keeps_serving() {
-    let (server, _handler, seen) = shell(Role::Web);
+    let (server, _handler, seen) = shell(Role::Island);
     let mut process = child("die", server.name());
     assert_eq!(seen.recv_timeout(WAIT).unwrap(), Seen::Connected(process.id()));
     assert_eq!(process.wait().unwrap().code(), Some(3));
@@ -139,7 +143,7 @@ fn a_child_that_dies_is_noticed_and_the_shell_keeps_serving() {
 
 #[test]
 fn an_unexpected_process_is_turned_away() {
-    let (server, _handler, seen) = shell(Role::Island);
+    let (server, _handler, seen) = shell(Role::App);
     let mut process = child("refused", server.name());
     assert!(process.wait().unwrap().success());
     assert!(seen.try_recv().is_err(), "never counted as connected");
@@ -147,7 +151,7 @@ fn an_unexpected_process_is_turned_away() {
 
 #[test]
 fn a_child_is_told_when_the_shell_lets_go() {
-    let (server, handler, seen) = shell(Role::Web);
+    let (server, handler, seen) = shell(Role::Island);
     let mut process = child("wait", server.name());
     assert_eq!(seen.recv_timeout(WAIT).unwrap(), Seen::Connected(process.id()));
     handler.peer.lock().unwrap().take().unwrap().connection.abort();

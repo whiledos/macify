@@ -26,6 +26,7 @@ use windows::{
         System::{
             Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
             LibraryLoader::GetModuleHandleW,
+            Ole::OleInitialize,
         },
         UI::{
             Controls::MARGINS,
@@ -49,6 +50,7 @@ pub mod a11y;
 use crate::{
     app::{App, Event, Key, Mods, Request},
     clipboard::SystemClipboard,
+    dnd::{self, DropEvent},
     engine::{Engine, Input, part_at},
     geometry::{Point, Size},
     i18n::Lang,
@@ -189,6 +191,9 @@ struct Window {
     created: Option<Created>,
     glass: Option<GlassChanged>,
     closed: RefCell<Option<Closed>>,
+    /// Set by a test whose window must not hear the keyboard of whoever is typing on the machine.
+    #[cfg(test)]
+    deaf: Cell<bool>,
 }
 
 struct State {
@@ -376,8 +381,10 @@ impl Ui {
     pub fn new(driver: Driver) -> Result<Self> {
         unsafe {
             SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            // for accessibility and the shell's dialogs; a thread that already chose keeps its choice
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            // OleInitialize sets up COM STA + OLE drag/drop; fallback to CoInitializeEx if mode was already set.
+            if OleInitialize(None).is_err() {
+                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            }
         }
         register();
         let ui = Self(Rc::new(Shared {
@@ -452,6 +459,8 @@ impl Ui {
             created: hooks.created,
             glass: hooks.glass,
             closed: RefCell::new(hooks.closed),
+            #[cfg(test)]
+            deaf: Cell::new(false),
         });
         self.0.windows.borrow_mut().insert(id, window.clone());
         let (class, style, extended) = match spec.style {
@@ -488,10 +497,23 @@ impl Ui {
         }
         window.resized();
         window.sync_ime();
+        let weak_drop = Rc::downgrade(&window);
+        let _ = dnd::register(hwnd, move |drop| {
+            if let Some(window) = weak_drop.upgrade() {
+                window.on_drop(drop);
+            }
+        });
         if let Some(created) = &window.created {
             created(hwnd.0 as isize);
         }
         Ok(id)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn deafen(&self, id: WindowId) {
+        if let Some(window) = self.window(id) {
+            window.deaf.set(true);
+        }
     }
 
     fn window(&self, id: WindowId) -> Option<Rc<Window>> {
@@ -734,9 +756,31 @@ impl Window {
                     Request::Title(title) => {
                         let _ = SetWindowTextW(hwnd, &HSTRING::from(title));
                     }
+                    Request::ForgetImage(key) => {
+                        if let Some(ui) = self.ui.upgrade()
+                            && let Ok(mut slot) = ui.renderer.try_borrow_mut()
+                            && let Some(renderer) = slot.as_mut()
+                        {
+                            renderer.forget_image(&key);
+                        }
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                    Request::StartDragFiles(paths) => {
+                        let _ = ReleaseCapture();
+                        if let Ok(mut state) = self.state.try_borrow_mut() {
+                            state.pressed = false;
+                        }
+                        dnd::start_file_drag(&paths);
+                    }
                     Request::Quit => PostQuitMessage(0),
                     // the engine does these itself
-                    Request::Focus(_) | Request::Reveal { .. } | Request::ScrollTop(_) | Request::Show(_) => {}
+                    Request::Focus(_)
+                    | Request::FocusRange { .. }
+                    | Request::Reveal { .. }
+                    | Request::ScrollTop(_)
+                    | Request::ScrollEnd(_)
+                    | Request::Show(_)
+                    | Request::Menu { .. } => {}
                 }
             }
         }
@@ -963,6 +1007,19 @@ impl Window {
         self.feed(Input::PointerUp(at));
     }
 
+    fn on_drop(&self, event: DropEvent) {
+        let input = match event {
+            DropEvent::Enter { x, y, copy } | DropEvent::Over { x, y, copy } => {
+                Input::ExternalDrag { over: true, at: self.dip(x, y), copy }
+            }
+            DropEvent::Leave => Input::ExternalDrag { over: false, at: Point::default(), copy: false },
+            DropEvent::Drop { paths, x, y, copy } => {
+                Input::ExternalDrop { paths, at: self.dip(x, y), copy }
+            }
+        };
+        self.feed(input);
+    }
+
     /// Which part of the window a point is: its edges, the toolbar that moves it, the maximize light.
     fn hit_test(&self, point: POINT) -> u32 {
         let hwnd = self.handle();
@@ -1001,6 +1058,10 @@ impl Window {
         let hwnd = self.handle();
         let done = Some(LRESULT(0));
         let frame = self.style == Style::Window;
+        #[cfg(test)]
+        if self.deaf.get() && matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN | WM_CHAR) {
+            return done;
+        }
         match message {
             WM_NCCALCSIZE if frame && wparam.0 != 0 => {
                 // Windows' borders on the sides and below, none above: the toolbar is the title bar
@@ -1049,6 +1110,7 @@ impl Window {
                 a11y::get_object(window, hwnd, wparam, lparam)
             }
             WM_DESTROY => {
+                dnd::unregister(hwnd);
                 a11y::released(hwnd);
                 None
             }
@@ -1211,6 +1273,10 @@ impl Window {
                 self.button_down(self.dip(low(lparam.0), high(lparam.0)), true);
                 done
             }
+            WM_MBUTTONUP => {
+                self.feed(Input::MiddleClick(self.dip(low(lparam.0), high(lparam.0))));
+                done
+            }
             WM_MOUSEWHEEL => {
                 let notches = f32::from((wparam.0 >> 16) as u16 as i16) / 120.0;
                 let precise = (wparam.0 >> 16) as u16 as i16 % 120 != 0;
@@ -1225,7 +1291,20 @@ impl Window {
                 } else {
                     lines as f32 * LINE
                 };
-                self.feed(Input::Wheel { at: self.dip(point.x, point.y), delta: -notches * amount, precise });
+                let at = self.dip(point.x, point.y);
+                let input = if modifiers().shift {
+                    Input::WheelX { at, delta: -notches * amount, precise }
+                } else {
+                    Input::Wheel { at, delta: -notches * amount, precise }
+                };
+                self.feed(input);
+                done
+            }
+            WM_MOUSEHWHEEL => {
+                let notches = f32::from((wparam.0 >> 16) as u16 as i16) / 120.0;
+                let precise = (wparam.0 >> 16) as u16 as i16 % 120 != 0;
+                let point = self.client_point(lparam);
+                self.feed(Input::WheelX { at: self.dip(point.x, point.y), delta: notches * LINE * 3.0, precise });
                 done
             }
             WM_SETCURSOR if (lparam.0 & 0xFFFF) as u32 == HTCLIENT => {

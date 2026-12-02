@@ -178,6 +178,7 @@ pub fn drive_entries() -> Vec<crate::listing::Entry> {
             is_dir: true,
             is_link: false,
             hidden: false,
+            cloud_only: false,
             ext: String::new(),
             size: drive.total.unwrap_or(0),
             modified: 0,

@@ -20,10 +20,11 @@
 
 ---
 
-> **This is the `v2` branch**, the work towards Macify 2.0 (now **alpha 2**). It is not released and has no setup
-> yet; what [Releases](https://git.whiledo.xyz/whileAI/macify/releases) offer is 1.5. Macify is split into separate
-> processes (see [Build](#build)) and draws its windows with its own native engine: Settings, Spotlight, Sound, the
-> Notification Center and the Glass Lab are native; Finder is still a web page, and the new apps are not written yet.
+> **This is the `v2` branch**, the work towards Macify 2.0. It is not released: what
+> [Releases](https://git.whiledo.xyz/whileAI/macify/releases) offer is 1.5. Macify is split into separate
+> processes (see [Build](#build)) and draws its windows with its own native engine: Finder, Settings, Spotlight,
+> Sound, the Notification Center and the Glass Lab are native, and only the Dynamic Island is still a web view. The
+> new apps are not written yet.
 
 ## What you get
 
@@ -44,16 +45,17 @@
 
 ## Install
 
-Download the setup from [Releases](https://git.whiledo.xyz/whileAI/macify/releases): the file is called
-`Macify-X.X.exe` (for example `Macify-1.1.exe`). It installs for the current user, without administrator rights, and:
+The setup of 1.5 is on [Releases](https://git.whiledo.xyz/whileAI/macify/releases), as `Macify-X.X.exe`. On this
+branch the setup is built by `tools\build-installer.ps1` (it needs NSIS). It installs for the current user, without
+administrator rights, and:
 
 - stops a running Macify, if any, so it can be updated in place;
-- installs the SF Pro Text fonts (Medium, Semibold, Bold) for the current user, unless they are already there;
-- installs Macify and its watchdog (`macify-guard.exe`, which puts the taskbar back if Macify ever crashes);
-- downloads the Microsoft Edge WebView2 runtime if Windows does not have it yet.
+- installs the shell, the apps, the island and the watchdog (`macify-guard.exe`, which puts the taskbar back if
+  Macify ever crashes), keeping the programs of the version before 2.0 in the `previous` folder;
+- tells you if the Microsoft Edge WebView2 Runtime is missing (only the Dynamic Island needs it; Windows 11 has it).
 
-The Visual C++ runtime is built into the program; nothing else is needed. Uninstalling stops Macify and gives the
-taskbar back; the fonts stay.
+It installs no fonts: Macify uses SF Pro if you have it and Segoe UI otherwise. The Visual C++ runtime is built into
+the programs. Uninstalling stops Macify and gives the taskbar back.
 
 ## Keyboard
 
@@ -95,16 +97,16 @@ From a command line, `macify.exe --restore` puts the system back after a crash.
 Rust (stable, MSVC) on Windows 11.
 
 ```bash
-cargo build --profile quick -p macify -p macify-island -p macify-web -p macify-apps -p macify-guard
+cargo build --profile quick -p macify -p macify-island -p macify-apps -p macify-guard
 ```
 
 `scripts\build-run.bat` builds every program and starts the new `macify.exe` from `target\quick` (the installed
-Macify is left alone); `scripts\test-all.bat` runs the Rust tests, a smoke test of the built programs and the UI tests.
+Macify is left alone); `scripts\test-all.bat` runs the Rust tests and a smoke test of the built programs.
 `scripts\kit-demo.bat` shows the control gallery of the UI engine (`kit-demo prototype` its test window).
-`cargo run --release -p macify-measure` measures what a running Macify uses. `MACIFY_WEB_UI=1` shows the old web
-screens instead of the native ones, for comparing them.
+`cargo run --release -p macify-measure` measures what a running Macify uses. `scripts\ui-preview.bat` shows the
+island's page in a browser.
 
-The 2.0 setup is not built yet. Setups of 1.5 are made on the `main` branch.
+Setups of 1.5 are made on the `main` branch.
 
 ### Processes
 
@@ -112,8 +114,7 @@ The 2.0 setup is not built yet. Setups of 1.5 are made on the `main` branch.
 |---|---|
 | `macify.exe` | The native shell: Dock, menu bar, menus, Control Center, banners, App Switcher, Mission Control, tray, updates, and the panels: Spotlight, Sound, Notification Center and the Glass Lab. It runs the others and restarts one that fails. |
 | `macify-island.exe` | The Dynamic Island, while it is switched on. |
-| `macify-web.exe` | Finder, still a web page; started when wanted, closed after two idle minutes. |
-| `macify-apps.exe` | One process per native app: Settings so far. |
+| `macify-apps.exe` | One process per native app: Finder and Settings so far. |
 | `macify-guard.exe` | The watchdog that restores Windows if the shell dies. |
 
 They talk over a named pipe that only the current user can open; no network port is opened.
@@ -122,8 +123,10 @@ They talk over a named pipe that only the current user can open; no network port
 
 | Path | What is there |
 |---|---|
-| `app/shell`, `app/island`, `app/web`, `app/apps`, `app/guard` | The programs above. |
-| `apps/settings` | The Settings app. |
+| `app/shell`, `app/island`, `app/apps`, `app/guard` | The programs above. |
+| `app/installer` | The setup (NSIS). |
+| `apps/finder`, `apps/settings` | The Finder and Settings apps. |
+| `crates/macify-files` | What the Finder does with files: listings, operations, search, previews, tags. |
 | `crates/macify-ui` | The native UI engine: windows, layout, controls, text and IME, animations, accessibility. |
 | `crates/macify-panels` | Spotlight, Sound, the Notification Center and the Glass Lab on that engine. |
 | `crates/macify-audio` | Windows' sound devices and levels. |
@@ -136,7 +139,7 @@ They talk over a named pipe that only the current user can open; no network port
 | `crates/macify-switcher` | The App Switcher, its keyboard hook, and the window cards the Dock shares. |
 | `crates/macify-spaces` | Mission Control, Hot Corners and tiling. |
 | `crates/macify-notify` | Banners, alerts and the volume overlay. |
-| `ui/` | The web pages of the island and of Finder (and the old screens kept for comparison until Finder is native). |
+| `ui/island` | The web page of the Dynamic Island. |
 | `tools/measure` | `macify-measure`. |
 
 See [CREDITS.md](CREDITS.md) for whose work Macify builds on.

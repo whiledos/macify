@@ -15,5 +15,5 @@ pub mod server;
 
 pub use apps::AppId;
 pub use client::Client;
-pub use message::{Call, Command, Event, Glass, Hello, Message, PROTOCOL, Role, SpotlightMode, Window};
+pub use message::{Call, Command, Event, Hello, Message, PROTOCOL, Role, SpotlightMode, Window};
 pub use server::{Handler, Peer, Server};

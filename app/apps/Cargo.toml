@@ -12,6 +12,8 @@ path = "src/main.rs"
 
 [dependencies]
 macify-core.workspace = true
+macify-files.workspace = true
+macify-finder.workspace = true
 macify-ipc.workspace = true
 macify-settings.workspace = true
 macify-ui.workspace = true

@@ -18,8 +18,8 @@ ui/**/dist/
 .claude/
 
 app/web/binaries/
-# SF Pro fonts copied in by tools/build-installer.ps1 for the 1.5 setup (Apple's, not redistributed from this repository)
-app/web/fonts/
+# SF Pro fonts for the setup (Apple's, not redistributed from this repository)
+app/fonts/
 
 # The working plan and status notes stay local
 PLAN.md

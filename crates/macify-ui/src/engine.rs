@@ -1,10 +1,10 @@
 //! The engine of one window: builds the app's view, places it, keeps what lives between builds (scroll offsets,
 //! carets, animations, focus) and turns input into events. It knows nothing of Win32, so all of it is tested.
 
-use std::{any::Any, collections::HashMap};
+use std::{any::Any, collections::HashMap, path::PathBuf};
 
 use crate::{
-    app::{App, Cx, Event, Key, Mods, Request, ViewCx},
+    app::{App, Cx, Event, Key, MenuItem, Mods, Request, ViewCx},
     edit::TextEditor,
     geometry::{Insets, Point, Rect, Size},
     i18n::Lang,
@@ -23,9 +23,12 @@ pub enum Input {
     /// `clicks`: 1 for a click, 2 for a double click, 3 for a triple click.
     PointerDown { at: Point, right: bool, clicks: u32, mods: Mods },
     PointerUp(Point),
+    MiddleClick(Point),
     PointerLeave,
     /// Positive scrolls down. `precise` for touchpads (no easing).
     Wheel { at: Point, delta: f32, precise: bool },
+    /// Positive scrolls right.
+    WheelX { at: Point, delta: f32, precise: bool },
     Key { key: Key, mods: Mods },
     Char(char),
     /// The IME is composing; the caret is after `cursor` characters.
@@ -34,6 +37,8 @@ pub enum Input {
     Commit(String),
     CompositionEnd,
     Active(bool),
+    ExternalDrag { over: bool, at: Point, copy: bool },
+    ExternalDrop { paths: Vec<PathBuf>, at: Point, copy: bool },
 }
 
 pub trait Clipboard {
@@ -99,12 +104,40 @@ struct Press {
     part: Option<usize>,
 }
 
+#[derive(Clone, Debug)]
+enum PopupAnchor {
+    Owner(String),
+    At(Point),
+}
+
+#[derive(Clone, Debug)]
+enum PopupContent {
+    Select { options: Vec<String>, selected: usize },
+    Menu { items: Vec<MenuItem> },
+}
+
+#[derive(Clone, Debug)]
+enum PopupAction {
+    Select(usize),
+    Menu { id: String, enabled: bool },
+}
+
 struct Popup {
-    owner: String,
-    options: Vec<String>,
-    selected: usize,
+    anchor: PopupAnchor,
+    content: PopupContent,
+    actions: Vec<PopupAction>,
     highlighted: Option<usize>,
     appear: Spring,
+}
+
+impl Popup {
+    fn entry_enabled(&self, index: usize) -> bool {
+        match self.actions.get(index) {
+            Some(PopupAction::Select(_)) => true,
+            Some(PopupAction::Menu { enabled, .. }) => *enabled,
+            None => false,
+        }
+    }
 }
 
 const POPUP: &str = "popup";
@@ -132,6 +165,7 @@ pub struct Engine {
     appear: Option<Spring>,
     /// What the window should do.
     requests: Vec<Request>,
+    mods: Mods,
     clipboard: Box<dyn Clipboard>,
 }
 
@@ -154,6 +188,7 @@ impl Engine {
             popup: None,
             appear: None,
             requests: Vec::new(),
+            mods: Mods::NONE,
             clipboard: Box::new(PrivateClipboard::default()),
         }
     }
@@ -262,9 +297,13 @@ impl Engine {
             let bounds = Rect::new(0.0, (shown - 1.0) * 10.0, size.w, size.h);
             Placer { measure: &mut *measure, rows: &mut rows, offset: &offset }.place(root, bounds, false, &mut layout);
             if let Some(popup) = &self.popup {
-                match layout.item(&popup.owner) {
-                    Some(owner) => {
-                        let (menu, at) = popup_menu(popup, owner.rect, size, measure, &theme);
+                let anchor = match &popup.anchor {
+                    PopupAnchor::Owner(owner) => layout.item(owner).map(|item| (item.rect, true)),
+                    PopupAnchor::At(at) => Some((Rect::new(at.x, at.y, 1.0, 1.0), false)),
+                };
+                match anchor {
+                    Some((owner, align_right)) => {
+                        let (menu, at) = popup_menu(popup, owner, align_right, size, measure, &theme);
                         let mut none = |_: &str, _: usize| Node::stack();
                         Placer { measure: &mut *measure, rows: &mut none, offset: &offset }.place(menu, at, true, &mut layout);
                     }
@@ -302,7 +341,7 @@ impl Engine {
                     }
                     widget.given = value.clone();
                 }
-                Kind::Scroll | Kind::List { .. } => {
+                Kind::Scroll | Kind::ScrollX | Kind::List { .. } => {
                     let widget = self.widgets.entry(item.id.clone()).or_default();
                     // the content shrank under the scroll position
                     let reach = item.reach();
@@ -410,14 +449,14 @@ impl Engine {
 
     /// Tell the app, then do what it asks.
     fn emit(&mut self, event: Event, measure: &mut dyn Measure) {
-        let mut cx = Cx { requests: Vec::new(), focused: self.focus.clone(), size: self.size };
+        let mut cx = Cx { requests: Vec::new(), focused: self.focus.clone(), size: self.size, mods: self.mods };
         self.app.event(event, &mut cx);
         self.stale = true;
         self.handle(cx.requests, measure);
     }
 
     pub fn message(&mut self, message: Box<dyn Any + Send>, measure: &mut dyn Measure) {
-        let mut cx = Cx { requests: Vec::new(), focused: self.focus.clone(), size: self.size };
+        let mut cx = Cx { requests: Vec::new(), focused: self.focus.clone(), size: self.size, mods: self.mods };
         self.app.message(message, &mut cx);
         self.stale = true;
         self.handle(cx.requests, measure);
@@ -438,6 +477,16 @@ impl Engine {
                     // the field may be new: build it so typing reaches it at once
                     self.frame(measure);
                 }
+                Request::FocusRange { id, start, end } => {
+                    self.focus = Some(id.clone());
+                    self.focus_from_keyboard = false;
+                    self.stale = true;
+                    self.frame(measure);
+                    if let Some(editor) = self.widgets.get_mut(&id).and_then(|w| w.editor.as_mut()) {
+                        editor.select_range(start, end);
+                    }
+                    self.follow_caret(measure);
+                }
                 Request::Reveal { list, index } => {
                     self.frame(measure);
                     self.reveal(&list, index);
@@ -450,9 +499,19 @@ impl Engine {
                         self.stale = true;
                     }
                 }
+                Request::ScrollEnd(id) => {
+                    self.frame(measure);
+                    if let Some(item) = self.layout.item(&id) {
+                        let reach = item.reach();
+                        self.scroll_to(&id, reach, false);
+                    }
+                }
                 Request::Show(id) => {
                     self.frame(measure);
                     self.scroll_into_view(&id);
+                }
+                Request::Menu { owner, at, items } => {
+                    self.open_menu(owner, at, items);
                 }
                 other => self.requests.push(other),
             }
@@ -498,11 +557,20 @@ impl Engine {
         match input {
             Input::PointerMove(at) => self.pointer_move(at, measure),
             Input::PointerDown { at, right, clicks, mods } => {
+                self.mods = mods;
                 self.pointer_down(at, right, clicks, mods, measure);
                 true
             }
             Input::PointerUp(at) => {
                 self.pointer_up(at, measure);
+                true
+            }
+            Input::MiddleClick(at) => {
+                self.close_popup();
+                let hit = self.layout.hit(at);
+                let id = hit.target.map(|i| self.layout.items[i].id.clone()).unwrap_or_default();
+                let row = hit.row.map(|(_, r)| r);
+                self.emit(Event::MiddleClick { id, row }, measure);
                 true
             }
             Input::PointerLeave => {
@@ -511,8 +579,10 @@ impl Engine {
                 (self.hover, self.hover_row) = (None, None);
                 changed
             }
-            Input::Wheel { at, delta, precise } => self.wheel(at, delta, precise),
+            Input::Wheel { at, delta, precise } => self.wheel(at, delta, precise, false),
+            Input::WheelX { at, delta, precise } => self.wheel(at, delta, precise, true),
             Input::Key { key, mods } => {
+                self.mods = mods;
                 self.key(key, mods, measure);
                 true
             }
@@ -549,6 +619,21 @@ impl Engine {
                     }
                     self.emit(Event::Active(active), measure);
                 }
+                true
+            }
+            Input::ExternalDrag { over, at, copy } => {
+                let target = if over {
+                    self.layout.hit(at).target.map(|i| self.layout.items[i].id.clone())
+                } else {
+                    None
+                };
+                self.emit(Event::ExternalDrag { over, target, copy }, measure);
+                true
+            }
+            Input::ExternalDrop { paths, at, copy } => {
+                self.close_popup();
+                let target = self.layout.hit(at).target.map(|i| self.layout.items[i].id.clone());
+                self.emit(Event::ExternalDrop { paths, target, copy }, measure);
                 true
             }
         }
@@ -605,7 +690,8 @@ impl Engine {
         if let (Some(popup), Some(target)) = (&mut self.popup, hit.target) {
             let item = &self.layout.items[target];
             if item.overlay {
-                popup.highlighted = item.id.strip_prefix("popup/").and_then(|n| n.parse().ok());
+                let idx = item.id.strip_prefix("popup/").and_then(|n| n.parse().ok());
+                popup.highlighted = idx.filter(|&i| popup.entry_enabled(i));
             }
         }
         let changed = hover != self.hover || hit.row != self.hover_row;
@@ -646,15 +732,32 @@ impl Engine {
                     self.emit(Event::Row { list: list.clone(), index: *row, clicks: 1 }, measure);
                 }
                 self.emit(Event::Menu { id, row, x: at.x, y: at.y }, measure);
+            } else {
+                let id = self
+                    .layout
+                    .scroller(at)
+                    .or_else(|| self.layout.scroller_x(at))
+                    .map(|index| self.layout.items[index].id.clone())
+                    .unwrap_or_default();
+                self.emit(Event::Menu { id, row: None, x: at.x, y: at.y }, measure);
             }
             return;
         }
-        // the thumb of a scroller under the pointer's right edge
+        // the thumb of a scroller under the pointer's right or bottom edge
         if let Some(index) = self.layout.scroller(at) {
             let item = &self.layout.items[index];
             let thumb = thumb(item);
             if at.x >= item.rect.right() - THUMB_ZONE && thumb.is_some_and(|thumb| at.y >= thumb.y && at.y < thumb.bottom()) {
                 let held = at.y - thumb.map_or(at.y, |t| t.y);
+                self.press = Some(Press { id: item.id.clone(), grab: Grab::Scrollbar(held), part: None });
+                return;
+            }
+        }
+        if let Some(index) = self.layout.scroller_x(at) {
+            let item = &self.layout.items[index];
+            let thumb = thumb_x(item);
+            if at.y >= item.rect.bottom() - THUMB_ZONE && thumb.is_some_and(|thumb| at.x >= thumb.x && at.x < thumb.right()) {
+                let held = at.x - thumb.map_or(at.x, |t| t.x);
                 self.press = Some(Press { id: item.id.clone(), grab: Grab::Scrollbar(held), part: None });
                 return;
             }
@@ -675,16 +778,28 @@ impl Engine {
         if let Some((list, row)) = hit.row.clone()
             && self.is_row(item)
         {
+            let row_id = item.id.clone();
+            let draggable = item.node.draggable;
+            let part = part_at(item, at);
             self.focus = Some(list.clone());
             self.stale = true;
             self.emit(Event::Row { list, index: row, clicks }, measure);
+            if draggable && clicks == 1 {
+                self.press = Some(Press { id: row_id, grab: Grab::Drag(at), part });
+            }
             return;
         }
         let item = &self.layout.items[index];
         let id = item.id.clone();
         let part = part_at(item, at);
         if item.node.draggable {
-            self.press = Some(Press { id, grab: Grab::Drag(at), part });
+            // a tile inside a list row: the list takes the keyboard, as it does for a row
+            if let Some((list, _)) = hit.row {
+                self.focus = Some(list);
+                self.stale = true;
+            }
+            self.press = Some(Press { id: id.clone(), grab: Grab::Drag(at), part });
+            self.emit(Event::Pressed { id, clicks }, measure);
             return;
         }
         match item.node.kind {
@@ -800,7 +915,54 @@ impl Engine {
         } else {
             appear.to(1.0);
         }
-        self.popup = Some(Popup { owner, options, selected, highlighted: Some(selected), appear });
+        let actions = (0..options.len()).map(PopupAction::Select).collect();
+        self.popup = Some(Popup {
+            anchor: PopupAnchor::Owner(owner),
+            content: PopupContent::Select { options, selected },
+            actions,
+            highlighted: Some(selected),
+            appear,
+        });
+        self.stale = true;
+    }
+
+    fn open_menu(&mut self, owner: Option<String>, at: Point, items: Vec<MenuItem>) {
+        if items.is_empty() {
+            self.close_popup();
+            return;
+        }
+        let mut appear = Spring::new(0.0, motions::POPUP);
+        if self.theme.reduce_motion {
+            appear.snap(1.0);
+        } else {
+            appear.to(1.0);
+        }
+        let mut actions = Vec::new();
+        for item in &items {
+            match item {
+                MenuItem::Action { id, enabled, .. } => {
+                    actions.push(PopupAction::Menu { id: id.clone(), enabled: *enabled });
+                }
+                MenuItem::Dots(dots) => {
+                    for (id, _, _, _) in dots {
+                        actions.push(PopupAction::Menu { id: id.clone(), enabled: true });
+                    }
+                }
+                MenuItem::Header(_) | MenuItem::Separator => {}
+            }
+        }
+        let anchor = match owner {
+            Some(id) => PopupAnchor::Owner(id),
+            None => PopupAnchor::At(at),
+        };
+        let highlighted = actions.iter().position(|a| !matches!(a, PopupAction::Menu { enabled: false, .. }));
+        self.popup = Some(Popup {
+            anchor,
+            content: PopupContent::Menu { items },
+            actions,
+            highlighted,
+            appear,
+        });
         self.stale = true;
     }
 
@@ -812,10 +974,22 @@ impl Engine {
     }
 
     fn choose(&mut self, index: usize, measure: &mut dyn Measure) {
-        let Some(popup) = self.popup.take() else { return };
+        let Some(popup) = self.popup.as_ref() else { return };
+        if !popup.entry_enabled(index) {
+            return;
+        }
+        let popup = self.popup.take().unwrap();
         self.stale = true;
-        if index < popup.options.len() {
-            self.emit(Event::Select { id: popup.owner, index }, measure);
+        match popup.actions.get(index).cloned() {
+            Some(PopupAction::Select(chosen)) => {
+                if let PopupAnchor::Owner(owner) = popup.anchor {
+                    self.emit(Event::Select { id: owner, index: chosen }, measure);
+                }
+            }
+            Some(PopupAction::Menu { id, enabled: true }) => {
+                self.emit(Event::MenuAction { id }, measure);
+            }
+            _ => {}
         }
     }
 
@@ -848,16 +1022,27 @@ impl Engine {
 
     fn drag_thumb(&mut self, id: &str, at: Point, held: f32) {
         let Some(item) = self.layout.item(id) else { return };
-        let Some(thumb) = thumb(item) else { return };
         let view = item.rect.inset(item.node.padding);
-        let travel = (view.h - thumb.h).max(1.0);
-        let t = ((at.y - held - view.y) / travel).clamp(0.0, 1.0);
         let reach = item.reach();
+        let t = if item.is_horizontal() {
+            let Some(thumb) = thumb_x(item) else { return };
+            let travel = (view.w - thumb.w).max(1.0);
+            ((at.x - held - view.x) / travel).clamp(0.0, 1.0)
+        } else {
+            let Some(thumb) = thumb(item) else { return };
+            let travel = (view.h - thumb.h).max(1.0);
+            ((at.y - held - view.y) / travel).clamp(0.0, 1.0)
+        };
         self.scroll_to(id, t * reach, true);
     }
 
-    fn wheel(&mut self, at: Point, delta: f32, precise: bool) -> bool {
-        if let Some(index) = self.layout.scroller(at) {
+    fn wheel(&mut self, at: Point, delta: f32, precise: bool, horizontal: bool) -> bool {
+        let target_scroller = if horizontal {
+            self.layout.scroller_x(at)
+        } else {
+            self.layout.scroller(at).or_else(|| self.layout.scroller_x(at))
+        };
+        if let Some(index) = target_scroller {
             let item = &self.layout.items[index];
             let (id, reach, overlay) = (item.id.clone(), item.reach(), item.overlay);
             if self.popup.is_some() && !overlay {
@@ -906,9 +1091,17 @@ impl Engine {
         let mut parent = self.layout.items[index].parent;
         while let Some(at) = parent {
             let item = &self.layout.items[at];
-            if matches!(item.node.kind, Kind::Scroll) {
+            if matches!(item.node.kind, Kind::Scroll | Kind::ScrollX) {
                 let view = item.rect.inset(item.node.padding);
-                let move_by = if rect.y < view.y { rect.y - view.y - 8.0 } else if rect.bottom() > view.bottom() { rect.bottom() - view.bottom() + 8.0 } else { 0.0 };
+                let move_by = if item.is_horizontal() {
+                    if rect.x < view.x { rect.x - view.x - 8.0 } else if rect.right() > view.right() { rect.right() - view.right() + 8.0 } else { 0.0 }
+                } else if rect.y < view.y {
+                    rect.y - view.y - 8.0
+                } else if rect.bottom() > view.bottom() {
+                    rect.bottom() - view.bottom() + 8.0
+                } else {
+                    0.0
+                };
                 if move_by != 0.0 {
                     let (id, reach) = (item.id.clone(), item.reach());
                     let target = (self.scroll_target(&id) + move_by).clamp(0.0, reach);
@@ -922,20 +1115,60 @@ impl Engine {
 
     fn key(&mut self, key: Key, mods: Mods, measure: &mut dyn Measure) {
         self.focus_from_keyboard = true;
-        if let Some(popup) = &mut self.popup {
-            let count = popup.options.len();
-            match key {
-                Key::Down => popup.highlighted = Some(popup.highlighted.map_or(0, |at| (at + 1).min(count.saturating_sub(1)))),
-                Key::Up => popup.highlighted = Some(popup.highlighted.map_or(0, |at| at.saturating_sub(1))),
-                Key::Home => popup.highlighted = Some(0),
-                Key::End => popup.highlighted = Some(count.saturating_sub(1)),
-                Key::Enter | Key::Space => {
-                    if let Some(at) = popup.highlighted {
-                        self.choose(at, measure);
-                    }
+        if self.popup.is_some() {
+            let step = |popup: &Popup, from: Option<usize>, dir: isize| -> Option<usize> {
+                let len = popup.actions.len();
+                if len == 0 {
+                    return None;
                 }
-                Key::Escape | Key::Tab => self.close_popup(),
-                _ => {}
+                let mut cur = match (from, dir > 0) {
+                    (Some(i), true) => (i as isize + 1).min(len as isize - 1) as usize,
+                    (Some(i), false) => i.saturating_sub(1),
+                    (None, true) => 0,
+                    (None, false) => len - 1,
+                };
+                for _ in 0..len {
+                    if popup.entry_enabled(cur) {
+                        return Some(cur);
+                    }
+                    let next = cur as isize + dir;
+                    if next < 0 || next >= len as isize {
+                        break;
+                    }
+                    cur = next as usize;
+                }
+                from
+            };
+            let picked = match key {
+                Key::Down => {
+                    let popup = self.popup.as_mut().unwrap();
+                    popup.highlighted = step(popup, popup.highlighted, 1);
+                    None
+                }
+                Key::Up => {
+                    let popup = self.popup.as_mut().unwrap();
+                    popup.highlighted = step(popup, popup.highlighted, -1);
+                    None
+                }
+                Key::Home => {
+                    let popup = self.popup.as_mut().unwrap();
+                    popup.highlighted = step(popup, None, 1);
+                    None
+                }
+                Key::End => {
+                    let popup = self.popup.as_mut().unwrap();
+                    popup.highlighted = step(popup, None, -1);
+                    None
+                }
+                Key::Enter | Key::Space => self.popup.as_ref().and_then(|p| p.highlighted),
+                Key::Escape | Key::Tab => {
+                    self.close_popup();
+                    None
+                }
+                _ => None,
+            };
+            if let Some(at) = picked {
+                self.choose(at, measure);
             }
             self.stale = true;
             return;
@@ -945,7 +1178,7 @@ impl Engine {
             self.move_focus(mods.shift);
             return;
         }
-        if mods.ctrl && key == Key::Char('W') {
+        if mods.ctrl && key == Key::Char('W') && !self.app.handles_ctrl_w() {
             self.emit(Event::CloseRequested, measure);
             return;
         }
@@ -1024,10 +1257,11 @@ impl Engine {
                     (Key::Up | Key::End, _) => last,
                     (Key::PageDown, at) => at.map_or(page, |at| at + page).min(last),
                     (Key::PageUp, at) => at.map_or(0, |at| at.saturating_sub(page)),
-                    (Key::Enter, Some(at)) => {
+                    (Key::Enter, Some(at)) if self.app.row_enter_opens() => {
                         self.emit(Event::Row { list: id, index: at.min(last), clicks: 2 }, measure);
                         return true;
                     }
+                    (Key::Enter, _) => return false,
                     _ => return false,
                 };
                 self.emit(Event::Row { list: id.clone(), index: next, clicks: 0 }, measure);
@@ -1306,7 +1540,7 @@ pub fn part_at(item: &Item, at: Point) -> Option<usize> {
 pub fn thumb(item: &Item) -> Option<Rect> {
     let view = item.rect.inset(item.node.padding);
     let content = item.content.h;
-    if !item.scrolls() || content <= view.h + 0.5 || view.h <= 0.0 {
+    if !item.scrolls() || item.is_horizontal() || content <= view.h + 0.5 || view.h <= 0.0 {
         return None;
     }
     let height = (view.h * view.h / content).max(28.0).min(view.h);
@@ -1314,34 +1548,157 @@ pub fn thumb(item: &Item) -> Option<Rect> {
     Some(Rect::new(item.rect.right() - 9.0, view.y + t * (view.h - height), 7.0, height))
 }
 
-fn popup_menu(popup: &Popup, owner: Rect, window: Size, measure: &mut dyn Measure, theme: &Theme) -> (Node, Rect) {
-    let widest = popup.options.iter().map(|option| measure.size(option, &TextStyle::body(), f32::INFINITY).w).fold(0.0, f32::max);
-    let width = (widest + 52.0).max(owner.w).min(window.w - 16.0);
-    let full = popup.options.len() as f32 * ROW + 10.0;
+pub fn thumb_x(item: &Item) -> Option<Rect> {
+    let view = item.rect.inset(item.node.padding);
+    let content = item.content.w;
+    if !item.is_horizontal() || content <= view.w + 0.5 || view.w <= 0.0 {
+        return None;
+    }
+    let width = (view.w * view.w / content).max(28.0).min(view.w);
+    let t = (item.scroll / (content - view.w)).clamp(0.0, 1.0);
+    Some(Rect::new(view.x + t * (view.w - width), item.rect.bottom() - 9.0, width, 7.0))
+}
+
+fn popup_menu(popup: &Popup, owner: Rect, align_right: bool, window: Size, measure: &mut dyn Measure, theme: &Theme) -> (Node, Rect) {
+    let mut rows = Vec::new();
+    let mut widest = 0.0f32;
+    let mut full = 10.0f32;
+    match &popup.content {
+        PopupContent::Select { options, selected } => {
+            for (index, option) in options.iter().enumerate() {
+                widest = widest.max(measure.size(option, &TextStyle::body(), f32::INFINITY).w + 52.0);
+                full += ROW;
+                let lit = popup.highlighted == Some(index);
+                let ink = if lit { Ink::OnAccent } else { Ink::Primary };
+                let check = if index == *selected {
+                    Node::icon(Symbol::Check, 14.0, ink)
+                } else {
+                    Node::space(14.0)
+                };
+                rows.push(
+                    Node::pressable(format!("{POPUP}/{index}"))
+                        .h(ROW)
+                        .radius(6.0)
+                        .paint(if lit { Paint::Accent } else { Paint::Solid(crate::theme::Color::black(0.0)) })
+                        .role(Role::MenuItem)
+                        .name(option.clone())
+                        .selected(index == *selected)
+                        .child(Node::row().gap(6.0).padding(Insets::xy(6.0, 0.0)).height(Len::Px(ROW)).child(check).child(Node::text(option.clone(), TextStyle::body().color(ink)))),
+                );
+            }
+        }
+        PopupContent::Menu { items } => {
+            let mut action_index = 0usize;
+            for item in items {
+                match item {
+                    MenuItem::Action { label, shortcut, checked, enabled, symbol, destructive, .. } => {
+                        let idx = action_index;
+                        action_index += 1;
+                        let lit = *enabled && popup.highlighted == Some(idx);
+                        let label_w = measure.size(label, &TextStyle::body(), f32::INFINITY).w;
+                        let raw_key_w = if shortcut.is_empty() { 0.0 } else { measure.size(shortcut, &TextStyle::small(), f32::INFINITY).w.ceil() + 6.0 };
+                        let key_w = if shortcut.is_empty() { 0.0 } else { raw_key_w + 18.0 };
+                        widest = widest.max(label_w + key_w + 88.0);
+                        full += ROW;
+                        let ink = if !*enabled {
+                            Ink::Faint
+                        } else if lit {
+                            Ink::OnAccent
+                        } else if *destructive {
+                            Ink::Danger
+                        } else {
+                            Ink::Primary
+                        };
+                        let key_ink = if lit { Ink::OnAccent } else { Ink::Faint };
+                        let leading = if *checked {
+                            Node::icon(Symbol::Check, 13.5, ink)
+                        } else if let Some(sym) = symbol {
+                            Node::icon(*sym, 13.5, ink)
+                        } else {
+                            Node::space(13.5)
+                        };
+                        let mut line = Node::row()
+                            .gap(7.0)
+                            .padding(Insets::xy(7.0, 0.0))
+                            .height(Len::Px(ROW))
+                            .child(leading)
+                            .child(Node::text(label.clone(), TextStyle::body().color(ink)).fill_width());
+                        if !shortcut.is_empty() {
+                            line = line.child(Node::text(shortcut.clone(), TextStyle::small().color(key_ink).align(crate::node::Align::End)).w(raw_key_w));
+                        }
+                        rows.push(
+                            Node::pressable(format!("{POPUP}/{idx}"))
+                                .h(ROW)
+                                .radius(6.0)
+                                .enabled(*enabled)
+                                .paint(if lit { Paint::Accent } else { Paint::Solid(crate::theme::Color::black(0.0)) })
+                                .role(Role::MenuItem)
+                                .name(label.clone())
+                                .selected(*checked)
+                                .child(line),
+                        );
+                    }
+                    MenuItem::Header(text) => {
+                        let style = TextStyle::new(11.0, 600).color(Ink::Dim);
+                        widest = widest.max(measure.size(text, &style, f32::INFINITY).w + 28.0);
+                        full += 22.0;
+                        rows.push(
+                            Node::row()
+                                .h(22.0)
+                                .padding(Insets::new(8.0, 4.0, 8.0, 0.0))
+                                .child(Node::text(text.clone(), style)),
+                        );
+                    }
+                    MenuItem::Separator => {
+                        full += 9.0;
+                        rows.push(Node::row().h(9.0).padding(Insets::xy(6.0, 4.0)).child(Node::divider().fill_width()));
+                    }
+                    MenuItem::Dots(dots) => {
+                        widest = widest.max(dots.len() as f32 * 24.0 + 24.0);
+                        full += 28.0;
+                        let mut strip = Node::row().h(28.0).gap(4.0).padding(Insets::xy(6.0, 2.0));
+                        for (_, color, active, name) in dots {
+                            let idx = action_index;
+                            action_index += 1;
+                            let lit = popup.highlighted == Some(idx);
+                            let ring_paint = if *active {
+                                Paint::Solid(theme.ink_dim)
+                            } else if lit {
+                                Paint::Solid(theme.hover)
+                            } else {
+                                Paint::None
+                            };
+                            strip = strip.child(
+                                Node::pressable(format!("{POPUP}/{idx}"))
+                                    .w(20.0)
+                                    .h(20.0)
+                                    .radius(10.0)
+                                    .paint(ring_paint)
+                                    .padding(2.5)
+                                    .role(Role::MenuItem)
+                                    .name(name.clone())
+                                    .selected(*active)
+                                    .child(Node::stack().w(15.0).h(15.0).radius(7.5).paint(Paint::Solid(*color)).border()),
+                            );
+                        }
+                        rows.push(strip);
+                    }
+                }
+            }
+        }
+    }
+    let width = widest.max(owner.w).max(150.0).min(window.w - 16.0);
     let height = full.min(window.h - 16.0);
-    let mut y = owner.bottom() + 4.0;
+    let mut y = if align_right { owner.bottom() + 4.0 } else { owner.y };
     if y + height > window.h - 8.0 {
-        y = owner.y - 4.0 - height;
+        y = if align_right { owner.y - 4.0 - height } else { window.h - height - 8.0 };
     }
     let y = y.clamp(8.0, (window.h - height - 8.0).max(8.0));
-    let x = (owner.right() - width).clamp(8.0, (window.w - width - 8.0).max(8.0));
-    let rows = popup.options.iter().enumerate().map(|(index, option)| {
-        let lit = popup.highlighted == Some(index);
-        let ink = if lit { Ink::OnAccent } else { Ink::Primary };
-        let check = if index == popup.selected {
-            Node::icon(Symbol::Check, 14.0, ink)
-        } else {
-            Node::space(14.0)
-        };
-        Node::pressable(format!("{POPUP}/{index}"))
-            .h(ROW)
-            .radius(6.0)
-            .paint(if lit { Paint::Accent } else { Paint::None })
-            .role(Role::MenuItem)
-            .name(option.clone())
-            .selected(index == popup.selected)
-            .child(Node::row().gap(6.0).padding(Insets::xy(6.0, 0.0)).height(Len::Px(ROW)).child(check).child(Node::text(option.clone(), TextStyle::body().color(ink))))
-    });
+    let x = if align_right {
+        (owner.right() - width).clamp(8.0, (window.w - width - 8.0).max(8.0))
+    } else {
+        owner.x.clamp(8.0, (window.w - width - 8.0).max(8.0))
+    };
     let scroll = Node::scroll("popup/list").children(rows);
     let mut menu = Node::column().id(POPUP).role(Role::Menu).paint(Paint::Card).radius(10.0).padding(5.0).border().shadow().child(scroll);
     if !theme.reduce_transparency {

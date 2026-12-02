@@ -1,16 +1,16 @@
-//! Glass Regions: native glass under a transparent WebView window.
+//! Glass Regions: native glass under a see-through window (the shell's panels).
 //!
-//! A WebView cannot see the pixels behind its window, so it cannot make real glass. Instead the
+//! Such a window cannot see the pixels behind it, so it cannot make real glass itself. Instead the
 //! page keeps its glass areas transparent and reports their shapes (`Region`s); this module draws
-//! the glass in a native window that lies directly *below* the WebView window, covers its client
+//! the glass in a native window that lies directly *below* that window, covers its client
 //! area, and ignores the mouse. It is the same glass as the dock's and the menus', drawn by the
 //! same pipeline.
 //!
-//! The WebView window itself is excluded from desktop capture while it is backed: otherwise the
+//! That window itself is excluded from desktop capture while it is backed: otherwise the
 //! glass would blur the page's own content, which is drawn on top of it. It belongs to another
 //! process, which is asked to exclude it (`capture_mode::on_foreign_window`).
 //!
-//! Everything here runs on the compositor thread. The WebView window is only ever *read*, with
+//! Everything here runs on the compositor thread. That window is only ever *read*, with
 //! calls that send it no messages (`GetClientRect`, `ClientToScreen`, `IsWindowVisible`,
 //! `GetWindow`) - asking it for its title or text would block this thread whenever its own thread
 //! is busy.
@@ -33,7 +33,7 @@ use crate::{
 };
 
 /// One piece of glass the page asked for. Coordinates are physical pixels in the client area of
-/// the WebView window (CSS pixels times the window's scale factor).
+/// that window (CSS pixels times the window's scale factor).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Region {
     /// `[x, y, width, height]`
@@ -66,7 +66,7 @@ impl Region {
 /// What the backing found out about its target on the last `follow`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Following {
-    /// The WebView window is gone; drop the backing.
+    /// That window is gone; drop the backing.
     Gone,
     /// Hidden, minimised or empty: nothing to draw.
     Hidden,
@@ -156,7 +156,7 @@ impl GlassBacking {
         self.target
     }
 
-    /// Replace the regions. `scale` is the display scale of the WebView window (it sizes the
+    /// Replace the regions. `scale` is the display scale of that window (it sizes the
     /// bezel, the shadow and the blur, like the dock's DPI).
     pub fn set_regions(&mut self, regions: Vec<Region>, scale: f32) {
         if self.regions != regions || self.scale != scale {
@@ -201,7 +201,7 @@ impl GlassBacking {
             }
             let below = GetWindow(self.target, GW_HWNDNEXT).ok() == Some(self.hwnd);
             if moved || resized || !below {
-                // `hWndInsertAfter = target` puts the backing right behind the WebView window.
+                // `hWndInsertAfter = target` puts the backing right behind that window.
                 let (width, height) = dimensions(area);
                 SetWindowPos(self.hwnd, Some(self.target), area.left, area.top, width as i32, height as i32, SWP_NOACTIVATE)?;
             }

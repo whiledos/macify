@@ -2,7 +2,7 @@
 //!
 //! One typed [`Settings`] value with a section per feature, loaded once, changed through
 //! [`Store::update`] / [`Store::set_path`], saved 250 ms after the last change, and announced
-//! to subscribers (the compositor thread, the WebView windows) on every change.
+//! to subscribers (the compositor thread, the child processes) on every change.
 
 use std::{
     fs, io,
@@ -1107,11 +1107,11 @@ mod tests {
         }
     }
 
-    /// `ui/settings/panels.json` is the Settings window. Every row must point at a real setting and
+    /// `apps/settings/src/panels.json` is the Settings window. Every row must point at a real setting and
     /// stay inside its range, and every setting must be reachable from some row.
     #[test]
     fn the_settings_window_description_matches_the_settings_schema() {
-        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/settings/panels.json");
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/settings/src/panels.json");
         let description: Value = serde_json::from_str(&fs::read_to_string(&file).expect("panels.json")).expect("valid json");
         let store = Store::open(scratch("panels"), Settings::default);
         let mut all = Vec::new();

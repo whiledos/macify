@@ -241,6 +241,8 @@ pub enum Kind {
     List { count: usize, row_height: f32, selected: Option<usize> },
     /// Children scroll vertically.
     Scroll,
+    /// Children scroll horizontally.
+    ScrollX,
     /// Children in columns of at least `column` wide, rows `row_height` high.
     Grid { column: f32, row_height: f32 },
     Spacer,
@@ -401,11 +403,18 @@ impl Node {
     pub fn image(key: impl Into<String>, size: f32) -> Self {
         Self::new(Kind::Image { key: key.into(), size })
     }
+    /// Aspect-preserving image fitted to the node's own bounds (set `.w()` / `.h()` or `.fill_*()`).
+    pub fn picture(key: impl Into<String>) -> Self {
+        Self::new(Kind::Image { key: key.into(), size: 0.0 })
+    }
     pub fn list(id: impl Into<String>, count: usize, row_height: f32, selected: Option<usize>) -> Self {
         Self::new(Kind::List { count, row_height, selected }).id(id).width(Len::Fill(1.0)).height(Len::Fill(1.0))
     }
     pub fn scroll(id: impl Into<String>) -> Self {
         Self::new(Kind::Scroll).id(id).width(Len::Fill(1.0)).height(Len::Fill(1.0))
+    }
+    pub fn scroll_x(id: impl Into<String>) -> Self {
+        Self::new(Kind::ScrollX).id(id).width(Len::Fill(1.0)).height(Len::Fill(1.0))
     }
     pub fn grid(column: f32, row_height: f32) -> Self {
         Self::new(Kind::Grid { column, row_height })

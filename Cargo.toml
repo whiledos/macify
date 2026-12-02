@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "apps/finder",
     "apps/settings",
     "crates/macify-audio",
     "crates/macify-core",
@@ -20,7 +21,6 @@ members = [
     "crates/macify-compositor",
     "app/shell",
     "app/island",
-    "app/web",
     "app/apps",
     "app/guard",
     "tools/measure",
@@ -48,6 +48,7 @@ macify-files = { path = "crates/macify-files" }
 macify-spotlight = { path = "crates/macify-spotlight" }
 macify-notify = { path = "crates/macify-notify" }
 macify-panels = { path = "crates/macify-panels" }
+macify-finder = { path = "apps/finder" }
 macify-settings = { path = "apps/settings" }
 macify-compositor = { path = "crates/macify-compositor" }
 
@@ -113,6 +114,7 @@ features = [
     "Win32_System_Registry",
     "Win32_System_Shutdown",
     "Win32_System_SystemInformation",
+    "Win32_System_SystemServices",
     "Win32_System_Threading",
     "Win32_System_Time",
     "Win32_System_WinRT",

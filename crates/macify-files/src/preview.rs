@@ -1,42 +1,32 @@
 //! Quick Look: what the preview panel shows for one item.
 
-use std::{fs, io::Read, path::Path};
+use std::{fs, io::Read, os::windows::fs::MetadataExt, path::Path, time::{SystemTime, UNIX_EPOCH}};
 
-use base64::Engine;
-use macify_winshell::apps::ImageKind;
-use serde::Serialize;
+use macify_winshell::apps::{ImageKind, Pixels};
 
-use crate::{icons, text::format_size};
+use crate::{icons, listing::is_cloud_attributes, text::format_size};
 
-/// Images are read straight from the file up to this size; bigger ones use the shell's thumbnail.
+/// A PNG the shell has no thumbnail for is decoded here, up to this size.
 const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
 const MAX_TEXT_BYTES: usize = 64 * 1024;
 
-#[derive(Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Preview {
-    /// `image`, `text`, `folder` or `icon`
+/// What Quick Look shows for one item. A cloud file that is not on disk is never read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NativePreview {
+    /// `image`, `text`, `folder`, `cloud`, or `icon`
     pub kind: &'static str,
-    /// A data URL for `image` and `icon`.
-    pub url: Option<String>,
+    pub pixels: Option<Pixels>,
     pub text: Option<String>,
-    /// The text was cut at 64 KB.
     pub truncated: bool,
-    /// "12 items" for a folder, the size for a file.
     pub summary: String,
+    pub size: u64,
+    pub modified: i64,
+    pub created: i64,
+    pub cloud_only: bool,
 }
 
-fn image_mime(ext: &str) -> Option<&'static str> {
-    Some(match ext {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "bmp" => "image/bmp",
-        "svg" => "image/svg+xml",
-        "ico" => "image/x-icon",
-        _ => return None,
-    })
+fn is_image(ext: &str) -> bool {
+    matches!(ext, "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "ico")
 }
 
 /// Text if the start of the file looks like it: no NUL bytes, and nearly all of it valid UTF-8
@@ -60,47 +50,84 @@ pub fn decode_text(bytes: &[u8]) -> Option<String> {
     (broken * 50 <= text.chars().count().max(1)).then(|| text.into_owned())
 }
 
-pub fn preview(path: &Path) -> Preview {
-    let Ok(metadata) = fs::metadata(path) else {
-        return Preview { kind: "icon", url: None, text: None, truncated: false, summary: String::new() };
+fn unix(time: std::io::Result<SystemTime>) -> i64 {
+    match time {
+        Ok(time) => match time.duration_since(UNIX_EPOCH) {
+            Ok(after) => after.as_secs() as i64,
+            Err(before) => -(before.duration().as_secs() as i64),
+        },
+        Err(_) => 0,
+    }
+}
+
+fn png_pixels(path: &Path) -> Option<Pixels> {
+    let bytes = fs::read(path).ok()?;
+    let picture = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok()?.thumbnail(1024, 1024).to_rgba8();
+    let (width, height) = picture.dimensions();
+    let mut data = Vec::with_capacity(picture.as_raw().len());
+    for pixel in picture.pixels() {
+        let [r, g, b, a] = pixel.0;
+        let premul = |c: u8| ((u32::from(c) * u32::from(a) + 127) / 255) as u8;
+        data.extend_from_slice(&[premul(b), premul(g), premul(r), a]);
+    }
+    Some(Pixels { width, height, data })
+}
+
+/// The preview of `path`, without downloading cloud-only files.
+pub fn native_preview(path: &Path) -> NativePreview {
+    let Ok(link_meta) = fs::symlink_metadata(path) else {
+        return NativePreview { kind: "icon", pixels: None, text: None, truncated: false, summary: String::new(), size: 0, modified: 0, created: 0, cloud_only: false };
     };
+    let cloud_only = is_cloud_attributes(link_meta.file_attributes());
+    let modified = unix(link_meta.modified());
+    let created = unix(link_meta.created());
+    if cloud_only {
+        let size = if link_meta.is_dir() { 0 } else { link_meta.len() };
+        let summary = if link_meta.is_dir() { String::new() } else { format_size(size) };
+        return NativePreview { kind: "cloud", pixels: icons::pixels_of(path, 256, ImageKind::Icon), text: None, truncated: false, summary, size, modified, created, cloud_only: true };
+    }
+    let Ok(metadata) = fs::metadata(path) else {
+        return NativePreview { kind: "icon", pixels: None, text: None, truncated: false, summary: String::new(), size: 0, modified, created, cloud_only: false };
+    };
+    let modified = unix(metadata.modified());
+    let created = unix(metadata.created());
     if metadata.is_dir() {
         let count = fs::read_dir(path).map(|dir| dir.count()).unwrap_or(0);
-        return Preview {
+        return NativePreview {
             kind: "folder",
-            url: icons::data_url(path, 256, ImageKind::Icon),
+            pixels: icons::pixels_of(path, 256, ImageKind::Icon),
             text: None,
             truncated: false,
             summary: format!("{count} item{}", if count == 1 { "" } else { "s" }),
+            size: 0,
+            modified,
+            created,
+            cloud_only: false,
         };
     }
-    let summary = format_size(metadata.len());
+    let size = metadata.len();
+    let summary = format_size(size);
     let ext = path.extension().map(|ext| ext.to_string_lossy().to_lowercase()).unwrap_or_default();
-
-    if let Some(mime) = image_mime(&ext)
-        && metadata.len() <= MAX_IMAGE_BYTES
-        && let Ok(bytes) = fs::read(path)
-    {
-        let url = format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes));
-        return Preview { kind: "image", url: Some(url), text: None, truncated: false, summary };
+    if is_image(&ext) {
+        let pixels = icons::pixels_of(path, 1024, ImageKind::Thumbnail)
+            .or_else(|| if ext == "png" && size <= MAX_IMAGE_BYTES { png_pixels(path) } else { None })
+            .or_else(|| icons::pixels_of(path, 256, ImageKind::Icon));
+        return NativePreview { kind: "image", pixels, text: None, truncated: false, summary, size, modified, created, cloud_only: false };
     }
-
-    if metadata.len() <= 200 * 1024 * 1024
+    if size <= 200 * 1024 * 1024
         && let Ok(mut file) = fs::File::open(path)
     {
         let mut sample = Vec::with_capacity(MAX_TEXT_BYTES);
         if file.by_ref().take(MAX_TEXT_BYTES as u64).read_to_end(&mut sample).is_ok()
             && let Some(text) = decode_text(&sample)
         {
-            return Preview { kind: "text", url: None, text: Some(text), truncated: metadata.len() > MAX_TEXT_BYTES as u64, summary };
+            return NativePreview { kind: "text", pixels: icons::pixels_of(path, 256, ImageKind::Icon), text: Some(text), truncated: size > MAX_TEXT_BYTES as u64, summary, size, modified, created, cloud_only: false };
         }
     }
-
-    // Videos, documents, anything the shell can draw a preview of; otherwise its icon.
-    if let Some(url) = icons::data_url(path, 1024, ImageKind::Thumbnail) {
-        return Preview { kind: "image", url: Some(url), text: None, truncated: false, summary };
+    if let Some(pixels) = icons::pixels_of(path, 1024, ImageKind::Thumbnail) {
+        return NativePreview { kind: "image", pixels: Some(pixels), text: None, truncated: false, summary, size, modified, created, cloud_only: false };
     }
-    Preview { kind: "icon", url: icons::data_url(path, 256, ImageKind::Icon), text: None, truncated: false, summary }
+    NativePreview { kind: "icon", pixels: icons::pixels_of(path, 256, ImageKind::Icon), text: None, truncated: false, summary, size, modified, created, cloud_only: false }
 }
 
 #[cfg(test)]
@@ -127,25 +154,25 @@ mod tests {
         let scratch = Scratch::new("preview");
         let small = scratch.file("a.txt", "just text");
         let big = scratch.file("big.log", &"line of log\n".repeat(10_000));
-        let small = preview(&small);
+        let small = native_preview(&small);
         assert_eq!((small.kind, small.text.as_deref(), small.truncated), ("text", Some("just text"), false));
-        let big = preview(&big);
+        let big = native_preview(&big);
         assert_eq!(big.kind, "text");
         assert!(big.truncated);
         assert!(big.text.unwrap().len() <= MAX_TEXT_BYTES);
     }
 
     #[test]
-    fn an_image_previews_from_its_bytes_and_a_folder_counts_its_items() {
+    fn an_image_previews_as_pixels_and_a_folder_counts_its_items() {
         let scratch = Scratch::new("preview-image");
         let picture = scratch.0.join("dot.png");
         image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255])).save(&picture).unwrap();
         scratch.file("folder/one.txt", "1");
         scratch.file("folder/two.txt", "2");
-        let image = preview(&picture);
+        let image = native_preview(&picture);
         assert_eq!(image.kind, "image");
-        assert!(image.url.unwrap().starts_with("data:image/png;base64,"));
-        let folder = preview(&scratch.0.join("folder"));
+        assert!(image.pixels.is_some());
+        let folder = native_preview(&scratch.0.join("folder"));
         assert_eq!((folder.kind, folder.summary.as_str()), ("folder", "2 items"));
     }
 }

@@ -207,6 +207,7 @@ mod tests {
             is_dir,
             is_link: false,
             hidden: false,
+            cloud_only: false,
             kind: crate::text::kind_label(&ext, is_dir),
             ext,
             size,

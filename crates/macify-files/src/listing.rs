@@ -14,6 +14,19 @@ use crate::text::kind_label;
 const HIDDEN: u32 = 0x2;
 const SYSTEM: u32 = 0x4;
 const REPARSE_POINT: u32 = 0x400;
+const OFFLINE: u32 = 0x1000;
+const RECALL_ON_OPEN: u32 = 0x0004_0000;
+const RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+
+/// True when Windows file attributes mark an unhydrated cloud placeholder whose content is not on disk.
+pub fn is_cloud_attributes(attributes: u32) -> bool {
+    attributes & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0
+}
+
+/// True when `path` appears to be an unhydrated cloud placeholder (OneDrive / iCloud / Dropbox).
+pub fn is_cloud_only(path: &Path) -> bool {
+    fs::symlink_metadata(path).map(|meta| is_cloud_attributes(meta.file_attributes())).unwrap_or(false)
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,6 +39,8 @@ pub struct Entry {
     pub is_link: bool,
     /// Hidden or system attribute.
     pub hidden: bool,
+    /// True when the item's content is stored in the cloud and not yet downloaded locally.
+    pub cloud_only: bool,
     /// Lower-case, without the dot; empty for folders and files without one.
     pub ext: String,
     /// Bytes; 0 for folders.
@@ -56,8 +71,9 @@ impl Entry {
             None => fs::symlink_metadata(path).ok()?,
         };
         let attributes = metadata.file_attributes();
-        let is_link = attributes & REPARSE_POINT != 0;
-        // A directory link counts as a folder: it opens like one.
+        let cloud_only = is_cloud_attributes(attributes);
+        let is_link = (attributes & REPARSE_POINT != 0) && !cloud_only;
+        // A directory link counts as a folder: it opens like one. Cloud placeholders keep directory attr without hydrating.
         let is_dir = if is_link { fs::metadata(path).map(|target| target.is_dir()).unwrap_or(false) } else { metadata.is_dir() };
         let name = path.file_name().map_or_else(|| path.to_string_lossy().into_owned(), |name| name.to_string_lossy().into_owned());
         let ext = if is_dir {
@@ -72,6 +88,7 @@ impl Entry {
             is_dir,
             is_link,
             hidden: attributes & (HIDDEN | SYSTEM) != 0,
+            cloud_only,
             ext,
             size: if is_dir { 0 } else { metadata.len() },
             modified: unix(metadata.modified()),
@@ -136,6 +153,15 @@ pub(crate) mod testing {
 #[cfg(test)]
 mod tests {
     use super::{testing::Scratch, *};
+
+    #[test]
+    fn cloud_placeholder_attributes_are_recognized() {
+        assert!(!is_cloud_attributes(0));
+        assert!(!is_cloud_attributes(HIDDEN | REPARSE_POINT));
+        assert!(is_cloud_attributes(OFFLINE));
+        assert!(is_cloud_attributes(RECALL_ON_OPEN));
+        assert!(is_cloud_attributes(REPARSE_POINT | RECALL_ON_DATA_ACCESS));
+    }
 
     #[test]
     fn a_folder_lists_its_files_and_folders_with_their_facts() {

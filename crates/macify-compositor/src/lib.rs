@@ -64,7 +64,7 @@ use macify_spaces::{
     preview::Preview,
     watch::{self, WM_MOVESIZE},
 };
-pub use macify_glass::{backing::Region, capture_mode::on_foreign_window, engine::Variant};
+pub use macify_glass::{backing::Region, engine::Variant};
 use macify_menubar::{bar::Bar, control::ControlCenter, popup::Popup};
 use macify_winshell::{
     apps::{self, Win},
@@ -228,7 +228,7 @@ fn announce_fullscreen(fullscreen: bool) {
 /// The compositor thread, for messages from other threads. 0 while it is not running.
 static COMPOSITOR_THREAD: AtomicU32 = AtomicU32::new(0);
 
-/// Glass Regions: draw native glass under the WebView window `target` (a raw `HWND`) in the given
+/// Glass Regions: draw native glass under the see-through window `target` (a raw `HWND`) in the given
 /// shapes. An empty list takes the glass away. Callable from any thread; the work happens on the
 /// compositor thread, which keeps the glass glued to the window.
 pub fn set_glass_regions(target: isize, scale: f32, regions: Vec<Region>) {
@@ -246,7 +246,7 @@ struct App {
     genie: Genie,
     dock: Dock,
     bar: Bar,
-    /// Glass under WebView windows (declared before `gfx`: they are dropped first).
+    /// Glass under other windows (declared before `gfx`: they are dropped first).
     backings: Vec<GlassBacking>,
     backing_timer: usize,
     /// App Switcher: its logic, the recency order, the HUD while it is up, and the Alt+` cycle.

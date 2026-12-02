@@ -1,11 +1,12 @@
 //! `macify-apps.exe --app <id>`: the host of Macify's native apps (PLAN.md section 3). Each open app is a process of
 //! its own, known to Windows by its AppUserModelID, so the Dock, the App Switcher and Mission Control see separate
-//! apps. Settings is built in; the other apps come in PLAN.md phases 5 to 9, and until then this connects to the shell
-//! and says so. `--demo gallery|prototype` shows the UI engine's screens without the shell.
+//! apps. Finder and Settings are built in; the other apps come in PLAN.md phases 5 to 9, and until then this connects
+//! to the shell and says so. `--demo gallery|prototype` shows the UI engine's screens without the shell.
 
 #![windows_subsystem = "windows"]
 
 mod demo;
+mod finder;
 mod settings;
 
 use macify_core::log;
@@ -39,6 +40,7 @@ fn main() {
     }
     let welcomed = Client::connect(&args.pipe, args.shell, Role::App, Some(app)).unwrap_or_else(|error| fail(error));
     match app {
+        AppId::Finder => finder::run(welcomed, args.smoke).unwrap_or_else(|error| fail(error)),
         AppId::Settings => settings::run(welcomed, args.smoke).unwrap_or_else(|error| fail(error)),
         _ => {
             log::info(format!("apps: {} is not part of this version yet", app.name()));

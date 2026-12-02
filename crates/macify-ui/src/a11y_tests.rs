@@ -134,6 +134,9 @@ fn a_screen_reader_finds_and_works_the_controls() {
     let id = ui.open(Spec::window("Macify accessibility test", Size::new(500.0, 420.0)), Box::new(Controls(state.clone())), theme, Lang::English, Hooks::default()).unwrap();
     assert!(ui.render(id));
     let window = ui.hwnd(id).unwrap();
+    // UI Automation can hand this hidden window the keyboard: a Space or an arrow typed meanwhile by whoever is at
+    // the machine would press the controls under test
+    ui.deafen(id);
     let (done, finished) = mpsc::channel();
     std::thread::spawn(move || done.send(reader(window)));
     let deadline = Instant::now() + Duration::from_secs(60);

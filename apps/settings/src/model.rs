@@ -7,7 +7,7 @@ use macify_ui::Lang;
 use serde::Deserialize;
 use serde_json::Value;
 
-const DESCRIPTION: &str = include_str!("../../../ui/settings/panels.json");
+const DESCRIPTION: &str = include_str!("panels.json");
 
 #[derive(Debug, Deserialize)]
 pub struct Description {

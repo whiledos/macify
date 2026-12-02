@@ -6,6 +6,7 @@
 pub mod app;
 pub mod clipboard;
 pub mod demo;
+pub mod dnd;
 pub mod dwrite;
 pub mod edit;
 pub mod engine;
@@ -23,7 +24,7 @@ pub mod theme;
 pub mod widgets;
 pub mod window;
 
-pub use app::{App, Breakpoint, Cx, Event, Key, Mods, Pixels, Request, ViewCx};
+pub use app::{App, Breakpoint, Cx, Event, Key, MenuItem, Mods, Pixels, Request, ViewCx};
 pub use geometry::{Insets, Point, Rect, Size};
 pub use i18n::Lang;
 pub use icons::Symbol;

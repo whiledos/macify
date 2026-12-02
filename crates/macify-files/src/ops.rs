@@ -139,11 +139,13 @@ pub enum Undo {
     Move { pairs: Vec<(PathBuf, PathBuf)> },
     /// Throw the created items (copies, new folders) away.
     Remove { items: Vec<PathBuf> },
+    /// Give every `now` of a batch rename its `original` name back, all at once.
+    Renames { pairs: Vec<(PathBuf, PathBuf)> },
 }
 
 static UNDO: Mutex<Vec<(String, Undo)>> = Mutex::new(Vec::new());
 
-fn remember(label: &str, undo: Undo) {
+pub(crate) fn remember(label: &str, undo: Undo) {
     let mut stack = UNDO.lock().unwrap();
     stack.push((label.to_owned(), undo));
     if stack.len() > 30 {
@@ -171,13 +173,18 @@ pub fn undo(ui: Ui, owner: Option<HWND>) -> Result<String> {
             }
         }
         Undo::Remove { items } => trash_inner(&items, ui, owner)?,
+        Undo::Renames { pairs } => {
+            let now: Vec<PathBuf> = pairs.iter().map(|(_, now)| now.clone()).collect();
+            let names: Vec<String> = pairs.iter().filter_map(|(original, _)| original.file_name()).map(|name| name.to_string_lossy().into_owned()).collect();
+            crate::batch::rename_all(&now, &names, ui, owner)?;
+        }
     }
     Ok(label)
 }
 
 // ---- operations -------------------------------------------------------------------------------
 
-fn rename_inner(path: &Path, new_name: &str, ui: Ui, owner: Option<HWND>, record: bool) -> Result<PathBuf> {
+pub(crate) fn rename_inner(path: &Path, new_name: &str, ui: Ui, owner: Option<HWND>, record: bool) -> Result<PathBuf> {
     check_name(new_name)?;
     let target = path.with_file_name(new_name);
     let old_name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
@@ -185,7 +192,7 @@ fn rename_inner(path: &Path, new_name: &str, ui: Ui, owner: Option<HWND>, record
         return Ok(path.to_path_buf());
     }
     // Case-only changes name the same file on Windows; anything else must not clobber a neighbour.
-    if target.exists() && !old_name.eq_ignore_ascii_case(new_name) {
+    if target.exists() && old_name.to_lowercase() != new_name.to_lowercase() {
         return Err(format!("A file named \u{201c}{new_name}\u{201d} already exists here"));
     }
     let operation = new_operation(ui, owner, false)?;
@@ -216,10 +223,13 @@ pub fn new_folder(dir: &Path, ui: Ui, owner: Option<HWND>) -> Result<PathBuf> {
 }
 
 /// Copy `items` into `dir`. A copy next to its original (same folder) becomes "name copy.ext".
-/// Returns the new paths.
+/// Returns the paths that are new. What was already there under the same name is not among them, whatever the
+/// person chose in the shell's conflict window, so Undo never throws it away.
 pub fn copy_to(items: &[PathBuf], dir: &Path, ui: Ui, owner: Option<HWND>) -> Result<Vec<PathBuf>> {
     let created = copy_inner(items, dir, ui, owner)?;
-    remember("Copy", Undo::Remove { items: created.clone() });
+    if !created.is_empty() {
+        remember("Copy", Undo::Remove { items: created.clone() });
+    }
     Ok(created)
 }
 
@@ -236,9 +246,13 @@ fn copy_inner(items: &[PathBuf], dir: &Path, ui: Ui, owner: Option<HWND>) -> Res
         let target_name = if same_folder && clashes { copy_name(&name, is_dir, &free_in(dir)) } else { name.clone() };
         unsafe { operation.CopyItem(&item(source)?, &destination, &HSTRING::from(target_name.as_str()), None) }
             .map_err(|error| error.message())?;
-        created.push(dir.join(&target_name));
+        let target = dir.join(&target_name);
+        if !target.exists() {
+            created.push(target);
+        }
     }
     perform(&operation)?;
+    created.retain(|path| path.exists());
     Ok(created)
 }
 
@@ -267,22 +281,29 @@ fn move_inner(items: &[PathBuf], dir: &Path, ui: Ui, owner: Option<HWND>, record
             return Err("A folder cannot be moved into itself".into());
         }
         unsafe { operation.MoveItem(&item(source)?, &destination, PCWSTR::null(), None) }.map_err(|error| error.message())?;
-        pairs.push((source.clone(), target));
+        let taken = target.exists();
+        pairs.push((source.clone(), target, taken));
     }
     if pairs.is_empty() {
         return Ok(Vec::new());
     }
-    perform(&operation)?;
-    {
+    let outcome = perform(&operation);
+    let moved: Vec<PathBuf> = pairs.iter().map(|(_, to, _)| to.clone()).collect();
+    // Only what certainly moved is remembered, also after a cancel. Where the name was taken the person may have
+    // skipped it or kept both, and the item under that name can be the old one: Undo must not carry it away.
+    let done: Vec<(PathBuf, PathBuf)> =
+        pairs.into_iter().filter(|(from, to, taken)| !taken && !from.exists() && to.exists()).map(|(from, to, _)| (from, to)).collect();
+    if !done.is_empty() {
         let mut store = tags::global().lock().unwrap();
-        for (from, to) in &pairs {
+        for (from, to) in &done {
             store.moved(from, to);
         }
+        drop(store);
+        if record {
+            remember("Move", Undo::Move { pairs: done });
+        }
     }
-    let moved: Vec<PathBuf> = pairs.iter().map(|(_, to)| to.clone()).collect();
-    if record {
-        remember("Move", Undo::Move { pairs });
-    }
+    outcome?;
     Ok(moved)
 }
 

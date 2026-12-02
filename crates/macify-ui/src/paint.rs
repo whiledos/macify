@@ -9,7 +9,7 @@ use windows::{
 use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::{
-    engine::{Engine, Visual, field_style, field_text_area, slider_track, thumb},
+    engine::{Engine, Visual, field_style, field_text_area, slider_track, thumb, thumb_x},
     geometry::{Point, Rect},
     icons::{Part, Symbol},
     layout::{Item, Layout},
@@ -545,12 +545,27 @@ impl Painter<'_> {
                 }
             }
             Kind::Image { key, size } => {
-                let square = Rect::new(rect.center().x - size / 2.0, rect.center().y - size / 2.0, *size, *size).snap(scale);
+                let box_rect = if *size > 0.0 {
+                    Rect::new(rect.center().x - size / 2.0, rect.center().y - size / 2.0, *size, *size).snap(scale)
+                } else {
+                    rect.snap(scale)
+                };
                 match r.image(key) {
-                    Some(bitmap) => unsafe {
-                        r.dc.DrawBitmap(&bitmap, Some(&rect_f(square)), alpha, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
-                    },
-                    None => fill(r, square, size * 0.22, theme.fill.fade(alpha)),
+                    Some(bitmap) => {
+                        let bmp = unsafe { bitmap.GetSize() };
+                        let drawn = if bmp.width > 0.0 && bmp.height > 0.0 && box_rect.w > 0.0 && box_rect.h > 0.0 {
+                            let s = (box_rect.w / bmp.width).min(box_rect.h / bmp.height);
+                            let (w, h) = (bmp.width * s, bmp.height * s);
+                            Rect::new(box_rect.center().x - w / 2.0, box_rect.center().y - h / 2.0, w, h).snap(scale)
+                        } else {
+                            box_rect
+                        };
+                        unsafe {
+                            r.dc.DrawBitmap(&bitmap, Some(&rect_f(drawn)), alpha, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
+                        }
+                    }
+                    None if *size > 0.0 => fill(r, box_rect, size * 0.22, theme.fill.fade(alpha)),
+                    None => {}
                 }
             }
             Kind::Divider => {
@@ -588,7 +603,7 @@ impl Painter<'_> {
                     }
                 }
             }
-            Kind::Flex(_) | Kind::Stack | Kind::Grid { .. } | Kind::Scroll | Kind::List { .. } | Kind::Spacer => {}
+            Kind::Flex(_) | Kind::Stack | Kind::Grid { .. } | Kind::Scroll | Kind::ScrollX | Kind::List { .. } | Kind::Spacer => {}
         }
         Ok(())
     }
@@ -659,9 +674,15 @@ impl Painter<'_> {
     }
 
     fn thumb(&self, r: &mut Renderer, item: &Item) {
-        let Some(thumb) = thumb(item) else { return };
         let visual = self.engine.visual(item);
         let wide = if visual.hover || visual.pressed { 7.0 } else { 5.0 };
+        if item.is_horizontal() {
+            let Some(thumb) = thumb_x(item) else { return };
+            let bar = Rect::new(thumb.x + 2.0, thumb.bottom() - wide - 1.0, (thumb.w - 4.0).max(8.0), wide);
+            fill(r, bar, wide / 2.0, self.theme.ink_faint.fade(item.opacity));
+            return;
+        }
+        let Some(thumb) = thumb(item) else { return };
         let bar = Rect::new(thumb.right() - wide - 1.0, thumb.y + 2.0, wide, thumb.h - 4.0);
         fill(r, bar, wide / 2.0, self.theme.ink_faint.fade(item.opacity));
     }

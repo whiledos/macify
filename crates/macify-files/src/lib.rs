@@ -1,11 +1,11 @@
-//! The Finder's backend (PLAN.md phase 8). No UI and no Tauri in here: directory listings, sorting
-//! and grouping, the sidebar places, tags, file operations through `IFileOperation`, search, Get Info,
-//! Quick Look previews and the shell's icons and thumbnails. The Finder window (`ui/finder`) reaches it
-//! through the commands in `app/src-tauri/src/finder.rs`.
+//! The Finder's backend. No UI in here: directory listings, sorting and grouping, the sidebar places,
+//! tags, file operations through `IFileOperation`, search, Get Info, Quick Look previews and the shell's
+//! icons and thumbnails. The Finder app (`apps/finder`) reaches it through `app/apps/src/finder.rs`.
 //!
 //! Everything that can be pure is pure and tested; the Win32 parts are tested against throw-away
 //! folders in the temp directory, never against the user's files.
 
+pub mod batch;
 pub mod clipboard;
 pub mod icons;
 pub mod info;
@@ -15,9 +15,11 @@ pub mod places;
 pub mod preview;
 pub mod search;
 pub mod shellmenu;
+pub mod smart;
 pub mod sort;
 pub mod tags;
 pub mod text;
+pub mod watch;
 
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 

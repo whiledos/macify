@@ -1,4 +1,4 @@
-//! Opening Macify's windows: the panels in this process, apps and the pages that are still web in theirs.
+//! Opening Macify's windows: the panels in this process, the apps in theirs.
 
 use macify_ipc::Window;
 
@@ -7,7 +7,7 @@ use crate::{children::Children, panels::Panels};
 #[derive(Clone)]
 pub struct Opener {
     children: Children,
-    /// `None` with the old web screens asked for (`MACIFY_WEB_UI=1`), or when the panels could not start.
+    /// `None` when the panels could not start.
     panels: Option<Panels>,
 }
 

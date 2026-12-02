@@ -96,6 +96,20 @@ pub fn kind_label(ext: &str, is_dir: bool) -> String {
     }
 }
 
+/// Seconds to add to UTC for this PC's clock as it is set now, daylight saving included.
+pub fn utc_offset_seconds() -> i64 {
+    use windows::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
+    let mut zone = TIME_ZONE_INFORMATION::default();
+    // 1: standard time is in force, 2: daylight time, 0: the zone has no such change
+    let extra = match unsafe { GetTimeZoneInformation(&mut zone) } {
+        1 => zone.StandardBias,
+        2 => zone.DaylightBias,
+        0 => 0,
+        _ => return 0,
+    };
+    -i64::from(zone.Bias + extra) * 60
+}
+
 /// Days since 1970-01-01 -> (year, month 1-12, day 1-31). Proleptic Gregorian calendar.
 pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;

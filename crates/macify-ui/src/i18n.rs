@@ -1,5 +1,4 @@
-//! Interface languages: English, Russian and Ukrainian. The English text is the key. The tables are the ones of the
-//! web pages that are still left (`ui/kit/lang-*.js`), read from the same files until those pages are removed.
+//! Interface languages: English, Russian and Ukrainian. The English text is the key.
 
 use std::{collections::HashMap, sync::OnceLock};
 
@@ -13,8 +12,8 @@ pub enum Lang {
     Ukrainian,
 }
 
-const RUSSIAN: &str = include_str!("../../../ui/kit/lang-ru.js");
-const UKRAINIAN: &str = include_str!("../../../ui/kit/lang-uk.js");
+const RUSSIAN: &str = include_str!("lang/ru.json");
+const UKRAINIAN: &str = include_str!("lang/uk.json");
 
 /// The Windows interface language (`GetUserDefaultUILanguage`).
 fn system() -> Lang {

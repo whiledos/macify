@@ -8,7 +8,7 @@ use crate::apps::AppId;
 
 /// The version of this protocol. Processes of different versions do not talk: they come from one setup and are
 /// replaced together, so a mismatch means a leftover process of an older install.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 /// What a connecting process is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -16,8 +16,6 @@ pub const PROTOCOL: u32 = 1;
 pub enum Role {
     /// `macify-island.exe`: the Dynamic Island.
     Island,
-    /// `macify-web.exe`: the host of the windows that are still web pages (until they are native).
-    Web,
     /// `macify-apps.exe --app <id>`: one native app.
     App,
 }
@@ -58,7 +56,7 @@ impl SpotlightMode {
     }
 }
 
-/// A window of the web window host the shell asks for.
+/// A window the shell is asked for: an app's, made by its own process, or one of the shell's panels.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Window {
@@ -84,9 +82,6 @@ pub enum Command {
     Open { window: Window },
     /// Start the island's timer, or cancel it with 0.
     IslandTimer { seconds: u32 },
-    /// Keep the child's window `window` (a raw handle) out of screen capture while the shell draws glass under it,
-    /// or let it back in. Only the process that owns a window can do that.
-    Exclude { window: i64, excluded: bool },
     /// Save and leave.
     Quit,
 }
@@ -99,47 +94,14 @@ pub enum Call {
     SettingsSet { path: String, value: Value },
     /// Put one section back to its defaults; the answer is the settings.
     SettingsReset { section: String },
-    /// The clipboard history the shell keeps, matching `query`.
-    ClipboardRecent { query: String },
-    /// The notifications Macify has shown, newest first.
-    NotificationHistory,
-    ClearNotifications,
 }
-
-/// One area of glass a web page asks for, in the page's CSS pixels.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Glass {
-    pub x: f32,
-    pub y: f32,
-    pub width: f32,
-    pub height: f32,
-    #[serde(default)]
-    pub radius: f32,
-    /// "regular" (default) or "clear"
-    #[serde(default)]
-    pub variant: Option<String>,
-    #[serde(default)]
-    pub frost: Option<f32>,
-    #[serde(default)]
-    pub adapt: Option<f32>,
-    #[serde(default)]
-    pub opacity: Option<f32>,
-}
-
-/// The most glass shapes one window may ask for.
-pub const MAX_REGIONS: usize = 256;
 
 /// Something a child reports; nothing is answered.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "name", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Event {
-    /// Draw glass under the child's window `window` (a raw handle). No regions takes it away.
-    GlassRegions { window: i64, scale: f32, regions: Vec<Glass> },
     /// Show a banner.
     Notify { app: String, title: String, body: String },
-    /// How many windows the web window host has on screen or minimized; with none for a while it is closed.
-    Surfaces { open: u32 },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -198,8 +160,8 @@ mod tests {
     fn every_message_survives_the_wire() {
         round_trip(Message::Hello(Hello { protocol: PROTOCOL, role: Role::App, pid: 7, version: "2".into(), app: Some(AppId::Notes) }));
         round_trip(Message::Call { id: 3, call: Call::SettingsSet { path: "dock.size".into(), value: json!(1.2) } });
-        round_trip(Message::Call { id: 4, call: Call::NotificationHistory });
-        round_trip(Message::Event { event: Event::GlassRegions { window: 0x1234, scale: 1.5, regions: vec![Glass { x: 1.0, y: 2.0, width: 3.0, height: 4.0, radius: 5.0, variant: Some("clear".into()), frost: None, adapt: Some(0.5), opacity: None }] } });
+        round_trip(Message::Call { id: 4, call: Call::SettingsReset { section: "dock".into() } });
+        round_trip(Message::Event { event: Event::Notify { app: "Island".into(), title: "Timer".into(), body: "Done".into() } });
         round_trip(Message::Welcome { protocol: PROTOCOL, version: "2".into(), settings: json!({ "dock": {} }) });
         round_trip(Message::Reject { reason: "no".into() });
         for window in [

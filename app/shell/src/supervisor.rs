@@ -12,8 +12,6 @@ use macify_ipc::{AppId, Command, Role};
 pub const START_LIMIT: Duration = Duration::from_secs(20);
 /// A child asked to quit, or one that dropped its connection, is ended after this long.
 pub const QUIT_LIMIT: Duration = Duration::from_secs(5);
-/// The web window host with no window on screen is closed after this long (its memory is freed).
-pub const IDLE_LIMIT: Duration = Duration::from_secs(120);
 /// The exit code of a child that cannot do what it was started for in this build.
 pub const EXIT_UNAVAILABLE: i32 = 2;
 
@@ -25,8 +23,6 @@ const FORGOTTEN: Duration = Duration::from_secs(600);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Child {
     Island,
-    /// The host of the windows that are still web pages.
-    Web,
     App(AppId),
 }
 
@@ -34,7 +30,6 @@ impl Child {
     pub fn exe(self) -> &'static str {
         match self {
             Child::Island => "macify-island.exe",
-            Child::Web => "macify-web.exe",
             Child::App(_) => "macify-apps.exe",
         }
     }
@@ -42,14 +37,13 @@ impl Child {
     pub fn args(self) -> Vec<&'static str> {
         match self {
             Child::App(app) => vec!["--app", app.id()],
-            _ => Vec::new(),
+            Child::Island => Vec::new(),
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
             Child::Island => "The Dynamic Island",
-            Child::Web => "The Macify windows",
             Child::App(app) => app.name(),
         }
     }
@@ -58,7 +52,6 @@ impl Child {
     pub fn of(role: Role, app: Option<AppId>) -> Option<Child> {
         match (role, app) {
             (Role::Island, None) => Some(Child::Island),
-            (Role::Web, None) => Some(Child::Web),
             (Role::App, Some(app)) => Some(Child::App(app)),
             _ => None,
         }
@@ -66,7 +59,7 @@ impl Child {
 
     /// Whether its windows are Macify surfaces rather than windows of an app.
     pub fn shows_surfaces(self) -> bool {
-        !matches!(self, Child::App(_))
+        matches!(self, Child::Island)
     }
 }
 
@@ -121,13 +114,11 @@ struct Slot {
     /// What is sent once it has connected.
     queue: Vec<Command>,
     failures: Failures,
-    /// Since when it has had nothing on screen.
-    idle: Option<Instant>,
 }
 
 impl Default for Slot {
     fn default() -> Self {
-        Self { phase: Phase::Off, queue: Vec::new(), failures: Failures::default(), idle: None }
+        Self { phase: Phase::Off, queue: Vec::new(), failures: Failures::default() }
     }
 }
 
@@ -153,7 +144,6 @@ impl Supervisor {
     fn launch(&mut self, child: Child, now: Instant) -> Action {
         let slot = self.slot(child);
         slot.phase = Phase::Starting { pid: None, since: now };
-        slot.idle = None;
         Action::Launch(child)
     }
 
@@ -208,7 +198,6 @@ impl Supervisor {
         }
         let slot = self.slot(child);
         if let Phase::Running { .. } = slot.phase {
-            slot.idle = None;
             return vec![Action::AllowForeground(child), Action::Send(child, command)];
         }
         // asked twice while it starts: once is enough
@@ -354,30 +343,23 @@ impl Supervisor {
         vec![self.launch(child, now)]
     }
 
-    /// The web window host reports how many windows it has on screen.
-    pub fn open_windows(&mut self, child: Child, open: u32, now: Instant) {
-        let slot = self.slot(child);
-        slot.idle = if open == 0 { slot.idle.or(Some(now)) } else { None };
-    }
-
-    fn deadline(child: Child, slot: &Slot) -> Option<Instant> {
+    fn deadline(slot: &Slot) -> Option<Instant> {
         match slot.phase {
             Phase::Starting { since, .. } => Some(since + START_LIMIT),
             Phase::Quitting { since, .. } | Phase::Lost { since, .. } => Some(since + QUIT_LIMIT),
-            Phase::Running { .. } if child == Child::Web => slot.idle.map(|since| since + IDLE_LIMIT),
             _ => None,
         }
     }
 
     /// When [`Supervisor::tick`] has something to do next; `None` while nothing waits (no timer runs then).
     pub fn next_deadline(&self) -> Option<Instant> {
-        self.slots.iter().filter_map(|(&child, slot)| Self::deadline(child, slot)).min()
+        self.slots.values().filter_map(Self::deadline).min()
     }
 
     pub fn tick(&mut self, now: Instant) -> Vec<Action> {
         let mut actions = Vec::new();
         for (&child, slot) in &mut self.slots {
-            if Self::deadline(child, slot).is_none_or(|deadline| now < deadline) {
+            if Self::deadline(slot).is_none_or(|deadline| now < deadline) {
                 continue;
             }
             match slot.phase {
@@ -393,12 +375,7 @@ impl Supervisor {
                     actions.push(Action::Kill(child));
                     slot.phase = Phase::Lost { pid, since: now };
                 }
-                Phase::Running { pid } => {
-                    slot.phase = Phase::Quitting { pid: Some(pid), since: now };
-                    slot.idle = None;
-                    actions.push(Action::Send(child, Command::Quit));
-                }
-                Phase::Off | Phase::Waiting => {}
+                Phase::Running { .. } | Phase::Off | Phase::Waiting => {}
             }
         }
         actions
@@ -438,11 +415,6 @@ impl Supervisor {
         }
     }
 
-    /// The running child with the process id `pid`.
-    pub fn child_of(&self, pid: u32) -> Option<Child> {
-        self.slots.iter().find(|(_, slot)| Self::pid(slot) == Some(pid)).map(|(&child, _)| child)
-    }
-
     /// The processes whose windows are Macify's surfaces.
     pub fn surface_processes(&self) -> Vec<u32> {
         let mut pids: Vec<u32> = self
@@ -476,6 +448,7 @@ mod tests {
     }
 
     const FINDER: Window = Window::Finder { path: None };
+    const APP: Child = Child::App(AppId::Finder);
 
     /// Start the child and connect it as process `pid`.
     fn running(supervisor: &mut Supervisor, child: Child, pid: u32, now: Instant) {
@@ -519,25 +492,25 @@ mod tests {
     }
 
     #[test]
-    fn a_window_is_opened_once_the_host_has_connected() {
+    fn a_window_is_opened_once_the_app_has_connected() {
         let (mut s, now) = (Supervisor::new(), Instant::now());
-        assert_eq!(s.ask(Child::Web, open(FINDER), now), [Action::Launch(Child::Web), Action::AllowForeground(Child::Web)]);
-        assert!(s.ask(Child::Web, open(FINDER), now).is_empty(), "already starting");
-        let center = open(Window::NotificationCenter);
-        assert!(s.ask(Child::Web, center.clone(), now).is_empty());
-        s.launched(Child::Web, 7);
+        assert_eq!(s.ask(APP, open(FINDER), now), [Action::Launch(APP), Action::AllowForeground(APP)]);
+        assert!(s.ask(APP, open(FINDER), now).is_empty(), "already starting");
+        let there = open(Window::Finder { path: Some(r"C:\Users".into()) });
+        assert!(s.ask(APP, there.clone(), now).is_empty());
+        s.launched(APP, 7);
         assert_eq!(
-            s.connected(Child::Web, 7, settings()),
+            s.connected(APP, 7, settings()),
             [
-                Action::Send(Child::Web, settings()),
-                Action::AllowForeground(Child::Web),
-                Action::Send(Child::Web, open(FINDER)),
-                Action::AllowForeground(Child::Web),
-                Action::Send(Child::Web, center.clone()),
+                Action::Send(APP, settings()),
+                Action::AllowForeground(APP),
+                Action::Send(APP, open(FINDER)),
+                Action::AllowForeground(APP),
+                Action::Send(APP, there.clone()),
             ],
             "the asked windows once each, after the settings"
         );
-        assert_eq!(s.ask(Child::Web, center.clone(), now), [Action::AllowForeground(Child::Web), Action::Send(Child::Web, center)]);
+        assert_eq!(s.ask(APP, there.clone(), now), [Action::AllowForeground(APP), Action::Send(APP, there)]);
     }
 
     #[test]
@@ -576,26 +549,17 @@ mod tests {
     }
 
     #[test]
-    fn a_dead_window_host_is_not_started_for_nothing() {
-        let (mut s, now) = (Supervisor::new(), Instant::now());
-        running(&mut s, Child::Web, 3, now);
-        assert_eq!(s.exited(Child::Web, 3, Some(-1), now), [Action::Surfaces]);
-        // the next click starts it at once
-        assert_eq!(s.ask(Child::Web, open(FINDER), now), [Action::Launch(Child::Web), Action::AllowForeground(Child::Web)]);
-    }
-
-    #[test]
-    fn a_host_that_dies_while_starting_is_tried_again_for_the_waiting_window() {
+    fn an_app_that_dies_while_starting_is_tried_again_for_the_waiting_window() {
         let (mut s, mut now) = (Supervisor::new(), Instant::now());
-        s.ask(Child::Web, open(FINDER), now);
-        s.launched(Child::Web, 3);
-        assert_eq!(s.exited(Child::Web, 3, Some(1), now), [Action::Surfaces, Action::Later(Child::Web, Duration::from_secs(1))]);
+        s.ask(APP, open(FINDER), now);
+        s.launched(APP, 3);
+        assert_eq!(s.exited(APP, 3, Some(1), now), [Action::Surfaces, Action::Later(APP, Duration::from_secs(1))]);
         // a click while waiting does not wait
-        assert_eq!(s.ask(Child::Web, open(FINDER), now), [Action::Launch(Child::Web), Action::AllowForeground(Child::Web)]);
+        assert_eq!(s.ask(APP, open(FINDER), now), [Action::Launch(APP), Action::AllowForeground(APP)]);
         now += Duration::from_secs(1);
-        assert!(s.retry(Child::Web, now).is_empty(), "the old delay is void");
-        s.launched(Child::Web, 4);
-        assert_eq!(s.connected(Child::Web, 4, settings()).len(), 3);
+        assert!(s.retry(APP, now).is_empty(), "the old delay is void");
+        s.launched(APP, 4);
+        assert_eq!(s.connected(APP, 4, settings()).len(), 3);
     }
 
     #[test]
@@ -613,12 +577,12 @@ mod tests {
     #[test]
     fn a_child_that_does_not_connect_or_leave_is_ended() {
         let (mut s, now) = (Supervisor::new(), Instant::now());
-        s.ask(Child::Web, open(FINDER), now);
-        s.launched(Child::Web, 5);
+        s.ask(APP, open(FINDER), now);
+        s.launched(APP, 5);
         assert_eq!(s.next_deadline(), Some(now + START_LIMIT));
         assert!(s.tick(now + START_LIMIT - Duration::from_millis(1)).is_empty());
-        assert_eq!(s.tick(now + START_LIMIT), [Action::Kill(Child::Web)]);
-        s.exited(Child::Web, 5, Some(1), now + START_LIMIT);
+        assert_eq!(s.tick(now + START_LIMIT), [Action::Kill(APP)]);
+        s.exited(APP, 5, Some(1), now + START_LIMIT);
         running(&mut s, Child::Island, 6, now);
         s.want_island(false, now);
         assert_eq!(s.tick(now + QUIT_LIMIT), [Action::Kill(Child::Island)]);
@@ -632,27 +596,6 @@ mod tests {
         assert_eq!(s.next_deadline(), Some(now + QUIT_LIMIT));
         assert_eq!(s.tick(now + QUIT_LIMIT), [Action::Kill(Child::Island)]);
         assert_eq!(s.exited(Child::Island, 8, Some(1), now)[1], Action::Later(Child::Island, Duration::from_secs(1)));
-    }
-
-    #[test]
-    fn the_window_host_is_closed_after_two_idle_minutes_only() {
-        let (mut s, now) = (Supervisor::new(), Instant::now());
-        running(&mut s, Child::Web, 9, now);
-        assert_eq!(s.next_deadline(), None, "no timer while a window is open");
-        s.open_windows(Child::Web, 0, now);
-        s.open_windows(Child::Web, 0, now + Duration::from_secs(60));
-        assert_eq!(s.next_deadline(), Some(now + IDLE_LIMIT), "counted from the first report");
-        s.open_windows(Child::Web, 1, now + Duration::from_secs(90));
-        assert!(s.tick(now + IDLE_LIMIT).is_empty());
-        s.open_windows(Child::Web, 0, now);
-        // asked for again just before the limit: it stays
-        s.ask(Child::Web, open(FINDER), now);
-        assert_eq!(s.next_deadline(), None);
-        s.open_windows(Child::Web, 0, now);
-        assert_eq!(s.tick(now + IDLE_LIMIT), [Action::Send(Child::Web, Command::Quit)]);
-        // asked while it leaves: a new one is started when it is gone
-        assert!(s.ask(Child::Web, open(FINDER), now + IDLE_LIMIT).is_empty());
-        assert_eq!(s.exited(Child::Web, 9, Some(0), now + IDLE_LIMIT), [Action::Surfaces, Action::Launch(Child::Web)]);
     }
 
     #[test]
@@ -697,12 +640,10 @@ mod tests {
     #[test]
     fn windows_of_apps_are_not_macify_surfaces() {
         let (mut s, now) = (Supervisor::new(), Instant::now());
-        running(&mut s, Child::Web, 30, now);
+        running(&mut s, APP, 30, now);
         running(&mut s, Child::Island, 20, now);
         running(&mut s, Child::App(AppId::Notes), 40, now);
-        assert_eq!(s.surface_processes(), [20, 30]);
-        assert_eq!(s.child_of(40), Some(Child::App(AppId::Notes)));
-        assert_eq!(s.child_of(41), None);
+        assert_eq!(s.surface_processes(), [20]);
         let mut running = s.running();
         running.sort_by_key(|child| child.exe());
         assert_eq!(running.len(), 3);
@@ -712,13 +653,13 @@ mod tests {
     fn quitting_asks_everyone_and_starts_nobody() {
         let (mut s, now) = (Supervisor::new(), Instant::now());
         running(&mut s, Child::Island, 20, now);
-        s.ask(Child::Web, open(FINDER), now);
-        s.launched(Child::Web, 30);
+        s.ask(APP, open(FINDER), now);
+        s.launched(APP, 30);
         let actions = s.quit_all(now);
-        assert!(actions.contains(&Action::Send(Child::Island, Command::Quit)) && actions.contains(&Action::Kill(Child::Web)));
+        assert!(actions.contains(&Action::Send(Child::Island, Command::Quit)) && actions.contains(&Action::Kill(APP)));
         assert_eq!(s.exited(Child::Island, 20, Some(0), now), [Action::Surfaces]);
-        assert_eq!(s.exited(Child::Web, 30, Some(1), now), [Action::Surfaces]);
-        assert!(s.ask(Child::Web, open(FINDER), now).is_empty() && s.want_island(false, now).is_empty());
+        assert_eq!(s.exited(APP, 30, Some(1), now), [Action::Surfaces]);
+        assert!(s.ask(APP, open(FINDER), now).is_empty() && s.want_island(false, now).is_empty());
         assert!(s.next_deadline().is_none());
     }
 
@@ -735,7 +676,7 @@ mod tests {
         assert_eq!(Child::of(Role::Island, None), Some(Child::Island));
         assert_eq!(Child::of(Role::App, Some(AppId::Music)), Some(Child::App(AppId::Music)));
         assert_eq!(Child::of(Role::App, None), None);
-        assert_eq!(Child::of(Role::Web, Some(AppId::Music)), None);
+        assert_eq!(Child::of(Role::Island, Some(AppId::Music)), None);
         assert_eq!(Child::App(AppId::Music).args(), ["--app", "music"]);
     }
 }

@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use crate::{listing::Entry, text::format_size};
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Info {
     pub entry: Entry,

@@ -1890,6 +1890,8 @@ name = "macify-apps"
 version = "2.0.0-alpha.2"
 dependencies = [
  "macify-core",
+ "macify-files",
+ "macify-finder",
  "macify-ipc",
  "macify-settings",
  "macify-ui",
@@ -1950,13 +1952,24 @@ dependencies = [
 name = "macify-files"
 version = "2.0.0-alpha.2"
 dependencies = [
- "base64 0.22.1",
  "image",
  "macify-core",
  "macify-winshell",
  "serde",
  "serde_json",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "macify-finder"
+version = "2.0.0-alpha.2"
+dependencies = [
+ "image",
+ "macify-core",
+ "macify-files",
+ "macify-ui",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2123,25 +2136,6 @@ dependencies = [
  "windows 0.62.2",
  "windows-core 0.62.2",
  "windows-numerics",
-]
-
-[[package]]
-name = "macify-web"
-version = "2.0.0-alpha.2"
-dependencies = [
- "macify-audio",
- "macify-core",
- "macify-files",
- "macify-ipc",
- "macify-spotlight",
- "macify-winshell",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "windows 0.62.2",
- "windows-core 0.62.2",
- "winreg",
 ]
 
 [[package]]

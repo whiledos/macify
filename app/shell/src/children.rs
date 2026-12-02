@@ -18,7 +18,7 @@ use macify_ipc::{AppId, Command, Message, Peer, Window, connection::Connection};
 use windows::Win32::{
     Foundation::HANDLE,
     System::Threading::TerminateProcess,
-    UI::WindowsAndMessaging::{AllowSetForegroundWindow, GetWindowThreadProcessId},
+    UI::WindowsAndMessaging::AllowSetForegroundWindow,
 };
 
 use crate::supervisor::{Action, Child, Supervisor};
@@ -44,8 +44,6 @@ enum Job {
     Expects(Child, u32, Sender<bool>),
     Connected(Peer),
     Disconnected(u64),
-    OpenWindows(u64, u32),
-    Exclude(isize, bool),
     Settings,
     Exited(Child, u32, Option<i32>),
     Shutdown(Duration, Sender<()>),
@@ -77,9 +75,12 @@ impl Children {
         let _ = self.jobs.send(job);
     }
 
-    /// Show a window, starting the process that makes it first if needed.
+    /// Show an app's window, starting its process first if needed. The panels are the shell's own (`panels`).
     pub fn open(&self, window: Window) {
-        self.send(Job::Ask(host_of(&window, web_ui()), Command::Open { window }));
+        match host_of(&window) {
+            Some(child) => self.send(Job::Ask(child, Command::Open { window })),
+            None => log::warn(format!("no process makes {window:?}")),
+        }
     }
 
     /// Start an app (only tests ask for apps this version does not have).
@@ -112,15 +113,6 @@ impl Children {
         self.send(Job::Disconnected(peer));
     }
 
-    pub fn open_windows(&self, peer: u64, open: u32) {
-        self.send(Job::OpenWindows(peer, open));
-    }
-
-    /// The glass under another process's window needs that window kept out of screen capture (or let back in).
-    pub fn exclude(&self, window: isize, excluded: bool) {
-        self.send(Job::Exclude(window, excluded));
-    }
-
     /// The settings changed: every child gets them.
     pub fn settings_changed(&self) {
         self.send(Job::Settings);
@@ -134,17 +126,12 @@ impl Children {
     }
 }
 
-/// Whether the old web screens are shown in place of the native ones, for comparing them (until PLAN.md phase 4).
-pub fn web_ui() -> bool {
-    static WEB: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *WEB.get_or_init(|| std::env::var_os("MACIFY_WEB_UI").is_some_and(|value| value == "1"))
-}
-
-/// The process that makes a window: Settings is a native app, what is still a web page comes from the web host.
-fn host_of(window: &Window, web: bool) -> Child {
+/// The process that makes a window, if one does.
+fn host_of(window: &Window) -> Option<Child> {
     match window {
-        Window::Settings { .. } if !web => Child::App(AppId::Settings),
-        _ => Child::Web,
+        Window::Finder { .. } => Some(Child::App(AppId::Finder)),
+        Window::Settings { .. } => Some(Child::App(AppId::Settings)),
+        _ => None,
     }
 }
 
@@ -239,20 +226,6 @@ impl Actor {
                     self.plan.disconnected(child, now);
                 }
                 Vec::new()
-            }
-            Job::OpenWindows(id, open) => {
-                if let Some(&(child, _, _)) = self.peers.get(&id) {
-                    self.plan.open_windows(child, open, now);
-                }
-                Vec::new()
-            }
-            Job::Exclude(window, excluded) => {
-                let mut pid = 0;
-                unsafe { GetWindowThreadProcessId(windows::Win32::Foundation::HWND(window as _), Some(&mut pid)) };
-                match self.plan.child_of(pid) {
-                    Some(child) => vec![Action::Send(child, Command::Exclude { window: window as i64, excluded })],
-                    None => Vec::new(),
-                }
             }
             Job::Settings => {
                 self.settings_due.get_or_insert(now + SETTINGS_PAUSE);
@@ -399,11 +372,10 @@ mod tests {
     use macify_ipc::{Call, Client, Event, Handler, Hello, Role, Server, client::Received, pipe};
 
     #[test]
-    fn settings_is_native_unless_the_web_screens_are_asked_for() {
-        let settings = Window::Settings { panel: Some("dock".into()) };
-        assert_eq!(host_of(&settings, false), Child::App(AppId::Settings));
-        assert_eq!(host_of(&settings, true), Child::Web);
-        assert_eq!(host_of(&Window::Finder { path: None }, false), Child::Web);
+    fn apps_have_a_process_and_panels_none() {
+        assert_eq!(host_of(&Window::Settings { panel: Some("dock".into()) }), Some(Child::App(AppId::Settings)));
+        assert_eq!(host_of(&Window::Finder { path: None }), Some(Child::App(AppId::Finder)));
+        assert_eq!(host_of(&Window::NotificationCenter), None);
     }
 
     const CHILD: &str = "MACIFY_SHELL_TEST_CHILD";
@@ -481,7 +453,7 @@ mod tests {
         settings::init_mirror(Settings::default());
         // this test binary is target/<profile>/deps/macify-<hash>.exe
         let folder = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().to_owned();
-        for child in [Child::Island, Child::Web, Child::App(AppId::Notes)] {
+        for child in [Child::Island, Child::App(AppId::Notes)] {
             assert!(folder.join(child.exe()).is_file(), "build {} first", child.exe());
         }
         let name = pipe::unique_name("Macify.test");
@@ -505,7 +477,8 @@ mod tests {
             let (role, _) = seen.recv_timeout(WAIT).expect("all three connect");
             roles.push(role.expect("nobody leaves yet"));
         }
-        assert!([Role::Island, Role::Web, Role::App].iter().all(|role| roles.contains(role)), "{roles:?}");
+        assert_eq!(roles.iter().filter(|role| **role == Role::App).count(), 2, "Finder and Settings: {roles:?}");
+        assert!(roles.contains(&Role::Island), "{roles:?}");
 
         // an app that is not in this build connects and says so by leaving
         children.ask_app(AppId::Notes);
@@ -519,7 +492,7 @@ mod tests {
         children.shutdown(Duration::from_secs(10));
         assert!(started.elapsed() < Duration::from_secs(8), "the windows left by themselves, not ended");
         for _ in 0..2 {
-            assert_eq!(seen.recv_timeout(WAIT).expect("Settings and the window host leave").0, None);
+            assert_eq!(seen.recv_timeout(WAIT).expect("Finder and Settings leave").0, None);
         }
         drop(server);
     }
