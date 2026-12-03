@@ -18,6 +18,7 @@ use std::{
 use macify_core::{
     log, paths,
     settings::{self, AppearanceMode, Settings},
+    zorder,
 };
 use macify_files::icons;
 use macify_ipc::{SpotlightMode, Window};
@@ -602,7 +603,9 @@ fn ensure(ui: &Ui, panel: Panel) -> Option<WindowId> {
             }
             let backend = SpotlightHost { searches, running: Arc::default(), icons: host.icons.clone(), proxy: proxy.clone(), window: target.clone(), children: host.children.clone() };
             let app: Box<dyn macify_ui::App> = Box::new(spotlight::Spotlight::new(&current, Box::new(backend)));
-            (Spec::panel("Spotlight", spotlight::SEARCH_SIZE), app)
+            let mut spec = Spec::panel("Spotlight", spotlight::SEARCH_SIZE);
+            spec.layer = zorder::Layer::Spotlight;
+            (spec, app)
         }
         Panel::Sound => {
             let backend = SoundHost { commands: host.sound_commands.clone(), generation: Arc::default(), icons: host.icons.clone(), proxy: proxy.clone(), window: target.clone() };

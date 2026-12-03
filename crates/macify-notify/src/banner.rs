@@ -115,6 +115,7 @@ impl Banner {
                 Some(GetModuleHandleW(None)?.into()),
                 None,
             )?;
+            macify_core::zorder::set_layer(hwnd, macify_core::zorder::Layer::Notice);
             let canvas = gfx.canvas(hwnd, win_w as u32, win_h as u32)?;
             let lens = Lens::new(gfx, &canvas)?;
             let icon = match icon {

@@ -163,6 +163,7 @@ impl Hud {
                 Some(GetModuleHandleW(None)?.into()),
                 None,
             )?;
+            macify_core::zorder::set_layer(hwnd, macify_core::zorder::Layer::Switcher);
             let canvas = gfx.canvas(hwnd, width as u32, height as u32)?;
             let lens = Lens::new(gfx, &canvas)?;
             let origin = Vector2::new(width / 2.0, height / 2.0);

@@ -179,6 +179,8 @@ impl Genie {
                 Some(GetModuleHandleW(None)?.into()),
                 None,
             )?;
+            // it keeps itself right under the Dock
+            macify_core::zorder::set_unordered(hwnd);
             SetLayeredWindowAttributes(hwnd, Default::default(), 255, LWA_ALPHA)?;
             OVERLAY.store(hwnd.0 as isize, Ordering::Relaxed);
             let canvas = gfx.canvas(hwnd, width as u32, height as u32 - 1)?;

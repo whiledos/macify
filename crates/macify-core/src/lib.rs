@@ -11,3 +11,4 @@ pub mod log;
 pub mod paths;
 pub mod rollback;
 pub mod settings;
+pub mod zorder;

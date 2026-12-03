@@ -71,6 +71,7 @@ impl VolumeHud {
                 Some(GetModuleHandleW(None)?.into()),
                 None,
             )?;
+            macify_core::zorder::set_layer(hwnd, macify_core::zorder::Layer::Notice);
             // its own pixels stay out of the capture the glass is made from
             let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
             let canvas = gfx.canvas(hwnd, win_w as u32, win_h as u32)?;

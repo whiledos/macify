@@ -55,7 +55,12 @@ fn set_click_through(hwnd: HWND, through: bool) {
     }
 }
 
+/// Take the top again from another program's window. Only then: raised every second regardless, the island came up
+/// over Macify's own menus, panels and switcher. Those rise above it again by their layer (`macify_core::zorder`).
 fn keep_topmost(hwnd: HWND) {
+    if !macify_core::zorder::covered(hwnd) {
+        return;
+    }
     unsafe {
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
@@ -143,6 +148,7 @@ pub fn spawn(app: AppHandle, st: State) {
 fn run(app: AppHandle, st: State) {
     let Some(hwnd) = hwnd_of(&app) else { return };
     let win = app.get_webview_window(crate::WINDOW).expect("main window");
+    macify_core::zorder::set_layer(hwnd, macify_core::zorder::Layer::Island);
 
     let mut scale = win.scale_factor().unwrap_or(1.0);
     let mut hover = false;

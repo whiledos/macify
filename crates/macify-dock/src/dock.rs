@@ -397,6 +397,7 @@ impl Dock {
                 Some(GetModuleHandleW(None)?.into()),
                 None,
             )?;
+            macify_core::zorder::set_layer(hwnd, macify_core::zorder::Layer::Strip);
             SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
             let canvas = gfx.canvas(hwnd, width as u32, height as u32)?;
             let lens = Lens::new(gfx, &canvas)?;
@@ -1035,8 +1036,9 @@ impl Dock {
         };
         // Another always-on-top window raised after the dock (a browser's picture-in-picture, an app's "stay on top")
         // sits above it in the topmost band and cut off the magnified icons: the dock takes the top again whenever
-        // its icons rise above the bar.
-        if lifted && !self.raised {
+        // its icons rise above the bar and such a window lies over it. Macify's higher layers rise again after it
+        // (macify_core::zorder).
+        if lifted && !self.raised && macify_core::zorder::covered(self.hwnd) {
             unsafe {
                 let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
             }

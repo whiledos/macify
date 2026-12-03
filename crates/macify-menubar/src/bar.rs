@@ -309,6 +309,7 @@ impl Bar {
                 Some(GetModuleHandleW(None)?.into()),
                 None,
             )?;
+            macify_core::zorder::set_layer(hwnd, macify_core::zorder::Layer::Strip);
             let canvas = gfx.canvas(hwnd, width as u32, height as u32)?;
             let window = hwnd.0 as isize;
 

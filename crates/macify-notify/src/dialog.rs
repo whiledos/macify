@@ -385,6 +385,7 @@ impl Alert {
                 Some(GetModuleHandleW(None)?.into()),
                 None,
             )?;
+            macify_core::zorder::set_layer(hwnd, macify_core::zorder::Layer::Alert);
             let canvas = gfx.canvas(hwnd, win_w as u32, win_h as u32)?;
             let lens = Lens::new(gfx, &canvas)?;
             // our own pixels stay out of the capture the glass is made from

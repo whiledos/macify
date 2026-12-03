@@ -352,6 +352,7 @@ impl ControlCenter {
                 None, None, Some(GetModuleHandleW(None)?.into()), None,
             )?
         };
+        macify_core::zorder::set_layer(hwnd, macify_core::zorder::Layer::Menu);
         unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)? };
         let canvas = gfx.canvas(hwnd, (area.right - area.left) as u32, (area.bottom - area.top) as u32)?;
         let lens = Lens::new(gfx, &canvas)?;

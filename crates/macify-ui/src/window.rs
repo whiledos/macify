@@ -12,6 +12,7 @@ use std::{
     time::Instant,
 };
 
+use macify_core::zorder::Layer;
 use macify_glass::{backing::Region, engine::Variant};
 use windows::{
     Win32::{
@@ -107,15 +108,17 @@ pub struct Spec {
     pub dismiss: bool,
     /// A panel moved by its drag regions.
     pub movable: bool,
+    /// A panel's place among Macify's topmost windows; windows with a frame have none.
+    pub layer: Layer,
 }
 
 impl Spec {
     pub fn window(title: impl Into<String>, size: Size) -> Self {
-        Self { title: title.into(), style: Style::Window, material: Material::Mica, size, min: Size::new(480.0, 360.0), at: None, dismiss: false, movable: false }
+        Self { title: title.into(), style: Style::Window, material: Material::Mica, size, min: Size::new(480.0, 360.0), at: None, dismiss: false, movable: false, layer: Layer::Menu }
     }
 
     pub fn panel(title: impl Into<String>, size: Size) -> Self {
-        Self { title: title.into(), style: Style::Panel, material: Material::Glass, size, min: Size::new(0.0, 0.0), at: None, dismiss: true, movable: false }
+        Self { title: title.into(), style: Style::Panel, material: Material::Glass, size, min: Size::new(0.0, 0.0), at: None, dismiss: true, movable: false, layer: Layer::Menu }
     }
 }
 
@@ -481,6 +484,9 @@ impl Ui {
                 return Err(error);
             }
         };
+        if spec.style == Style::Panel {
+            macify_core::zorder::set_layer(hwnd, spec.layer);
+        }
         {
             let mut state = window.state.borrow_mut();
             let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);

@@ -74,6 +74,7 @@ impl Picker {
                 Some(GetModuleHandleW(None)?.into()),
                 None,
             )?;
+            macify_core::zorder::set_layer(hwnd, macify_core::zorder::Layer::Switcher);
             let cards = Cards::new(hwnd, cards, screen_w * 0.9 - 2.0 * margin, dpi, dpi, icon, bleed);
             // the frame's glass ends 10 pt over the icon, and the window with it: below it the pointer belongs to the
             // icon again

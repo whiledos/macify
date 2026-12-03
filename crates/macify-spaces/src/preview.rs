@@ -51,6 +51,7 @@ impl Preview {
                 Some(GetModuleHandleW(None)?.into()),
                 None,
             )?;
+            macify_core::zorder::set_unordered(hwnd);
             SetLayeredWindowAttributes(hwnd, Default::default(), 255, LWA_ALPHA)?;
             let canvas = gfx.canvas(hwnd, width as u32, height as u32)?;
             let lens = Lens::new(gfx, &canvas)?;

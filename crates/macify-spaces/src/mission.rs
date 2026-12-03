@@ -75,6 +75,7 @@ impl Mission {
                 Some(GetModuleHandleW(None)?.into()),
                 None,
             )?;
+            macify_core::zorder::set_layer(hwnd, macify_core::zorder::Layer::Switcher);
             let mut tiles = Vec::new();
             let mut sizes = Vec::new();
             for window in windows {

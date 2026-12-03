@@ -31,7 +31,7 @@ use std::{
 use macify_core::{
     autostart, guard, log,
     instance::SingleInstance,
-    rollback, settings,
+    paths, rollback, settings, zorder,
 };
 use macify_ipc::{Server, SpotlightMode, Window, pipe};
 use macify_store::upgrade;
@@ -52,7 +52,30 @@ fn alert(text: &str) {
     unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Macify"), MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND) };
 }
 
+/// `macify.exe --windows [file]`: write down how the windows are stacked right now, for a bug report, and leave. It
+/// only looks, so it runs beside a working Macify; that is also why it comes before the rest of `main`, whose
+/// failure handling puts the taskbar back.
+fn report_windows() -> bool {
+    let mut args = std::env::args_os().skip_while(|arg| arg != "--windows");
+    if args.next().is_none() {
+        return false;
+    }
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+    let file = args.next().map_or_else(|| paths::state_dir().join("windows.txt"), std::path::PathBuf::from);
+    let folder = file.parent().filter(|folder| !folder.as_os_str().is_empty());
+    match folder.map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&file, zorder::report())) {
+        Ok(()) => log::info(format!("window report written to {}", file.display())),
+        Err(error) => alert(&format!("Could not write {}: {error}", file.display())),
+    }
+    true
+}
+
 fn main() {
+    if report_windows() {
+        return;
+    }
     // One policy for every thread: put the system back, say what happened, leave. A half-alive shell without a
     // taskbar would be worse. The children notice the closed pipe and quit.
     std::panic::set_hook(Box::new(|info| {
@@ -150,6 +173,10 @@ fn run() -> Result<(), String> {
 
     // the Dock and the bar first: they are the part that can fail, and they must not leave half a shell behind
     let compositor = macify_compositor::spawn(tray::request_quit)?;
+    // menus, panels, the island and the switcher keep their order over each other (PLAN-FIX.md section 1)
+    if let Err(error) = zorder::keep() {
+        log::warn(format!("could not keep the window order: {error}"));
+    }
     if recovered {
         macify_compositor::notify("", "Macify", "The taskbar was put back after the last run ended unexpectedly.");
     }

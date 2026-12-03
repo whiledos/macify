@@ -128,6 +128,7 @@ impl GlassBacking {
                 Some(GetModuleHandleW(None)?.into()),
                 None,
             )?;
+            macify_core::zorder::set_under(hwnd, target);
             SetLayeredWindowAttributes(hwnd, Default::default(), 255, LWA_ALPHA)?;
             let canvas = gfx.canvas(hwnd, width, height)?;
             let lens = Lens::new(gfx, &canvas)?;
