@@ -36,6 +36,10 @@ const SETTLE: Duration = Duration::from_millis(80);
 const MIN_GAP: Duration = Duration::from_millis(400);
 /// How long the work area has to stay put before windows are fitted to it again (see `settled`).
 const STEADY: Duration = Duration::from_millis(1500);
+/// How long the shell is given to take in a strip it was just told about: it changes the work area after the call
+/// has returned. Looked at right away, every repair set the work area by hand as well, and with Explorer's hidden
+/// taskbar that ended in a loop: Explorer dropped the strips again, every few seconds, for as long as Macify ran.
+const APPLY: Duration = Duration::from_millis(400);
 
 /// When the last repair was made.
 static LAST_REPAIR: Mutex<Option<Instant>> = Mutex::new(None);
@@ -276,6 +280,19 @@ fn stopped() -> bool {
     state().stop
 }
 
+/// Wait until the work area keeps what `want` asks clear. False when it did not within [`APPLY`].
+fn applied(want: RECT) -> bool {
+    let deadline = Instant::now() + APPLY;
+    loop {
+        if !lost(work_area(), want) {
+            return true;
+        }
+        if Instant::now() >= deadline || !nap(Duration::from_millis(20)) {
+            return false;
+        }
+    }
+}
+
 fn work() {
     let mut last: Option<Instant> = None;
     let mut streak = 0u32;
@@ -327,14 +344,20 @@ fn work() {
             "the work area ({}..{}) lost the menu bar or the dock; putting it back ({}..{})",
             have.top, have.bottom, want.top, want.bottom
         ));
-        // First through the shell, which then keeps the strips itself; by hand if it does not.
+        // First through the shell, which then keeps the strips itself; by hand if it does not. One strip at a time,
+        // each taken in before the next is sent.
+        let mut told = Vec::new();
         for strip in strips.iter().filter(|strip| unsafe { IsWindow(Some(HWND(strip.hwnd as _))) }.as_bool()) {
             register(strip);
+            told.push(*strip);
+            applied(wanted(&told, screen()));
             if stopped() {
                 return;
             }
         }
-        if lost(work_area(), want) && !stopped() {
+        if !applied(want) && !stopped() {
+            // in the log, so a report shows whether the shell takes the strips or not
+            macify_core::log::warn("the shell did not take the strips; setting the work area by hand");
             let mut area = want;
             unsafe {
                 let _ = SystemParametersInfoW(SPI_SETWORKAREA, 0, Some(&mut area as *mut _ as _), SPIF_SENDCHANGE);
