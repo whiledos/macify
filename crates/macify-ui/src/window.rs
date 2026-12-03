@@ -9,7 +9,7 @@ use std::{
     ffi::c_void,
     rc::{Rc, Weak},
     sync::{Arc, Mutex, Once},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use macify_core::zorder::Layer;
@@ -70,6 +70,10 @@ const WM_REPAINT: u32 = WM_APP + 2;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 /// DIP a notch of the wheel scrolls for each line Windows is set to scroll.
 const LINE: f32 = 33.0;
+/// How long a closing panel stays on the screen while it fades.
+const LEAVE: Duration = Duration::from_millis(180);
+/// The timer that takes a faded panel away.
+const LEAVE_TIMER: usize = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WindowId(pub u32);
@@ -222,6 +226,8 @@ struct State {
     /// Shown, or being shown: only then does the shell draw glass under a panel (a window drawn ahead of time
     /// asks for none).
     showing: bool,
+    /// A panel fading out since then: still on the screen, but closed to everyone else.
+    closing: Option<Instant>,
     /// What a screen reader was last told.
     told: a11y::Told,
 }
@@ -457,6 +463,7 @@ impl Ui {
                 regions: Vec::new(),
                 hidden: None,
                 showing: false,
+                closing: None,
                 told: a11y::Told::default(),
             }),
             created: hooks.created,
@@ -535,7 +542,7 @@ impl Ui {
     }
 
     pub fn visible(&self, id: WindowId) -> bool {
-        self.window(id).is_some_and(|window| unsafe { IsWindowVisible(window.handle()).as_bool() })
+        self.window(id).is_some_and(|window| window.closing().is_none() && unsafe { IsWindowVisible(window.handle()).as_bool() })
     }
 
     /// How long ago a window that is hidden now was hidden (a panel dismissed by the very click that asks for it
@@ -720,7 +727,15 @@ impl Window {
         }
     }
 
+    fn closing(&self) -> Option<Instant> {
+        self.state.try_borrow().ok().and_then(|state| state.closing)
+    }
+
     fn feed(&self, input: Input) {
+        // a panel on its way out takes no more clicks or keys
+        if !matches!(input, Input::Active(_)) && self.closing().is_some() {
+            return;
+        }
         match self.with(|state, renderer| state.engine.input(input, &mut renderer.text)) {
             Some(true) => self.invalidate(),
             Some(false) => {}
@@ -908,9 +923,13 @@ impl Window {
 
     fn show(&self) {
         let hwnd = self.handle();
-        let appears = unsafe { !IsWindowVisible(hwnd).as_bool() };
+        // asked for again while it fades: it comes back as if it had been gone
+        let appears = self.closing().is_some() || unsafe { !IsWindowVisible(hwnd).as_bool() };
         if let Ok(mut state) = self.state.try_borrow_mut() {
             state.showing = true;
+            if state.closing.take().is_some() {
+                let _ = unsafe { KillTimer(Some(hwnd), LEAVE_TIMER) };
+            }
         }
         if appears {
             if self.style == Style::Panel
@@ -936,9 +955,42 @@ impl Window {
         self.invalidate();
     }
 
+    /// Hide: a panel on the screen fades out first, anything else goes at once.
     fn hide(&self) {
+        let hwnd = self.handle();
+        let visible = unsafe { IsWindowVisible(hwnd).as_bool() };
+        if self.style == Style::Panel
+            && visible
+            && let Ok(mut state) = self.state.try_borrow_mut()
+        {
+            if state.closing.is_some() {
+                return;
+            }
+            // without the timer nothing might take the window away, so then it goes at once
+            if state.engine.disappear() && unsafe { SetTimer(Some(hwnd), LEAVE_TIMER, LEAVE.as_millis() as u32, None) } != 0 {
+                state.closing = Some(Instant::now());
+                state.hidden = state.closing;
+                drop(state);
+                self.invalidate();
+                return;
+            }
+        }
+        if let Ok(mut state) = self.state.try_borrow_mut() {
+            state.hidden = Some(Instant::now());
+        }
+        self.put_away();
+    }
+
+    /// Take the window off the screen, with its glass and what it drew into.
+    fn put_away(&self) {
+        let hwnd = self.handle();
+        if let Ok(mut state) = self.state.try_borrow_mut()
+            && state.closing.take().is_some()
+        {
+            let _ = unsafe { KillTimer(Some(hwnd), LEAVE_TIMER) };
+        }
         unsafe {
-            let _ = ShowWindow(self.handle(), SW_HIDE);
+            let _ = ShowWindow(hwnd, SW_HIDE);
         }
         if let Ok(mut state) = self.state.try_borrow_mut() {
             state.showing = false;
@@ -947,7 +999,6 @@ impl Window {
         if let Ok(mut state) = self.state.try_borrow_mut() {
             state.layers = None;
             state.last_frame = None;
-            state.hidden = Some(Instant::now());
         }
     }
 
@@ -1129,6 +1180,11 @@ impl Window {
                 if drawn.is_some() {
                     self.after();
                 }
+                // paint messages come before timers: an animation that keeps going must not keep the panel
+                if self.closing().is_some_and(|since| since.elapsed() >= LEAVE) {
+                    self.put_away();
+                    return done;
+                }
                 match drawn {
                     Some(true) if unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() } => self.invalidate(),
                     Some(_) => {}
@@ -1142,6 +1198,12 @@ impl Window {
             }
             WM_REPAINT => {
                 self.invalidate();
+                done
+            }
+            WM_TIMER if wparam.0 == LEAVE_TIMER => {
+                if self.closing().is_some() {
+                    self.put_away();
+                }
                 done
             }
             WM_ERASEBKGND => Some(LRESULT(1)),
@@ -1184,7 +1246,7 @@ impl Window {
                 let active = wparam.0 & 0xFFFF != 0;
                 self.feed(Input::Active(active));
                 let dismiss = self.state.try_borrow().is_ok_and(|state| state.spec.dismiss);
-                if !active && dismiss && unsafe { IsWindowVisible(hwnd).as_bool() } {
+                if !active && dismiss && self.closing().is_none() && unsafe { IsWindowVisible(hwnd).as_bool() } {
                     self.notify(Event::Outside);
                 }
                 None

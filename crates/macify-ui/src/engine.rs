@@ -161,8 +161,10 @@ pub struct Engine {
     pointer: Option<Point>,
     press: Option<Press>,
     popup: Option<Popup>,
-    /// A panel appearing, 0 .. 1.
+    /// A panel appearing or leaving, 0 .. 1.
     appear: Option<Spring>,
+    /// It is on its way out: it stays faded when the spring comes to rest.
+    leaving: bool,
     /// What the window should do.
     requests: Vec<Request>,
     mods: Mods,
@@ -187,6 +189,7 @@ impl Engine {
             press: None,
             popup: None,
             appear: None,
+            leaving: false,
             requests: Vec::new(),
             mods: Mods::NONE,
             clipboard: Box::new(PrivateClipboard::default()),
@@ -228,12 +231,26 @@ impl Engine {
 
     /// A panel is appearing: it fades in and settles from just above.
     pub fn appear(&mut self) {
+        self.leaving = false;
         self.appear = (!self.theme.reduce_motion).then(|| {
             let mut spring = Spring::new(0.0, motions::PANEL);
             spring.to(1.0);
             spring
         });
         self.stale = true;
+    }
+
+    /// A panel is closing: it fades out, back up the way it came. False when it is to go at once (Reduce Motion).
+    pub fn disappear(&mut self) -> bool {
+        if self.theme.reduce_motion {
+            return false;
+        }
+        let mut spring = Spring::new(self.appear.map_or(1.0, |spring| spring.value.clamp(0.0, 1.0)), motions::LEAVE);
+        spring.to(0.0);
+        self.appear = Some(spring);
+        self.leaving = true;
+        self.stale = true;
+        true
     }
 
     pub fn focused(&self) -> Option<&str> {
@@ -430,7 +447,7 @@ impl Engine {
             let still = appear.advance(seconds);
             moving |= still;
             self.stale = true;
-            if !still {
+            if !still && !self.leaving {
                 self.appear = None;
             }
         }
@@ -440,7 +457,7 @@ impl Engine {
     pub fn animating(&self) -> bool {
         self.widgets.values().any(|widget| widget.scroll.is_some_and(|s| !s.settled()) || widget.animation.is_some_and(|s| !s.settled()))
             || self.popup.as_ref().is_some_and(|popup| !popup.appear.settled())
-            || self.appear.is_some()
+            || self.appear.is_some_and(|spring| !self.leaving || !spring.settled())
     }
 
     pub fn popup_appearance(&self) -> f32 {

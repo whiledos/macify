@@ -221,3 +221,24 @@ fn a_panel_asks_for_glass_under_it_and_gives_it_up_when_hidden() {
     ui.close(id);
     assert!(ui.windows().is_empty());
 }
+
+#[test]
+fn a_leaving_panel_fades_and_comes_back_when_asked() {
+    let mut engine = Engine::new(Box::new(Panel), theme(), Lang::English, Size::new(300.0, 200.0));
+    assert!(engine.disappear());
+    assert!(engine.animating());
+    for _ in 0..120 {
+        engine.tick(1.0 / 60.0);
+    }
+    assert!(!engine.animating(), "at rest, and still out of sight");
+    engine.appear();
+    assert!(engine.animating());
+    for _ in 0..120 {
+        engine.tick(1.0 / 60.0);
+    }
+    assert!(!engine.animating());
+    let mut still = theme();
+    still.reduce_motion = true;
+    let mut engine = Engine::new(Box::new(Panel), still, Lang::English, Size::new(300.0, 200.0));
+    assert!(!engine.disappear(), "with Reduce Motion it goes at once");
+}

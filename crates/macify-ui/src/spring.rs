@@ -19,6 +19,8 @@ pub mod motions {
     pub const PAGE: Motion = Motion { response: 0.34, damping: 1.0 };
     pub const SCROLL: Motion = Motion { response: 0.26, damping: 1.0 };
     pub const PANEL: Motion = Motion { response: 0.3, damping: 0.9 };
+    /// A panel closing: quicker than it came, and without overshoot.
+    pub const LEAVE: Motion = Motion { response: 0.2, damping: 1.0 };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
