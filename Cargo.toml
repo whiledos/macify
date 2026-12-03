@@ -76,6 +76,7 @@ features = [
     "Networking_Connectivity",
     "Storage_Streams",
     "Web_Http",
+    "Web_Http_Headers",
     "Win32_Devices_Display",
     "Win32_Foundation",
     "Win32_Globalization",

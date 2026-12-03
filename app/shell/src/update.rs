@@ -16,8 +16,9 @@ use windows::{
     core::{HSTRING, w},
 };
 
-/// The newest release of Macify (Forgejo's API). It has to be readable without signing in.
-const LATEST: &str = "https://git.whiledo.xyz/api/v1/repos/whileAI/macify/releases/latest";
+/// The newest release of Macify (GitHub's API, which leaves out drafts and prereleases). It has to be readable
+/// without signing in.
+const LATEST: &str = "https://api.github.com/repos/whiledos/macify/releases/latest";
 /// How long after start the check waits: the shell comes up first.
 const DELAY: Duration = Duration::from_secs(12);
 
@@ -111,7 +112,14 @@ fn install(version: &str, name: &str, url: &str) {
 }
 
 fn client() -> Result<HttpClient, String> {
-    HttpClient::new().map_err(|error| error.to_string())
+    let client = HttpClient::new().map_err(|error| error.to_string())?;
+    // GitHub refuses a request that does not say what is asking
+    client
+        .DefaultRequestHeaders()
+        .and_then(|headers| headers.UserAgent())
+        .and_then(|agent| agent.TryParseAdd(&HSTRING::from("Macify")))
+        .map_err(|error| error.to_string())?;
+    Ok(client)
 }
 
 fn uri(url: &str) -> Result<Uri, String> {
