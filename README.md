@@ -11,20 +11,19 @@
 </p>
 
 <p align="center">
-  <a href="https://git.whiledo.xyz/whileAI/macify/releases"><b>Download</b></a> ·
+  <a href="https://github.com/whiledos/macify/releases"><b>Download</b></a> ·
   <a href="#install">Install</a> ·
   <a href="#keyboard">Keyboard</a> ·
   <a href="#build">Build</a> ·
-  <a href="https://git.whiledo.xyz/whileAI/macify/src/branch/main/CREDITS.md">Credits</a>
+  <a href="CREDITS.md">Credits</a>
 </p>
 
 ---
 
-> **This is the `v2` branch**, the work towards Macify 2.0. It is not released: what
-> [Releases](https://git.whiledo.xyz/whileAI/macify/releases) offer is 1.5. Macify is split into separate
-> processes (see [Build](#build)) and draws its windows with its own native engine: Finder, Settings, Spotlight,
-> Sound, the Notification Center and the Glass Lab are native, and only the Dynamic Island is still a web view. The
-> new apps are not written yet.
+> **This is the `v2` branch**, the work towards Macify 2.0, now at 2.0.0-alpha.3. It is not released: the last
+> released version is 1.5. Macify is split into separate processes (see [Build](#build)) and draws its windows with
+> its own native engine: Finder, Settings, Spotlight, Sound, the Notification Center and the Glass Lab are native,
+> and only the Dynamic Island is still a web view. The new apps are not written yet.
 
 ## What you get
 
@@ -45,9 +44,9 @@
 
 ## Install
 
-The setup of 1.5 is on [Releases](https://git.whiledo.xyz/whileAI/macify/releases), as `Macify-X.X.exe`. On this
-branch the setup is built by `tools\build-installer.ps1` (it needs NSIS). It installs for the current user, without
-administrator rights, and:
+Released setups go on [Releases](https://github.com/whiledos/macify/releases), as `Macify-X.X.exe`; none is there
+yet. On this branch the setup is built by `tools\build-installer.ps1` (it needs NSIS). It installs for the current
+user, without administrator rights, and:
 
 - stops a running Macify, if any, so it can be updated in place;
 - installs the shell, the apps, the island and the watchdog (`macify-guard.exe`, which puts the taskbar back if
