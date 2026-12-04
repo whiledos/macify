@@ -21,12 +21,6 @@ impl Backend for Asked {
     fn reset(&mut self, section: &str) {
         self.0.borrow_mut().push(format!("reset {section}"));
     }
-    fn open(&mut self, target: &str) {
-        self.0.borrow_mut().push(format!("open {target}"));
-    }
-    fn status(&mut self, page: &'static str) {
-        self.0.borrow_mut().push(format!("status {page}"));
-    }
 }
 
 impl Asked {
@@ -157,7 +151,7 @@ fn a_reset_is_asked_first() {
 
 #[test]
 fn search_and_back_and_forward() {
-    let (mut engine, asked) = engine(&Settings::default(), Size::new(900.0, 640.0));
+    let (mut engine, _) = engine(&Settings::default(), Size::new(900.0, 640.0));
     engine.input(Input::Key { key: Key::Char('F'), mods: macify_ui::Mods::CTRL }, &mut Fixed);
     assert_eq!(engine.focused(), Some("search"));
     for c in "clock".chars() {
@@ -167,14 +161,15 @@ fn search_and_back_and_forward() {
     click(&mut engine, "go:menubar");
     assert!(shows(&mut engine, "reset:menuBar") || shows(&mut engine, "set:menuBar.showDate"));
     assert!(!shows(&mut engine, "go:menubar"), "the search is over");
-    click(&mut engine, "nav:displays");
-    assert!(asked.take().contains(&"status displays".to_owned()));
-    click(&mut engine, "open:ms-settings:display");
-    assert_eq!(asked.take(), ["open ms-settings:display"]);
+    click(&mut engine, "nav:spotlight");
     click(&mut engine, "back");
     assert!(shows(&mut engine, "set:menuBar.showDate"));
     click(&mut engine, "forward");
-    assert!(shows(&mut engine, "open:ms-settings:display"));
+    assert!(shows(&mut engine, "set:spotlight.enabled"));
+    // Windows' own pages are not here
+    for gone in ["nav:wifi", "nav:sound", "nav:keyboard", "nav:displays"] {
+        assert!(!shows(&mut engine, gone), "{gone}");
+    }
 }
 
 #[test]
@@ -197,7 +192,7 @@ fn settings_draw_in_every_language() {
         ("settings-appearance-dark", "appearance", true, Lang::Russian, Size::new(900.0, 640.0), 1.5),
         ("settings-dock", "dock", false, Lang::Ukrainian, Size::new(900.0, 900.0), 1.0),
         ("settings-about-dark", "about", true, Lang::English, Size::new(900.0, 640.0), 1.0),
-        ("settings-displays", "displays", false, Lang::Russian, Size::new(720.0, 480.0), 1.25),
+        ("settings-small", "menubar", false, Lang::Russian, Size::new(720.0, 480.0), 1.25),
         ("settings-narrow", "list", true, Lang::Ukrainian, Size::new(480.0, 640.0), 1.0),
         ("settings-reset", "reset", true, Lang::Russian, Size::new(900.0, 640.0), 1.0),
         ("settings-search", "search", false, Lang::Russian, Size::new(900.0, 640.0), 1.0),
@@ -212,11 +207,6 @@ fn settings_draw_in_every_language() {
                 app.confirm = Some(("dock".into(), "Reset Dock Settings…".into(), "Reset all Dock settings to their defaults?".into()));
             }
             "search" => app.query = "увеличение".into(),
-            "displays" => {
-                app.current = panel.into();
-                app.opened = true;
-                app.status.insert("displays", system::read("displays"));
-            }
             panel => {
                 app.current = panel.into();
                 app.opened = true;

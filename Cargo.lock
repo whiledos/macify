@@ -2073,13 +2073,11 @@ name = "macify-settings"
 version = "2.0.0-alpha.3"
 dependencies = [
  "image",
- "macify-audio",
  "macify-core",
  "macify-ui",
  "macify-winshell",
  "serde",
  "serde_json",
- "windows 0.62.2",
 ]
 
 [[package]]

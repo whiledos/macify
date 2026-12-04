@@ -40,7 +40,7 @@
 | **Mission Control** | Every window as a live thumbnail; App Exposé for one app; Hot Corners. |
 | **Tiling** | Drag a window to an edge or a corner of the screen to tile it. |
 | **Dynamic Island** | Music, calls and volume in an island at the top of the screen. |
-| **Settings** | One window for all of it, in English, Russian or Ukrainian, with search; Windows' own pages show their current state. |
+| **Settings** | One window for all of it, in English, Russian or Ukrainian, with search. Windows' settings stay in Windows. |
 
 ## Install
 

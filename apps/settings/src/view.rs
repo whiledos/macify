@@ -6,7 +6,6 @@ use serde_json::Value;
 use crate::{
     SettingsApp,
     model::{self, Control, Panel, Row},
-    system,
 };
 
 const SIDEBAR: f32 = 232.0;
@@ -26,12 +25,9 @@ pub const PRESETS: [(&str, &str); 9] = [
     ("#8c8c8c", "Graphite"),
 ];
 
-/// The sidebar, in System Settings' order: Windows' pages, general settings, then Macify's.
-const NAV: [&[&str]; 5] = [
-    &["wifi", "bluetooth", "network", "battery"],
-    &["general", "accessibility", "appearance", "menubar", "dock", "displays", "spotlight", "wallpaper"],
-    &["notifications", "sound"],
-    &["keyboard", "mouse", "users"],
+/// The sidebar, in System Settings' order: general settings, then Macify's.
+const NAV: [&[&str]; 2] = [
+    &["general", "accessibility", "appearance", "menubar", "dock", "spotlight", "notifications"],
     &["island", "switcher", "missioncontrol", "windows", "finder"],
 ];
 
@@ -41,9 +37,6 @@ fn color(hex: &str) -> Color {
 
 /// The coloured symbol of a panel.
 pub fn badge_of(panel: &str) -> (Symbol, Color) {
-    if let Some(page) = system::find(panel) {
-        return (page.symbol, page.color);
-    }
     match panel {
         "general" => (Symbol::Gear, color("#8e8e93")),
         "appearance" => (Symbol::Appearance, color("#3a3a3c")),
@@ -62,9 +55,6 @@ pub fn badge_of(panel: &str) -> (Symbol, Color) {
 }
 
 fn title_of(panel: &str) -> &'static str {
-    if let Some(page) = system::find(panel) {
-        return page.title;
-    }
     model::panel(panel).map_or("", |panel| panel.title.as_str())
 }
 
@@ -114,12 +104,8 @@ fn sidebar(app: &SettingsApp, cx: &ViewCx, whole: bool) -> Node {
         );
     let mut list = Node::column().gap(1.0).child(me);
     for (index, group) in NAV.iter().enumerate() {
-        let shown: Vec<&str> = group.iter().copied().filter(|panel| app.exists(panel)).collect();
-        if shown.is_empty() {
-            continue;
-        }
         list = list.child(if index == NAV.len() - 1 { widgets::sidebar_title("Macify") } else { Node::spacer().h(10.0) });
-        for panel in shown {
+        for &panel in *group {
             let (symbol, tile) = badge_of(panel);
             list = list.child(widgets::sidebar_item(format!("nav:{panel}"), symbol, tile, cx.t(title_of(panel)), selected(panel), false));
         }
@@ -142,8 +128,6 @@ fn content(app: &mut SettingsApp, cx: &ViewCx, width: f32) -> Node {
         results(app, cx)
     } else if app.current == "about" {
         about(app, cx)
-    } else if let Some(page) = system::find(&app.current) {
-        windows_page(app, cx, page)
     } else {
         panel_body(app, cx, model::panel(&app.current).unwrap_or(&model::description().panels[0]))
     };
@@ -388,9 +372,7 @@ fn icon_style(app: &SettingsApp, cx: &ViewCx, row: &Row, label: &str, current: &
 
 fn results(app: &SettingsApp, cx: &ViewCx) -> Node {
     let found = model::search(&app.query, cx.lang);
-    let words = model::words(&app.query);
-    let pages: Vec<&system::Page> = system::PAGES.iter().filter(|page| app.available.contains(&page.id) && model::matches(&words, &[page.title, page.keywords], cx.lang)).collect();
-    if found.is_empty() && pages.is_empty() {
+    if found.is_empty() {
         return widgets::empty_state(Symbol::Search, format!("{} “{}”", cx.t("No results for"), app.query.trim()));
     }
     let head = |panel: &str| {
@@ -409,32 +391,7 @@ fn results(app: &SettingsApp, cx: &ViewCx) -> Node {
             column = column.child(Node::column().gap(6.0).child(head(&panel.id)).child(widgets::group(rows)));
         }
     }
-    for page in pages {
-        column = column.child(head(page.id));
-    }
     column
-}
-
-/// A fact's label in the window's language; "Display 2" is "Display" with its number.
-fn label_text(cx: &ViewCx, label: &str) -> String {
-    match label.rsplit_once(' ') {
-        Some((head, number)) if number.parse::<u32>().is_ok() => format!("{} {number}", cx.t(head)),
-        _ => cx.t(label).to_owned(),
-    }
-}
-
-fn windows_page(app: &SettingsApp, cx: &ViewCx, page: &'static system::Page) -> Node {
-    let title = cx.t(page.title).to_owned();
-    let mut column = Node::column().gap(20.0).child(hero(page.symbol, page.color, &title, cx.t("Windows keeps these settings; Macify shows them as they are now.")));
-    column = match app.status.get(page.id) {
-        Some(facts) => column.child(widgets::group(facts.iter().map(|(label, value)| widgets::value_row(label_text(cx, label), cx.t(value).to_owned())))),
-        None => column.child(widgets::empty_state(page.symbol, cx.t("Reading…"))),
-    };
-    column.child(
-        Node::row()
-            .justify(Justify::End)
-            .child(Node::button(format!("open:{}", page.target), cx.t("Open Windows Settings…")).button_kind(ButtonKind::Normal)),
-    )
 }
 
 fn about(app: &mut SettingsApp, cx: &ViewCx) -> Node {

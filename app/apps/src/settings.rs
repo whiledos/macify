@@ -16,7 +16,7 @@ use macify_ipc::{
     Call, Client, Command, Window,
     client::{Received, Welcomed, leave_soon},
 };
-use macify_settings::{Backend, Message, SettingsApp, system};
+use macify_settings::{Backend, Message, SettingsApp};
 use macify_ui::{Hooks, Lang, Proxy, Size, Spec, Theme, Ui, WindowId, render::Driver};
 use serde_json::Value;
 
@@ -51,8 +51,6 @@ fn coalesce(jobs: impl IntoIterator<Item = Job>) -> VecDeque<Job> {
 
 struct Shell {
     jobs: mpsc::Sender<Job>,
-    proxy: Proxy,
-    window: Arc<std::sync::OnceLock<WindowId>>,
 }
 
 impl Backend for Shell {
@@ -62,22 +60,6 @@ impl Backend for Shell {
 
     fn reset(&mut self, section: &str) {
         let _ = self.jobs.send(Job::Reset(section.to_owned()));
-    }
-
-    fn open(&mut self, target: &str) {
-        let target = target.to_owned();
-        // starting a program can take a moment
-        thread::spawn(move || macify_winshell::apps::open(&target));
-    }
-
-    fn status(&mut self, page: &'static str) {
-        let (proxy, window) = (self.proxy.clone(), self.window.clone());
-        thread::spawn(move || {
-            let facts = system::read(page);
-            if let Some(&window) = window.get() {
-                proxy.message(window, Message::Status { page, facts });
-            }
-        });
     }
 }
 
@@ -138,9 +120,8 @@ pub fn run(welcomed: Welcomed, smoke: bool) -> Result<(), String> {
     let current = settings::get();
     let client = Arc::new(welcomed.client);
     let ui = Ui::new(Driver::Hardware).map_err(|error| error.message())?;
-    let window = Arc::new(std::sync::OnceLock::new());
     let (jobs, queue) = mpsc::channel();
-    let backend = Shell { jobs, proxy: ui.proxy(), window: window.clone() };
+    let backend = Shell { jobs };
     let app = SettingsApp::new(&current, Box::new(backend));
     let lang = Lang::of(current.general.language);
     let mut spec = Spec::window(lang.text("Macify Settings"), Size::new(macify_settings::SIZE.0, macify_settings::SIZE.1));
@@ -156,7 +137,6 @@ pub fn run(welcomed: Welcomed, smoke: bool) -> Result<(), String> {
         ..Hooks::default()
     };
     let id = ui.open(spec, Box::new(app), Theme::current(&current), lang, hooks).map_err(|error| error.message())?;
-    let _ = window.set(id);
     ui.on_system_change(|ui| {
         let current = settings::get();
         ui.set_theme(&Theme::current(&current), Lang::of(current.general.language));
@@ -168,8 +148,6 @@ pub fn run(welcomed: Welcomed, smoke: bool) -> Result<(), String> {
     let proxy = ui.proxy();
     thread::spawn(move || follow(welcomed.received, proxy, id, smoke));
     if !smoke {
-        let proxy = ui.proxy();
-        thread::spawn(move || proxy.message(id, Message::Available(system::available())));
         let proxy = ui.proxy();
         thread::spawn(move || {
             thread::sleep(WAIT_FOR_OPEN);

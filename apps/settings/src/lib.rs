@@ -1,12 +1,11 @@
 //! Macify's Settings app (PLAN.md section 9.11), laid out like System Settings of macOS 27: a sidebar of sections with
-//! coloured symbols, search in three languages, and grouped rows. Macify's own settings come from `panels.json`;
-//! Windows' pages show their current state and open Windows Settings.
+//! coloured symbols, search in three languages, and grouped rows. Only Macify's own settings are here, from
+//! `panels.json`; what is Windows' stays in Windows Settings.
 //!
 //! The app only describes what is shown. The program hosting it (`macify-apps`) gives it a [`Backend`]: the shell
 //! owns the settings, so changes go there and come back as [`Message::Settings`].
 
 pub mod model;
-pub mod system;
 mod view;
 
 use std::{any::Any, collections::HashMap, time::Instant};
@@ -26,10 +25,6 @@ pub trait Backend {
     fn set(&mut self, path: &str, value: Value);
     /// Put a section back to its defaults.
     fn reset(&mut self, section: &str);
-    /// Open a page of Windows Settings.
-    fn open(&mut self, target: &str);
-    /// Read a Windows page in the background and answer with [`Message::Status`].
-    fn status(&mut self, page: &'static str);
 }
 
 /// What the program tells the app ([`App::message`]).
@@ -38,9 +33,6 @@ pub enum Message {
     Settings(Box<Settings>),
     /// Show this panel.
     Goto(String),
-    Status { page: &'static str, facts: system::Facts },
-    /// The Windows pages this PC has something for.
-    Available(Vec<&'static str>),
 }
 
 /// How long the app keeps its own value of a setting it just changed, so that an older answer on its way back does
@@ -57,8 +49,6 @@ pub struct SettingsApp {
     pub(crate) confirm: Option<(String, String, String)>,
     /// In a narrow window: showing a panel rather than the list of them.
     pub(crate) opened: bool,
-    pub(crate) available: Vec<&'static str>,
-    pub(crate) status: HashMap<&'static str, system::Facts>,
     pub(crate) about: Option<SystemInfo>,
     /// What was typed into the colour field, while it is not yet a colour.
     pub(crate) hex: Option<String>,
@@ -76,9 +66,6 @@ impl SettingsApp {
             forward: Vec::new(),
             confirm: None,
             opened: false,
-            // until the program says what there is: what every PC has
-            available: system::PAGES.iter().map(|page| page.id).filter(|id| !["wifi", "bluetooth", "battery"].contains(id)).collect(),
-            status: HashMap::new(),
             about: None,
             hex: None,
             changed: HashMap::new(),
@@ -90,13 +77,9 @@ impl SettingsApp {
         &self.current
     }
 
-    pub(crate) fn exists(&self, panel: &str) -> bool {
-        model::panel(panel).is_some() || self.available.contains(&panel)
-    }
-
     /// Show a panel, remembering where the user was.
     fn open(&mut self, panel: &str, cx: &mut Cx) {
-        if !self.exists(panel) {
+        if model::panel(panel).is_none() {
             return;
         }
         if panel != self.current {
@@ -115,11 +98,8 @@ impl SettingsApp {
         self.refresh();
     }
 
-    /// Read what a Windows page or About shows.
+    /// Read what About shows.
     fn refresh(&mut self) {
-        if let Some(page) = system::find(&self.current) {
-            self.backend.status(page.id);
-        }
         if self.current == "about" {
             self.about = Some(macify_winshell::pc::system_info());
         }
@@ -188,9 +168,6 @@ impl SettingsApp {
                 let (path, value) = (path.to_owned(), Value::from(value));
                 self.change(&path, value);
             }
-        } else if let Some(target) = id.strip_prefix("open:") {
-            let target = target.to_owned();
-            self.backend.open(&target);
         } else {
             match id {
                 "back" => self.go_back(cx),
@@ -287,7 +264,7 @@ impl App for SettingsApp {
                 }
             }
             Event::Key { key, mods } => self.key(key, mods.ctrl, mods.alt, cx),
-            // Windows' own state may have changed while the window was behind
+            // the uptime in About has moved on while the window was behind
             Event::Active(true) | Event::Shown => self.refresh(),
             Event::CloseRequested => cx.close(),
             _ => {}
@@ -301,15 +278,6 @@ impl App for SettingsApp {
             Message::Goto(panel) => {
                 self.confirm = None;
                 self.open(&panel, cx);
-            }
-            Message::Status { page, facts } => {
-                self.status.insert(page, facts);
-            }
-            Message::Available(pages) => {
-                self.available = pages;
-                if !self.exists(&self.current) {
-                    "general".clone_into(&mut self.current);
-                }
             }
         }
     }

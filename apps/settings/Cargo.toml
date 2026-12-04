@@ -11,13 +11,11 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
-macify-audio.workspace = true
 macify-core.workspace = true
 macify-ui.workspace = true
 macify-winshell.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-windows.workspace = true
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
