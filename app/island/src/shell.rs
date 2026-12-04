@@ -151,6 +151,9 @@ fn run(app: AppHandle, st: State) {
     macify_core::zorder::set_layer(hwnd, macify_core::zorder::Layer::Island);
 
     let mut scale = win.scale_factor().unwrap_or(1.0);
+    // Click-through from the start: the stage spans the whole top of the screen, and until the pointer had once been
+    // on the island it caught every click there (nothing set the style before the first change of interactive).
+    set_click_through(hwnd, true);
     let mut hover = false;
     let mut interactive = false;
     let mut caps = unsafe { GetKeyState(VK_CAPITAL) } & 1 != 0;
@@ -207,10 +210,9 @@ fn run(app: AppHandle, st: State) {
         let mouse_down = unsafe { GetAsyncKeyState(VK_LBUTTON) } < 0;
         // A press that started on the island keeps the window interactive until released.
         let want = inside || captured || (mouse_down && interactive);
-        if want != interactive {
-            interactive = want;
-            set_click_through(hwnd, !interactive);
-        }
+        interactive = want;
+        // every tick: the window may get its style back from the framework (shown again, reloaded); a no-op otherwise
+        set_click_through(hwnd, !interactive);
         let now_hover = inside || captured;
         if now_hover != hover {
             hover = now_hover;
