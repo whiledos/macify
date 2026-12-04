@@ -566,8 +566,13 @@ impl App {
     }
 
     /// The volume changed somewhere (keys, another app): show the overlay, unless the control panel is
-    /// open (its own slider shows it).
+    /// open (its own slider shows it) or the Dynamic Island is on (it shows the volume itself; both at once
+    /// were two indicators, one under the other).
     fn volume_changed(&mut self) {
+        if settings::island().enabled {
+            self.volume_hud = None;
+            return;
+        }
         let Some(endpoint) = self.bar.volume_endpoint() else { return };
         let read = unsafe { endpoint.GetMasterVolumeLevelScalar().and_then(|level| endpoint.GetMute().map(|muted| (level, muted.as_bool()))) };
         let Ok((level, muted)) = read else { return };
