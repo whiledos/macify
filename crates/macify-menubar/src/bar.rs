@@ -180,6 +180,8 @@ fn watch_backdrop(bar: HWND, strip: RECT) {
 
 /// The bar's timer that watches the Notification Center while the clock is highlighted.
 const CENTER_TIMER: usize = 2;
+/// Looks at the keyboard language: switching it sends the bar nothing, and it showed the old one until the next minute.
+const LANGUAGE_TIMER: usize = 3;
 
 fn slot_kind_is_clock(slots: &[Slot], index: usize) -> bool {
     slots.get(index).is_some_and(|slot| slot.kind == Kind::Clock)
@@ -239,6 +241,8 @@ pub struct Bar {
     sampled: Option<Instant>,
     /// The real menu bar of the app in front, when it has one (`appmenu`).
     app_menus: Option<Vec<TopMenu>>,
+    /// The keyboard language as drawn (two letters).
+    language: String,
 }
 
 fn clock() -> String {
@@ -330,6 +334,7 @@ impl Bar {
             shell::reserve(hwnd, ABE_TOP, height, macify_winshell::msg::WM_APPBAR);
             let _ = RegisterShellHookWindow(hwnd);
             SetTimer(Some(hwnd), 1, 400, None);
+            SetTimer(Some(hwnd), LANGUAGE_TIMER, 250, None);
             // shown by its first `draw`: shown now, an empty (black) bar flashed up before the first picture
             Ok(Self {
                 revealed: std::cell::Cell::new(false),
@@ -358,6 +363,7 @@ impl Bar {
                 clicked: None,
                 sampled: None,
             app_menus: None,
+                language: String::new(),
             })
         }
     }
@@ -451,7 +457,7 @@ impl Bar {
                 Some((title, TEXT_FONT, 510, 13.0))
             }
             Kind::Clock => Some((clock(), TEXT_FONT, 510, 13.0)),
-            Kind::Language => Some((language(self.front).chars().take(2).collect(), TEXT_FONT, 700, 10.0)),
+            Kind::Language => Some((self.language.chars().take(2).collect(), TEXT_FONT, 700, 10.0)),
             _ => None,
         }
     }
@@ -480,6 +486,7 @@ impl Bar {
 
     pub fn refresh(&mut self, gfx: &Gfx) -> Result<()> {
         let s = self.dpi;
+        self.language = language(self.front);
         let (width, height) = (self.canvas.width as i32, self.canvas.height as i32);
         let open_kind = self.open.and_then(|index| self.slots.get(index)).map(|slot| slot.kind);
         let hot_kind = self.hot.and_then(|index| self.slots.get(index)).map(|slot| slot.kind);
@@ -914,6 +921,13 @@ impl Bar {
                         self.open = None;
                         self.draw(gfx)?;
                     }
+                }
+                Reply::Done(0)
+            }
+            WM_TIMER if wparam.0 == LANGUAGE_TIMER => {
+                // the window in front decides (its thread has the layout), as when the bar is drawn
+                if self.slots.iter().any(|slot| slot.kind == Kind::Language) && language(self.front) != self.language {
+                    self.refresh(gfx)?;
                 }
                 Reply::Done(0)
             }
