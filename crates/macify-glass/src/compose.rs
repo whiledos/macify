@@ -158,7 +158,21 @@ fn placed(hwnd: HWND, monitor: [i32; 4]) -> Option<(Placed, bool)> {
         if area[2] <= area[0] || area[3] <= area[1] || !intersects(area, monitor) {
             return None;
         }
-        let opaque = !style.contains(WS_EX_LAYERED) && !style.contains(WS_EX_TRANSPARENT);
+        let layered = style.contains(WS_EX_LAYERED);
+        // A layered window as large as the monitor and above the others is an overlay (NVIDIA's, Steam's, a game
+        // bar): see-through on the screen, but its own capture is a solid sheet that hid the whole desktop from the
+        // glass. And one faded out altogether shows nothing.
+        let wide = (area[2] - area[0]) * 20 >= (monitor[2] - monitor[0]) * 19 && (area[3] - area[1]) * 20 >= (monitor[3] - monitor[1]) * 19;
+        if layered && wide && (style.contains(WS_EX_TOPMOST) || style.contains(WS_EX_TOOLWINDOW) || style.contains(WS_EX_NOACTIVATE)) {
+            return None;
+        }
+        if layered {
+            let (mut alpha, mut flags) = (255u8, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
+            if GetLayeredWindowAttributes(hwnd, None, Some(&mut alpha), Some(&mut flags)).is_ok() && flags.contains(LWA_ALPHA) && alpha == 0 {
+                return None;
+            }
+        }
+        let opaque = !layered && !style.contains(WS_EX_TRANSPARENT);
         Some((Placed { hwnd: hwnd.0 as isize, area }, opaque))
     }
 }
@@ -454,7 +468,7 @@ mod tests {
             let _ = SetWindowPos(window, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             let mut source = composer.open(window.0 as isize).expect("a window can be captured");
             let desktop = FindWindowW(w!("Progman"), None).unwrap();
-            println!("desktop window capture: {:?}", composer.open(desktop.0 as isize).map(|_| ()));
+            assert!(composer.open(desktop.0 as isize).is_ok(), "the desktop (wallpaper) can be captured");
             let started = std::time::Instant::now();
             let mut message = MSG::default();
             let mut got = false;
@@ -492,6 +506,71 @@ mod tests {
             // SS_BLACKRECT paints with the window frame colour, a dim gray
             assert_eq!(inside, [105, 105, 105, 255], "the window's picture is where the window is");
             assert_ne!(outside, inside, "and the backdrop colour elsewhere");
+        }
+    }
+
+    /// Needs a real desktop: the whole monitor put together by `poll`, and only whether the backdrop colour shows
+    /// through anywhere is looked at. `cargo test -p macify-glass -- --ignored the_desktop_fills`
+    #[test]
+    #[ignore]
+    fn the_desktop_fills_the_picture() {
+        use windows::Win32::{
+            Foundation::{HWND, POINT},
+            Graphics::{
+                Direct3D11::{D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING},
+                Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint},
+            },
+            UI::WindowsAndMessaging::*,
+        };
+        let gfx = crate::gfx::Gfx::new().unwrap();
+        let primary = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
+        let info = crate::monitors::list().into_iter().find(|m| m.handle == primary).unwrap();
+        let composer = super::Composer::new(&gfx, info.rect, std::sync::Arc::new(|| {})).unwrap();
+        let started = std::time::Instant::now();
+        let mut message = MSG::default();
+        let mut polls = 0;
+        while started.elapsed().as_millis() < 2000 {
+            if composer.poll().unwrap().is_some() {
+                polls += 1;
+            }
+            unsafe {
+                while PeekMessageW(&mut message, Some(HWND::default()), 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&message);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(16));
+        }
+        println!("pictures: {polls}, windows: {}", composer.layout.borrow().len());
+        let (texture, _) = composer.frame().expect("a picture");
+        unsafe {
+            let mut desc = D3D11_TEXTURE2D_DESC::default();
+            texture.GetDesc(&mut desc);
+            desc.Usage = D3D11_USAGE_STAGING;
+            desc.BindFlags = 0;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+            let mut copy = None;
+            gfx.device.CreateTexture2D(&desc, None, Some(&mut copy)).unwrap();
+            let copy = copy.unwrap();
+            gfx.context.CopyResource(&copy, &texture);
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            gfx.context.Map(&copy, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).unwrap();
+            let (mut empty, mut n) = (0, 0);
+            let mut rows = Vec::new();
+            for y in (0..desc.Height as usize).step_by(40) {
+                let mut row_empty = 0;
+                for x in (0..desc.Width as usize).step_by(40) {
+                    let p = *(mapped.pData as *const u8).add(y * mapped.RowPitch as usize + x * 4).cast::<[u8; 4]>();
+                    n += 1;
+                    if p == [0x24, 0x1f, 0x1c, 0xff] {
+                        empty += 1;
+                        row_empty += 1;
+                    }
+                }
+                rows.push(row_empty);
+            }
+            gfx.context.Unmap(&copy, 0);
+            println!("backdrop colour in {empty} of {n} samples; per row: {rows:?}");
+            assert_eq!(empty, 0);
         }
     }
 
