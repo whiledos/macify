@@ -814,17 +814,38 @@ impl Bar {
                 entries
             }
             Kind::Network => {
-                let title = NetworkInformation::GetInternetConnectionProfile()
-                    .and_then(|profile| profile.ProfileName())
-                    .map(|name| name.to_string())
-                    .unwrap_or_else(|_| "Not connected".into());
-                vec![
-                    Entry { label: title, action: None, checked: false },
-                    Entry::line(),
-                    Entry::new("Wi-Fi Settings…", Action::Open("ms-settings:network-wifi")),
-                    Entry::new("Network Settings…", Action::Open("ms-settings:network-status")),
-                    Entry::new("VPN Settings…", Action::Open("ms-settings:network-vpn")),
-                ]
+                // As the Wi-Fi menu of macOS 26: the title, the network in use under "Known Network", the other
+                // networks, and the settings at the bottom. Wired, it is the same menu for Ethernet.
+                let profile = NetworkInformation::GetInternetConnectionProfile().ok();
+                let name = profile.as_ref().and_then(|profile| profile.ProfileName().ok()).map(|name| name.to_string());
+                let wireless = profile.as_ref().is_some_and(|profile| profile.IsWlanConnectionProfile() == Ok(true));
+                // Windows' own list of networks to join (the Wi-Fi flyout)
+                let others = Entry::new("Other Networks…", Action::Open("ms-availablenetworks:"));
+                match name {
+                    Some(name) if wireless => vec![
+                        Entry::title("Wi-Fi"),
+                        Entry::section("Known Network"),
+                        Entry { label: name, action: Some(Action::Open("ms-settings:network-wifi")), checked: true },
+                        others,
+                        Entry::line(),
+                        Entry::new("Wi-Fi Settings…", Action::Open("ms-settings:network-wifi")),
+                    ],
+                    Some(name) => vec![
+                        Entry::title("Ethernet\tConnected"),
+                        Entry { label: name, action: Some(Action::Open("ms-settings:network-ethernet")), checked: true },
+                        Entry::line(),
+                        others,
+                        Entry::line(),
+                        Entry::new("Network Settings…", Action::Open("ms-settings:network-status")),
+                    ],
+                    None => vec![
+                        Entry::title("Wi-Fi"),
+                        Entry { label: "Not Connected".into(), action: None, checked: false },
+                        others,
+                        Entry::line(),
+                        Entry::new("Network Settings…", Action::Open("ms-settings:network-status")),
+                    ],
+                }
             }
             Kind::Battery => {
                 let status = power();

@@ -45,6 +45,23 @@ const BACKDROP_TIMER: usize = 6;
 
 type Text = (IDWriteTextLayout, Vector2);
 
+enum Heading<'a> {
+    Title(&'a str),
+    Section(&'a str),
+    None,
+}
+
+/// A status menu's title or section heading (`Entry::title`, `Entry::section`), without its mark.
+fn heading(label: &str) -> Heading<'_> {
+    if let Some(text) = label.strip_prefix(shell::TITLE) {
+        Heading::Title(text)
+    } else if let Some(text) = label.strip_prefix(shell::SECTION) {
+        Heading::Section(text)
+    } else {
+        Heading::None
+    }
+}
+
 struct Row {
     top: f32,
     height: f32,
@@ -157,9 +174,14 @@ impl Popup {
         let mut rows = Vec::new();
         let (mut wide, mut tall) = (MIN_WIDTH * s, PAD * s);
         for entry in &menu.entries {
-            let mut parts = entry.label.split('\t');
+            let (text, weight, size) = match heading(&entry.label) {
+                Heading::Title(text) => (text, 700, 13.0),
+                Heading::Section(text) => (text, 600, 11.0),
+                Heading::None => (entry.label.as_str(), 500, 13.0),
+            };
+            let mut parts = text.split('\t');
             let label = match parts.next() {
-                Some(text) if !text.is_empty() => Some(gfx.layout(text, TEXT_FONT, 500, 13.0 * s)?),
+                Some(text) if !text.is_empty() => Some(gfx.layout(text, TEXT_FONT, weight, size * s)?),
                 _ => None,
             };
             let keys = match parts.next() {
@@ -393,7 +415,13 @@ impl Popup {
                 }
                 let shade = if lit { 1.0 } else { tone };
                 // text: #F5F5F5 dark, black at 85 % light; disabled rows a quarter
-                let strength = if entry.action.is_none() { 0.25 } else if self.dark { 0.96 } else { 0.85 };
+                let full = if self.dark { 0.96 } else { 0.85 };
+                let strength = match heading(&entry.label) {
+                    Heading::Title(_) => full,
+                    Heading::Section(_) => 0.5,
+                    Heading::None if entry.action.is_none() => 0.25,
+                    Heading::None => full,
+                };
                 let start = left + (PAD + INDENT) * s;
                 if entry.checked {
                     let at = Vector2::new(start, (above + below - self.tick.1.Y) / 2.0);

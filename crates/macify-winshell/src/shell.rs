@@ -92,7 +92,21 @@ impl Entry {
     pub fn line() -> Self {
         Self { label: String::new(), action: None, checked: false }
     }
+
+    /// The bold heading of a status menu ("Wi-Fi", "Ethernet"), in full colour; text after a tab goes to the right.
+    pub fn title(label: impl Into<String>) -> Self {
+        Self { label: format!("{TITLE}{}", label.into()), action: None, checked: false }
+    }
+
+    /// A small grey section heading ("Known Network").
+    pub fn section(label: impl Into<String>) -> Self {
+        Self { label: format!("{SECTION}{}", label.into()), action: None, checked: false }
+    }
 }
+
+/// How a label marks a menu title or a section heading (see `Entry::title`, `Entry::section`).
+pub const TITLE: char = '\u{1}';
+pub const SECTION: char = '\u{2}';
 
 pub fn dark_theme() -> bool {
     let mut light = 1u32;
