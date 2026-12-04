@@ -135,8 +135,8 @@ const GLASS: [([f32; 4], f32, bool); 11] = [
     ([12.0, 222.0, 72.0, 282.0], 30.0, false),
     ([82.0, 222.0, 142.0, 282.0], 30.0, false),
     ([152.0, 222.0, 392.0, 282.0], 30.0, false),
-    ([12.0, 292.0, 392.0, 352.0], 26.0, false),
-    ([12.0, SOUND_TOP, 392.0, SOUND_TOP + 60.0], 26.0, true),
+    ([12.0, 292.0, 392.0, 352.0], 22.0, false),
+    ([12.0, SOUND_TOP, 392.0, SOUND_TOP + 60.0], 22.0, true),
 ];
 
 /// Glyphs of the system icon font, in the order of `ControlCenter::glyphs`.
@@ -810,7 +810,8 @@ impl ControlCenter {
 
                 // ---- Display -----------------------------------------------------------------------------------------------
                 let dimmed = if self.snap.brightness.is_some() { 1.0 } else { 0.4 };
-                draw_text(&self.titles[5], 26.0, 298.0, 0.98);
+                // clear of the rounded corner: the title sat in it and looked cut off
+                draw_text(&self.titles[5], 32.0, 300.0, 0.98);
                 draw_glyph(Gl::SunSmall, 27.0, 333.0, tone, 0.9 * dimmed);
                 draw_glyph(Gl::SunBig, 376.0, 333.0, tone, 0.9 * dimmed);
                 let track = |y: f32, right: f32, value: f32, alpha: f32, grip: f32| {
@@ -831,7 +832,7 @@ impl ControlCenter {
             // ---- Sound (the compact panel shows only this) --------------------------------------------------------------
             let dy = self.dy;
             let (volume_on, volume_alpha) = (self.endpoint.is_some(), (if self.endpoint.is_some() { 1.0 } else { 0.4 }) * fade(SOUND_TOP + 30.0));
-            draw_text(&self.titles[6], 26.0, SOUND_TOP + 6.0 + dy, 0.98);
+            draw_text(&self.titles[6], 32.0, SOUND_TOP + 8.0 + dy, 0.98);
             let filled = self.shown.clamp(0.0, 1.0);
             let level = if self.muted { Gl::Mute } else { Gl::Headphones };
             draw_glyph(level, 29.0, 403.0 + dy, tone, 0.95 * volume_alpha);
