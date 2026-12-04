@@ -135,18 +135,22 @@ impl Stems {
 
 /// Capture sessions of all microphones. A session counts when it is active, or — for known
 /// call apps — merely open: Discord pauses its capture stream under push-to-talk / while muted.
-fn mic_sessions(devices: &[IMMDevice], stems: &mut Stems) -> Vec<MicSession> {
+fn mic_sessions(devices: &[IMMDevice], playing: &[u32], recent: &mut HashMap<u32, Instant>, stems: &mut Stems) -> Vec<MicSession> {
+    // by program, not process: Discord plays and records in different processes of its own
+    let playing: Vec<String> = playing.iter().filter_map(|&pid| stems.of(pid)).collect();
+    let playing = &playing[..];
     let mut out: Vec<MicSession> = Vec::new();
     for capture in devices {
-        out.extend(device_sessions(capture, stems));
+        out.extend(device_sessions(capture, playing, recent, stems));
     }
+    recent.retain(|_, when| when.elapsed() < PAUSED_CALL);
     stems.finish();
     out.sort_by_key(|s| s.pid);
     out.dedup_by_key(|s| s.pid);
     out
 }
 
-fn device_sessions(capture: &IMMDevice, stems: &mut Stems) -> Vec<MicSession> {
+fn device_sessions(capture: &IMMDevice, playing: &[String], recent: &mut HashMap<u32, Instant>, stems: &mut Stems) -> Vec<MicSession> {
     let mut out = Vec::new();
     unsafe {
         let Ok(mgr) = capture.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else { return out };
@@ -168,7 +172,16 @@ fn device_sessions(capture: &IMMDevice, stems: &mut Stems) -> Vec<MicSession> {
                 debug_log(&format!("session pid={pid} stem={stem} state={:?}", state.map(|s| s.0)));
             }
             let is_call_app = call_app(&stem).map(|(id, _)| id != "browser").unwrap_or(false);
-            let open = state == Some(AudioSessionStateActive) || (is_call_app && state == Some(AudioSessionStateInactive));
+            let active = state == Some(AudioSessionStateActive);
+            if active {
+                recent.insert(pid, Instant::now());
+            }
+            // A call app keeps its microphone session after the call has ended, paused. Paused counts only while
+            // the app still plays sound (the other side of a call) or used the microphone a moment ago.
+            let paused_call = is_call_app
+                && state == Some(AudioSessionStateInactive)
+                && (playing.contains(&stem) || recent.get(&pid).is_some_and(|when| when.elapsed() < PAUSED_CALL));
+            let open = active || paused_call;
             if !open {
                 continue;
             }
@@ -179,6 +192,32 @@ fn device_sessions(capture: &IMMDevice, stems: &mut Stems) -> Vec<MicSession> {
                 .map(|m| m.as_bool())
                 .unwrap_or(false);
             out.push(MicSession { pid, stem, muted });
+        }
+    }
+    out
+}
+
+/// How long a call app's paused microphone still counts as a call after it was last active (push-to-talk).
+const PAUSED_CALL: Duration = Duration::from_secs(20);
+
+/// Processes that play sound now, on any output device.
+fn playing(enumerator: &IMMDeviceEnumerator) -> Vec<u32> {
+    let mut out = Vec::new();
+    unsafe {
+        let Ok(list) = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else { return out };
+        for i in 0..list.GetCount().unwrap_or(0) {
+            let Ok(device) = list.Item(i) else { continue };
+            let Ok(manager) = device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else { continue };
+            let Ok(sessions) = manager.GetSessionEnumerator() else { continue };
+            for j in 0..sessions.GetCount().unwrap_or(0) {
+                let Ok(session) = sessions.GetSession(j) else { continue };
+                if session.GetState().ok() != Some(AudioSessionStateActive) {
+                    continue;
+                }
+                if let Ok(pid) = session.cast::<IAudioSessionControl2>().and_then(|s| s.GetProcessId()) {
+                    out.push(pid);
+                }
+            }
         }
     }
     out
@@ -301,6 +340,7 @@ fn run(app: AppHandle, st: State) {
     let mut render_meter: Option<IAudioMeterInformation> = default(eRender).and_then(|d| audio::endpoint_meter(&d).ok());
 
     let mut stems = Stems::default();
+    let mut recent: HashMap<u32, Instant> = HashMap::new();
     let mut sessions: Vec<MicSession> = Vec::new();
     let mut call_since: i64 = 0;
     let mut call_id = String::new();
@@ -326,7 +366,8 @@ fn run(app: AppHandle, st: State) {
             capture_meter = capture.as_ref().and_then(|d| audio::endpoint_meter(d).ok());
             render_meter = default(eRender).and_then(|d| audio::endpoint_meter(&d).ok());
             let devices = enumerator.as_ref().map(capture_devices).unwrap_or_default();
-            sessions = mic_sessions(&devices, &mut stems);
+            let sound = enumerator.as_ref().map(playing).unwrap_or_default();
+            sessions = mic_sessions(&devices, &sound, &mut recent, &mut stems);
             let system_mic_muted = capture.as_ref().is_some_and(audio::muted);
 
             let show_calls = macify_core::settings::island().show_calls;
