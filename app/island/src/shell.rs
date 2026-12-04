@@ -47,8 +47,11 @@ fn hwnd_of(app: &AppHandle) -> Option<HWND> {
 
 fn set_click_through(hwnd: HWND, through: bool) {
     unsafe {
+        // Only the click-through bit is changed: the window's other styles (topmost, the framework's own) stay. Written
+        // whole, the style differed on every look, and rewriting it 60 times a second made Explorer weigh the screen
+        // again and again and drop the menu bar's and the Dock's strips from the work area each time.
         let cur = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        let want = EX_BASE | if through { EX_CLICK_THROUGH } else { 0 };
+        let want = (cur & !EX_CLICK_THROUGH) | EX_BASE | if through { EX_CLICK_THROUGH } else { 0 };
         if cur != want {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want);
         }
