@@ -1351,6 +1351,7 @@ impl Dock {
                 ));
                 if !item.windows.is_empty() {
                     entries.push(Entry::new("Quit", Action::Close(item.windows.clone())));
+                    entries.push(Entry::new("End Task", Action::EndTask(item.windows.clone())));
                 }
             }
             entries.push(Entry::line());

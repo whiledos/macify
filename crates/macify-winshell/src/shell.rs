@@ -30,6 +30,8 @@ pub enum Action {
     Keep(String, bool),
     Size(f32),
     Close(Vec<HWND>),
+    /// Kill the processes behind these windows.
+    EndTask(Vec<HWND>),
     Minimize(Vec<HWND>),
     Zoom(HWND),
     Keys(&'static [VIRTUAL_KEY]),

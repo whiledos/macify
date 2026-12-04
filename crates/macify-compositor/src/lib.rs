@@ -1575,6 +1575,7 @@ impl App {
                         let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
                     }
                 }
+                Action::EndTask(wins) => apps::end_task(&wins),
                 Action::Minimize(wins) => {
                     for hwnd in wins {
                         if self.capture.is_none() || !self.genie.minimize(&self.dock, hwnd)? {

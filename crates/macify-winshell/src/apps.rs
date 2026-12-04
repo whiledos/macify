@@ -5,7 +5,7 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, HWND, LPARAM, SIZE},
+        Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, HWND, LPARAM, SIZE, WPARAM},
         Graphics::{
             Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
             Gdi::{
@@ -21,7 +21,7 @@ use windows::{
             Com::CoTaskMemFree,
             Threading::{
                 GetCurrentThreadId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-                QueryFullProcessImageNameW,
+                PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess,
             },
         },
         UI::{
@@ -153,6 +153,46 @@ unsafe extern "system" fn hosted(child: HWND, out: LPARAM) -> BOOL {
         }
         *pid = owner;
         false.into()
+    }
+}
+
+/// The process behind a window: for a UWP frame the app inside it, not the frame's host.
+fn app_process(hwnd: HWND) -> u32 {
+    let mut pid = process_of(hwnd);
+    if class(hwnd) == "ApplicationFrameWindow" {
+        let host = pid;
+        let _ = unsafe { EnumChildWindows(Some(hwnd), Some(hosted), LPARAM(&mut pid as *mut u32 as isize)) };
+        if pid == host {
+            return 0;
+        }
+    }
+    pid
+}
+
+/// "End Task": kill the processes behind these windows without asking them. The Windows shell (every
+/// File Explorer window lives in it) and Macify itself are only asked to close their windows.
+pub fn end_task(windows: &[HWND]) {
+    let shell = process_of(unsafe { GetShellWindow() });
+    // looked up first: once a process dies its windows are gone
+    let found: Vec<(HWND, u32)> = windows.iter().map(|&hwnd| (hwnd, app_process(hwnd))).collect();
+    let mut ended = HashSet::new();
+    for (hwnd, pid) in found {
+        if pid == 0 || pid == shell || is_macify_process(pid) {
+            let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+        } else if ended.insert(pid) {
+            unsafe {
+                // an elevated process refuses; there is nothing more to do about it from here
+                match OpenProcess(PROCESS_TERMINATE, false, pid) {
+                    Ok(process) => {
+                        if let Err(error) = TerminateProcess(process, 1) {
+                            eprintln!("end task: {pid}: {error}");
+                        }
+                        let _ = CloseHandle(process);
+                    }
+                    Err(error) => eprintln!("end task: {pid}: {error}"),
+                }
+            }
+        }
     }
 }
 
