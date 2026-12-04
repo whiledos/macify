@@ -362,7 +362,7 @@ impl ControlCenter {
             dark: look::current().dark, glyphs, titles, endpoint,
             volume: -1.0, muted: false,
             network_name, connected, wireless,
-            capture_active: macify_glass::capture_mode::manual_active(),
+            capture_active: macify_glass::capture_mode::recording(),
             snap: sys::snapshot(),
             net_text,
             bluetooth_text: gfx.layout("", TEXT_FONT, 400, 11.0 * s)?,
@@ -460,7 +460,7 @@ impl ControlCenter {
             self.muted = muted;
             self.stale = true;
         }
-        let capture_active = macify_glass::capture_mode::manual_active();
+        let capture_active = macify_glass::capture_mode::recording();
         self.stale |= capture_active != self.capture_active;
         self.capture_active = capture_active;
         if network {

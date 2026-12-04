@@ -76,8 +76,6 @@ use macify_winshell::{
 const WM_REBUILD: u32 = WM_APP + 4;
 /// Posted to this thread by the settings store after every change.
 const WM_SETTINGS_CHANGED: u32 = WM_APP + 20;
-/// Developer aid, see `MACIFY_CAPTURE_MODE` in `run`.
-const WM_DEV_CAPTURE: u32 = WM_APP + 30;
 /// Posted when `set_glass_regions` has queued an update.
 const WM_GLASS_REGIONS: u32 = WM_APP + 31;
 /// Posted when a banner has been queued with `macify_notify::push`.
@@ -1134,7 +1132,7 @@ impl App {
             }
             // Macify's own fullscreen window (Mission Control) is no game: the shell reports it as one too
             let covering = !own_window_in_front() && (busy() || foreground_covers_monitor());
-            if covering && !self.fullscreen && (!capture_mode::is_active() || capture_mode::manual_active()) {
+            if covering && !self.fullscreen && !capture_mode::is_active() {
                 self.fullscreen = true;
                 self.fullscreen_polled = true;
                 announce_fullscreen(true);
@@ -1166,7 +1164,7 @@ impl App {
             }
         }
         let flying = self.genie.tick(&self.gfx)?;
-        // a Recording Mode refresh that got no frame must not leave Macify hidden from the recording
+        // a screenshot-mode hide that got no frame must not leave Macify hidden from the screenshot
         capture_mode::settle_clean();
         // the capture's health in the log, at most every 10 s, only when the glass is starved: frames arrive but
         // none is taken (a stuck screenshot mode once did that), or glass was drawn without any frame
@@ -1398,7 +1396,7 @@ impl App {
                 announce_fullscreen(!visible);
                 // A snipping overlay can be fullscreen too. Keep the dock in
                 // the screenshot, then reconcile the last shell state on resume.
-                if visible || !capture_mode::is_active() || capture_mode::manual_active() {
+                if visible || !capture_mode::is_active() {
                     self.set_visible(visible)?;
                 }
                 Reply::Done(0)
@@ -1661,9 +1659,10 @@ impl App {
                 Action::Sound => self.toggle_control(true)?,
                 Action::ScreenshotMode => {
                     macify_notify::sound::play(macify_notify::sound::Sound::Shutter);
-                    if capture_mode::toggle_manual() {
-                        // say what it does: people pressed it for a screenshot and then found the glass frozen
-                        notify("", "Recording Mode on", "Screen recorders now see Macify. The glass refreshes twice a second; Macify can blink in a recording then. PrtSc and Win+Shift+S do not need it.");
+                    if capture_mode::toggle_recording() {
+                        notify("", "Recording Mode on", "Screen recorders and shared screens see Macify.");
+                    } else {
+                        notify("", "Recording Mode off", "Macify is left out of recordings. PrtSc and Win+Shift+S still capture it.");
                     }
                     self.bar.refresh(&self.gfx)?;
                 }
@@ -2013,9 +2012,6 @@ fn run(started: &mpsc::Sender<std::result::Result<u32, String>>) -> Result<bool>
         let subscription = settings::global().subscribe(move |_| {
             let _ = PostThreadMessageW(this_thread, WM_SETTINGS_CHANGED, WPARAM(0), LPARAM(0));
         });
-        // Developer aid: with MACIFY_CAPTURE_MODE set, start with the glass visible to screen
-        // capture (the mode of the Capture button in Control Center), so the live shell can be
-        // photographed with an ordinary screenshot tool. Delayed until the first frames exist.
         // Banners queued before the compositor was running (a hotkey that was taken, a recovery) show now.
         let _ = PostThreadMessageW(this_thread, WM_NOTE, WPARAM(0), LPARAM(0));
         // Developer aid: MACIFY_TEST_NOTIFY shows two sample banners a few seconds after start.
@@ -2025,16 +2021,6 @@ fn run(started: &mpsc::Sender<std::result::Result<u32, String>>) -> Result<bool>
                 notify("", "Notification Title", "Notification description lorem ipsum dolor sit amet.");
                 thread::sleep(Duration::from_millis(900));
                 notify("", "Macify", "A second banner stacks under the first one.");
-            });
-        }
-        // The manual screenshot mode freezes all glass (its frames would show Macify itself), so it no longer comes
-        // back by itself at launch: remembered across restarts it stayed on unnoticed and the glass looked dead.
-        // PrtSc and Win+Shift+S show Macify to the snip on their own anyway.
-        let _ = capture_mode::forget();
-        if std::env::var_os("MACIFY_CAPTURE_MODE").is_some() {
-            thread::spawn(move || {
-                thread::sleep(Duration::from_millis(2500));
-                let _ = PostThreadMessageW(this_thread, WM_DEV_CAPTURE, WPARAM(0), LPARAM(0));
             });
         }
         {
@@ -2100,11 +2086,6 @@ fn run(started: &mpsc::Sender<std::result::Result<u32, String>>) -> Result<bool>
                                 app.take_questions();
                             }
                         });
-                    }
-                    WM_DEV_CAPTURE if msg.hwnd.is_invalid() => {
-                        if !capture_mode::manual_active() {
-                            capture_mode::toggle_manual();
-                        }
                     }
                     WM_SETTINGS_CHANGED if msg.hwnd.is_invalid() => {
                         let applied = APP.with_borrow_mut(|app| match app {

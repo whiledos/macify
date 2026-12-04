@@ -80,7 +80,6 @@ enum Kind {
     Logo,
     App,
     Menu(usize),
-    Recording,
     Item(usize),
     Language,
     Battery,
@@ -461,7 +460,6 @@ impl Bar {
         Some(match kind {
             Kind::Logo => Symbol::Apple,
             Kind::Search => Symbol::Search,
-            Kind::Recording => Symbol::Record,
             Kind::Control => Symbol::Switches,
             Kind::Network => match NetworkInformation::GetInternetConnectionProfile() {
                 Ok(profile) if profile.IsWlanConnectionProfile() == Ok(true) => Symbol::Wifi(true),
@@ -507,9 +505,6 @@ impl Bar {
         let menu_count = self.app_menus.as_ref().map_or(MENUS.len(), Vec::len);
         kinds.extend((0..menu_count).map(Kind::Menu));
         let leading = kinds.len();
-        if macify_glass::capture_mode::manual_active() {
-            kinds.push(Kind::Recording);
-        }
         kinds.extend((0..self.items.len()).map(Kind::Item));
         if unsafe { GetKeyboardLayoutList(None) } > 1 {
             kinds.push(Kind::Language);
@@ -741,7 +736,7 @@ impl Bar {
                 Entry {
                     label: "Recording Mode".into(),
                     action: Some(Action::ScreenshotMode),
-                    checked: macify_glass::capture_mode::manual_active(),
+                    checked: macify_glass::capture_mode::recording(),
                 },
                 Entry::new("App Store…", Action::Open("ms-windows-store:")),
                 Entry::line(),
@@ -849,7 +844,6 @@ impl Bar {
             ],
             Kind::Control => vec![Entry::new("Control Center…", Action::ControlCenter)],
             Kind::Volume | Kind::Item(_) => Vec::new(),
-            Kind::Recording => vec![Entry::new("Turn Off Screenshot Mode", Action::ScreenshotMode)],
             Kind::Clock => vec![
                 Entry { label: clock(), action: None, checked: false },
                 Entry::line(),
@@ -984,7 +978,6 @@ impl Bar {
                         self.pressed = Some(index);
                         Reply::Done(0)
                     }
-                    Kind::Recording => Reply::Act(Action::ScreenshotMode),
                     Kind::Search => Reply::Act(Action::Spotlight),
                     _ => self.pop(gfx, wins, index)?,
                 }

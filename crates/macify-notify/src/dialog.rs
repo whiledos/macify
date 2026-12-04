@@ -389,7 +389,6 @@ impl Alert {
             let canvas = gfx.canvas(hwnd, win_w as u32, win_h as u32)?;
             let lens = Lens::new(gfx, &canvas)?;
             // our own pixels stay out of the capture the glass is made from
-            let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
             canvas.set_presentation(gfx, 0.94, Vector2::new(0.0, 0.0), Vector2::new(win_w as f32 / 2.0, win_h as f32 / 2.0), 0.0)?;
             let _ = ShowWindow(hwnd, SW_SHOW);
             let _ = SetForegroundWindow(hwnd);

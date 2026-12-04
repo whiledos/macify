@@ -106,13 +106,36 @@ pub struct Canvas {
 
 
 pub struct Capture {
-    pool: Direct3D11CaptureFramePool,
-    session: GraphicsCaptureSession,
-    held: RefCell<Option<Direct3D11CaptureFrame>>,
+    source: Source,
     /// Top-left corner of the captured monitor in virtual-screen coordinates.
     origin: POINT,
     /// The monitor is in HDR mode. The frames are still the SDR (B8G8R8A8) desktop Windows composes.
     pub hdr: bool,
+}
+
+/// Where the picture of the desktop comes from.
+enum Source {
+    /// The monitor as Windows composes it. Macify's surfaces are excluded from every capture meanwhile.
+    Monitor {
+        pool: Direct3D11CaptureFramePool,
+        session: GraphicsCaptureSession,
+        held: RefCell<Option<Direct3D11CaptureFrame>>,
+    },
+    /// Recording Mode: the other programs' windows, put together (see `compose`).
+    Windows(crate::compose::Composer),
+}
+
+/// A frame arrived (or a window moved): say so once, until the loop has heard it.
+fn arrived(window: isize, message: u32) -> Result<()> {
+    ARRIVED.fetch_add(1, Ordering::Relaxed);
+    FRAME_READY.store(true, Ordering::Release);
+    if !FRAME_POSTED.swap(true, Ordering::AcqRel)
+        && let Err(error) = unsafe { PostMessageW(Some(HWND(window as _)), message, WPARAM(0), LPARAM(0)) }
+    {
+        FRAME_POSTED.store(false, Ordering::Release);
+        return Err(error);
+    }
+    Ok(())
 }
 
 pub struct Lens {
@@ -447,6 +470,18 @@ impl Capture {
     pub fn new(gfx: &Gfx, notify: HWND, message: u32) -> Result<Self> {
         let monitor = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
         let info = crate::monitors::list().into_iter().find(|candidate| candidate.handle == monitor);
+        if crate::capture_mode::recording()
+            && let Some(info) = &info
+        {
+            let window = notify.0 as isize;
+            FRAME_POSTED.store(false, Ordering::Release);
+            let wake = std::sync::Arc::new(move || {
+                let _ = arrived(window, message);
+            });
+            let composer = crate::compose::Composer::new(gfx, info.rect, wake)?;
+            let origin = POINT { x: info.rect.left, y: info.rect.top };
+            return Ok(Self { source: Source::Windows(composer), origin, hdr: info.hdr });
+        }
         Self::for_monitor(gfx, monitor, info.map(|m| (POINT { x: m.rect.left, y: m.rect.top }, m.hdr)), notify, message)
     }
 
@@ -472,26 +507,26 @@ impl Capture {
             )?;
             let window = notify.0 as isize;
             FRAME_POSTED.store(false, Ordering::Release);
-            pool.FrameArrived(&TypedEventHandler::new(move |_, _| {
-                ARRIVED.fetch_add(1, Ordering::Relaxed);
-                FRAME_READY.store(true, Ordering::Release);
-                if !FRAME_POSTED.swap(true, Ordering::AcqRel)
-                    && let Err(error) = PostMessageW(Some(HWND(window as _)), message, WPARAM(0), LPARAM(0))
-                {
-                    FRAME_POSTED.store(false, Ordering::Release);
-                    return Err(error);
-                }
-                Ok(())
-            }))?;
+            pool.FrameArrived(&TypedEventHandler::new(move |_, _| arrived(window, message)))?;
             let session = pool.CreateCaptureSession(&item)?;
             session.SetIsCursorCaptureEnabled(false)?;
             session.SetIsBorderRequired(false)?;
             session.StartCapture()?;
-            Ok(Self { pool, session, held: RefCell::new(None), origin, hdr })
+            Ok(Self { source: Source::Monitor { pool, session, held: RefCell::new(None) }, origin, hdr })
         }
     }
 
     pub fn poll(&self) -> Result<Option<Vec<RECT>>> {
+        let (pool, held) = match &self.source {
+            Source::Monitor { pool, held, .. } => (pool, held),
+            Source::Windows(composer) => {
+                let dirty = composer.poll()?;
+                if dirty.is_some() {
+                    TAKEN.fetch_add(1, Ordering::Relaxed);
+                }
+                return Ok(dirty);
+            }
+        };
         if crate::capture_mode::is_active() {
             // Keep the last clean frame available to Lens while throwing away
             // frames that may now contain the dock itself. A fresh capture
@@ -500,12 +535,9 @@ impl Capture {
             // fullscreen program) would leave every piece of glass transparent for as long as the mode lasts.
             // Taking whatever frame came first put the Dock's own picture into its glass (a ghost Dock inside the
             // Dock): instead the surfaces hide from the capture for a moment and a frame from after that is taken.
-            // ... and in Recording Mode the glass keeps up with the desktop the same way, twice a second at most
-            // (`capture_mode::refresh_due`), so it is not frozen while a recorder sees Macify.
-            let needs = self.held.borrow().is_none() || crate::capture_mode::refresh_due();
-            let wanted = needs && crate::capture_mode::clean_frame_ready();
+            let wanted = held.borrow().is_none() && crate::capture_mode::clean_frame_ready();
             let mut last = None;
-            while let Ok(frame) = self.pool.TryGetNextFrame() {
+            while let Ok(frame) = pool.TryGetNextFrame() {
                 if let Some(previous) = last.replace(frame) {
                     let _ = previous.Close();
                 }
@@ -513,7 +545,7 @@ impl Capture {
             match last {
                 Some(frame) if wanted => {
                     TAKEN.fetch_add(1, Ordering::Relaxed);
-                    self.held.replace(Some(frame));
+                    held.replace(Some(frame));
                     crate::capture_mode::clean_frame_taken();
                     return Ok(Some(vec![RECT { left: 0, top: 0, right: i32::MAX, bottom: i32::MAX }]));
                 }
@@ -525,7 +557,7 @@ impl Capture {
             return Ok(None);
         }
         let mut dirty = None;
-        while let Ok(frame) = self.pool.TryGetNextFrame() {
+        while let Ok(frame) = pool.TryGetNextFrame() {
             // A screenshot hook can run while a COM call pumps messages.
             if crate::capture_mode::is_active() {
                 let _ = frame.Close();
@@ -534,7 +566,7 @@ impl Capture {
             TAKEN.fetch_add(1, Ordering::Relaxed);
             let areas = dirty.get_or_insert_with(Vec::new);
             match frame.DirtyRegions() {
-                Ok(regions) if self.held.borrow().is_some() => {
+                Ok(regions) if held.borrow().is_some() => {
                     areas.extend(regions.into_iter().map(|area| RECT {
                         left: area.X,
                         top: area.Y,
@@ -544,7 +576,7 @@ impl Capture {
                 }
                 _ => areas.push(RECT { left: 0, top: 0, right: i32::MAX, bottom: i32::MAX }),
             }
-            if let Some(previous) = self.held.replace(Some(frame)) {
+            if let Some(previous) = held.replace(Some(frame)) {
                 previous.Close()?;
             }
         }
@@ -563,20 +595,31 @@ impl Capture {
         }
     }
 
+    /// The latest picture of the desktop and its time (-1 when it has none).
+    fn picture(&self) -> Result<Option<(ID3D11Texture2D, i64)>> {
+        match &self.source {
+            Source::Monitor { held, .. } => {
+                let held = held.borrow();
+                let Some(frame) = held.as_ref() else { return Ok(None) };
+                let desktop: ID3D11Texture2D =
+                    unsafe { frame.Surface()?.cast::<IDirect3DDxgiInterfaceAccess>()?.GetInterface()? };
+                Ok(Some((desktop, frame.SystemRelativeTime().map_or(-1, |time| time.Duration))))
+            }
+            Source::Windows(composer) => Ok(composer.frame()),
+        }
+    }
+
     pub fn stamp(&self) -> Option<i64> {
-        self.held.borrow().as_ref().and_then(|frame| frame.SystemRelativeTime().ok()).map(|time| time.Duration)
+        self.picture().ok().flatten().map(|(_, stamp)| stamp).filter(|&stamp| stamp >= 0)
     }
 
     pub fn crop(&self, gfx: &Gfx, area: RECT) -> Result<Option<ID3D11ShaderResourceView>> {
         let area = self.local(area);
-        let held = self.held.borrow();
-        let Some(frame) = held.as_ref() else { return Ok(None) };
+        let Some((desktop, _)) = self.picture()? else { return Ok(None) };
         if area.right <= area.left || area.bottom <= area.top {
             return Ok(None);
         }
         unsafe {
-            let desktop: ID3D11Texture2D =
-                frame.Surface()?.cast::<IDirect3DDxgiInterfaceAccess>()?.GetInterface()?;
             let mut piece = None;
             gfx.device.CreateTexture2D(
                 &D3D11_TEXTURE2D_DESC {
@@ -611,8 +654,10 @@ impl Capture {
 
 impl Drop for Capture {
     fn drop(&mut self) {
-        let _ = self.session.Close();
-        let _ = self.pool.Close();
+        if let Source::Monitor { pool, session, .. } = &self.source {
+            let _ = session.Close();
+            let _ = pool.Close();
+        }
     }
 }
 
@@ -671,15 +716,11 @@ impl Lens {
 
     fn load(&self, gfx: &Gfx, capture: &Capture, area: RECT) -> Result<()> {
         let area = capture.local(area);
-        let held = capture.held.borrow();
-        let Some(frame) = held.as_ref() else { return Ok(()) };
-        let stamp = frame.SystemRelativeTime().ok().map(|time| time.Duration);
-        if stamp.is_some() && *self.loaded.borrow() == stamp {
+        let Some((desktop, stamp)) = capture.picture()? else { return Ok(()) };
+        if stamp >= 0 && *self.loaded.borrow() == Some(stamp) {
             return Ok(());
         }
         unsafe {
-            let desktop: ID3D11Texture2D =
-                frame.Surface()?.cast::<IDirect3DDxgiInterfaceAccess>()?.GetInterface()?;
             let mut size = D3D11_TEXTURE2D_DESC::default();
             desktop.GetDesc(&mut size);
             let mut room = D3D11_TEXTURE2D_DESC::default();
@@ -692,7 +733,7 @@ impl Lens {
             }
             gfx.context.GenerateMips(&self.backdrop_view);
         }
-        self.loaded.replace(Some(stamp.unwrap_or(-1)));
+        self.loaded.replace(Some(stamp));
         Ok(())
     }
 

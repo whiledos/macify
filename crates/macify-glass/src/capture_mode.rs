@@ -29,7 +29,8 @@ const SNIPPERS: [&str; 3] = ["snippingtool", "screenclippinghost", "screensketch
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Live,
-    Shown { manual: bool, since: Instant },
+    /// A screenshot is being taken (PrtSc, Win+Shift+S): the surfaces let captures see them for a moment.
+    Shown { since: Instant },
     Settling(Instant),
 }
 
@@ -45,11 +46,12 @@ struct State {
     window: HWND,
     mode: Mode,
     resume: bool,
+    recording: bool,
 }
 
 thread_local! {
     static STATE: RefCell<State> = const {
-        RefCell::new(State { surfaces: Vec::new(), next_id: 0, window: HWND(std::ptr::null_mut()), mode: Mode::Live, resume: false })
+        RefCell::new(State { surfaces: Vec::new(), next_id: 0, window: HWND(std::ptr::null_mut()), mode: Mode::Live, resume: false, recording: false })
     };
 }
 
@@ -75,30 +77,24 @@ fn apply(shown: bool) {
     }
 }
 
-fn show(manual: bool) {
+fn show() {
+    // in Recording Mode captures see Macify anyway
+    if recording() {
+        return;
+    }
     let window = STATE.with_borrow_mut(|state| {
-        if matches!(state.mode, Mode::Shown { manual: true, .. }) && !manual {
-            return None;
-        }
-        state.mode = Mode::Shown { manual, since: Instant::now() };
+        state.mode = Mode::Shown { since: Instant::now() };
         state.resume = false;
-        Some(state.window)
+        state.window
     });
-    let Some(window) = window else { return };
     CLEAN.set(None);
     apply(true);
-    unsafe {
-        if manual {
-            let _ = KillTimer(Some(window), TIMER);
-        } else {
-            SetTimer(Some(window), TIMER, 100, None);
-        }
-    }
+    unsafe { SetTimer(Some(window), TIMER, 100, None) };
 }
 
 fn conceal() {
     CLEAN.set(None);
-    apply(false);
+    apply(recording());
     let window = STATE.with_borrow_mut(|state| {
         state.mode = Mode::Settling(Instant::now() + SETTLE);
         state.window
@@ -146,12 +142,12 @@ unsafe extern "system" fn watcher(hwnd: HWND, message: u32, wparam: WPARAM, lpar
     match message {
         WM_INPUT => {
             if unsafe { shortcut(lparam) } {
-                show(false);
+                show();
             }
         }
         WM_TIMER if wparam.0 == TIMER => {
             match STATE.with_borrow(|state| state.mode) {
-                Mode::Shown { manual: false, since } if since.elapsed() > LIMIT || (since.elapsed() > GRACE && !snipping()) => {
+                Mode::Shown { since } if since.elapsed() > LIMIT || (since.elapsed() > GRACE && !snipping()) => {
                     conceal();
                 }
                 Mode::Settling(until) if Instant::now() >= until => {
@@ -226,8 +222,9 @@ impl SurfaceGuard {
     }
 
     pub(crate) fn exclude_from_backdrop(&self) -> Result<()> {
+        let recording = recording();
         let target = STATE.with_borrow_mut(|state| {
-            let shown = matches!(state.mode, Mode::Shown { .. });
+            let shown = recording || matches!(state.mode, Mode::Shown { .. });
             state.surfaces.iter_mut().find(|surface| surface.id == self.id).map(|surface| {
                 surface.excluded = true;
                 (surface.hwnd, shown)
@@ -259,27 +256,13 @@ thread_local! {
 /// How long the surfaces stay hidden from the capture before a frame counts as clean (the affinity change has to
 /// reach the compositor first: about three display frames).
 const CLEAN_SETTLE: Duration = Duration::from_millis(50);
-/// In Recording Mode the glass is brought up to date this often at most while the desktop changes: each time the
-/// surfaces are hidden from capture for about `CLEAN_SETTLE` (a recording may lose Macify for that moment).
-const CLEAN_EVERY: Duration = Duration::from_millis(500);
 /// A hide that found no frame to take is undone after this, so Macify never stays hidden from a recording.
 const CLEAN_GIVE_UP: Duration = Duration::from_millis(300);
-
-thread_local! {
-    static LAST_CLEAN: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
-}
-
-/// Recording Mode is on and the glass is due for a fresh clean frame (the caller saw the desktop change).
-pub fn refresh_due() -> bool {
-    STATE.with_borrow(|state| matches!(state.mode, Mode::Shown { manual: true, .. }))
-        && LAST_CLEAN.get().is_none_or(|last| last.elapsed() >= CLEAN_EVERY)
-}
 
 /// Called every tick: a hide that is taking too long (no frame came) is undone.
 pub fn settle_clean() {
     if CLEAN.get().is_some_and(|since| since.elapsed() >= CLEAN_GIVE_UP) {
         CLEAN.set(None);
-        LAST_CLEAN.set(Some(Instant::now()));
         if STATE.with_borrow(|state| matches!(state.mode, Mode::Shown { .. })) {
             apply(true);
         }
@@ -306,7 +289,6 @@ pub fn clean_frame_ready() -> bool {
 
 /// The clean frame was taken: show the surfaces to screenshots again.
 pub fn clean_frame_taken() {
-    LAST_CLEAN.set(Some(Instant::now()));
     if CLEAN.take().is_some() && STATE.with_borrow(|state| matches!(state.mode, Mode::Shown { .. })) {
         apply(true);
     }
@@ -316,8 +298,17 @@ pub fn is_active() -> bool {
     STATE.with_borrow(|state| state.mode != Mode::Live || state.resume)
 }
 
-pub fn manual_active() -> bool {
-    STATE.with_borrow(|state| matches!(state.mode, Mode::Shown { manual: true, .. }))
+/// Recording Mode (the default): screen recorders and shared screens see Macify, and the glass is made from the
+/// other programs' windows (see `compose`), so nothing has to be hidden from them.
+pub fn recording() -> bool {
+    thread_local! {
+        static KNOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    if !KNOWN.replace(true) {
+        let on = std::fs::read_to_string(remembered()).map_or(true, |saved| saved.trim() != "off");
+        STATE.with_borrow_mut(|state| state.recording = on);
+    }
+    STATE.with_borrow(|state| state.recording)
 }
 
 pub fn take_resume_request() -> bool {
@@ -330,28 +321,31 @@ pub fn cancel_for_rebuild() {
     }
 }
 
-/// The file whose presence means: screenshot mode was on when Macify last ran (it comes back by itself).
+/// Where Recording Mode being switched off is remembered ("off"; anything else, or no file, means on).
 fn remembered() -> std::path::PathBuf {
     macify_core::paths::state_dir().join("capture-mode")
 }
 
-pub fn was_on() -> bool {
-    remembered().exists()
-}
-
-/// Drop the remembered state of an earlier run (the mode is not restored at launch any more).
-pub fn forget() -> std::io::Result<()> {
-    if was_on() { std::fs::remove_file(remembered()) } else { Ok(()) }
-}
-
-pub fn toggle_manual() -> bool {
-    if manual_active() {
-        conceal();
-        let _ = std::fs::remove_file(remembered());
-        false
-    } else {
-        show(true);
-        let _ = std::fs::write(remembered(), b"on");
-        true
+/// Switch Recording Mode; returns whether it is on now. The caller's desktop capture is made again through
+/// `take_resume_request`.
+pub fn toggle_recording() -> bool {
+    let on = !recording();
+    STATE.with_borrow_mut(|state| state.recording = on);
+    if let Err(error) = std::fs::write(remembered(), if on { "on" } else { "off" }) {
+        eprintln!("recording mode was not remembered: {error}");
     }
+    if on {
+        CLEAN.set(None);
+        apply(true);
+        let window = STATE.with_borrow_mut(|state| {
+            state.mode = Mode::Live;
+            state.resume = true;
+            state.window
+        });
+        let _ = unsafe { KillTimer(Some(window), TIMER) };
+    } else {
+        // hidden from captures first; the monitor is captured again once that has taken hold
+        conceal();
+    }
+    on
 }

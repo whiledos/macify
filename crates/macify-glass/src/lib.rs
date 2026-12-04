@@ -4,6 +4,7 @@
 
 pub mod backing;
 pub mod capture_mode;
+mod compose;
 pub mod engine;
 pub mod gfx;
 pub mod lab;
