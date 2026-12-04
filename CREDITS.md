@@ -36,8 +36,7 @@ macOS 27 Golden Gate is Apple's design. Macify re-implements its look; no Apple 
 - **Icons:** the Dock's Finder and Apps icons (`crates/macify-dock/assets`) and the app icons used through
   `%LOCALAPPDATA%\Macify\icons` come from the same templates. Third-party app icons come from fan-made sets on
   <https://macosicons.com>.
-- **SF Pro Text** (Medium, Semibold, Bold): installed by the setup when missing; the interface uses it when present,
-  otherwise Segoe UI Variable.
+- **SF Pro Text:** not included. The interface uses it when it is already installed, otherwise Segoe UI Variable.
 - **SF Symbols** outlines in `ui/island/sf.js`.
 
 Apple's artwork, fonts and trademarks belong to Apple; Macify is a free, non-commercial fan project and is not

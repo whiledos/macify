@@ -4,141 +4,127 @@
 
 <h1 align="center">Macify</h1>
 
+<p align="center">The look of macOS 27 Golden Gate on Windows 11, with real Liquid Glass over your live desktop.</p>
+
 <p align="center">
-  The look of macOS 27 Golden Gate on Windows 11, in one program.<br>
-  A Dock, a menu bar, Control Center, Spotlight, Finder, an App Switcher and Mission Control,<br>
-  all on real Liquid Glass drawn over the live desktop.
+  <a href="https://github.com/whiledos/macify/releases/latest"><b>⬇ Download</b></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/whiledos/macify/releases"><b>Download</b></a> ·
   <a href="#install">Install</a> ·
+  <a href="#what-you-get">What you get</a> ·
   <a href="#keyboard">Keyboard</a> ·
-  <a href="#build">Build</a> ·
+  <a href="#settings">Settings</a> ·
+  <a href="#something-went-wrong">Help</a> ·
+  <a href="#build-from-source">Build</a> ·
   <a href="CREDITS.md">Credits</a>
 </p>
 
----
+## Install
 
-> **This is the `v2` branch**, the work towards Macify 2.0, now at 2.0.0-alpha.3. It is not released: the last
-> released version is 1.5. Macify is split into separate processes (see [Build](#build)) and draws its windows with
-> its own native engine: Finder, Settings, Spotlight, Sound, the Notification Center and the Glass Lab are native,
-> and only the Dynamic Island is still a web view. The new apps are not written yet.
+1. Download `Macify-X.X.X.exe` from the [latest release](https://github.com/whiledos/macify/releases/latest).
+2. Run it. The setup is not signed, so Windows may warn you: choose **More info → Run anyway**.
+3. Macify starts by itself. No administrator rights are needed.
+
+**You need** Windows 11. The Dynamic Island also needs the Microsoft Edge WebView2 Runtime, which Windows 11 has.
+
+**Coming from 1.5?** Run the new setup over it. A copy of your settings is made first, and the old programs are kept
+in `%LOCALAPPDATA%\Macify\previous`.
+
+**To remove it,** use **Windows Settings → Apps → Installed apps → Macify → Uninstall**. The Windows taskbar comes back.
 
 ## What you get
 
 | | |
 |---|---|
-| **Dock** | Magnification, bouncing launches, the Genie and Scale effects, running indicators, recent apps, drag to reorder or remove, autohide. Icon styles: Default, Light, Dark, Clear (Liquid Glass) and Tinted. |
-| **Window previews** | Rest the pointer on an app with two or more windows: after a moment a glass frame rises over its icon with every window as a live picture and its title under it. Click one to bring it forward. |
-| **Menu bar** | The app menu of the window in front, the clock, the status icons and the volume. |
-| **Control Center** | Wi-Fi, Bluetooth, sound, brightness and the rest, in Liquid Glass. A Sound panel with devices and per-app levels. |
-| **Notifications** | Banners for the notifications of other programs, Notification Center, and alerts in place of Windows message boxes. |
-| **Spotlight** | Apps, files, settings and calculations, and an Apps view (Launchpad). |
-| **Finder** | Macify's own file manager with Liquid Glass windows, or File Explorer if you prefer. |
-| **App Switcher** | Alt+Tab through apps, not windows, most recently used first. The selected app's windows are shown under the row of apps, with their titles; pick one without touching the mouse. |
-| **Mission Control** | Every window as a live thumbnail; App Exposé for one app; Hot Corners. |
-| **Tiling** | Drag a window to an edge or a corner of the screen to tile it. |
-| **Dynamic Island** | Music, calls and volume in an island at the top of the screen. |
-| **Settings** | One window for all of it, in English, Russian or Ukrainian, with search. Windows' settings stay in Windows. |
+| **Dock** | Magnification, Genie and Scale minimizing, window previews, recent apps, autohide, five icon styles. |
+| **Menu bar** | The menu of the app in front, the clock, status icons and the volume. |
+| **Control Center** | Wi-Fi, Bluetooth, brightness and sound, with a panel for devices and per-app levels. |
+| **Notifications** | Macify banners and a Notification Center. |
+| **Spotlight** | Apps, files, settings and calculations, plus an Apps view. |
+| **Finder** | A file manager in Liquid Glass. File Explorer stays available. |
+| **App Switcher** | Alt+Tab through apps, with the windows of the selected one. |
+| **Mission Control** | Every window as a live thumbnail, App Exposé and Hot Corners. |
+| **Tiling** | Drag a window to an edge or a corner. |
+| **Dynamic Island** | Music, calls and volume at the top of the screen. |
 
-## Install
-
-Released setups go on [Releases](https://github.com/whiledos/macify/releases), as `Macify-X.X.exe`; none is there
-yet. On this branch the setup is built by `tools\build-installer.ps1` (it needs NSIS). It installs for the current
-user, without administrator rights, and:
-
-- stops a running Macify, if any, so it can be updated in place;
-- installs the shell, the apps, the island and the watchdog (`macify-guard.exe`, which puts the taskbar back if
-  Macify ever crashes), keeping the programs of the version before 2.0 in the `previous` folder;
-- tells you if the Microsoft Edge WebView2 Runtime is missing (only the Dynamic Island needs it; Windows 11 has it).
-
-It installs no fonts: Macify uses SF Pro if you have it and Segoe UI otherwise. The Visual C++ runtime is built into
-the programs. Uninstalling stops Macify and gives the taskbar back.
+The interface is in English, Russian and Ukrainian. Macify uses the SF Pro font if you have it, and Segoe UI if not.
 
 ## Keyboard
 
-### App Switcher
-
-Switch it on in **Settings → App Switcher**. Hold **Alt** the whole time; three keys do everything:
-
 | Keys | What they do |
 |---|---|
-| **Alt + Tab** | Next app (**Shift** goes back). A quick tap switches to the previous app without showing anything. |
-| **Alt + `** | Next window of the selected app (**Shift** goes back). **↓ / ↑** do the same. |
-| **← / →** | Previous / next app. |
-| Let go of **Alt** | Bring the selected app forward, or only the picked window. |
-| **Q** / **H** | Quit / hide the selected app. |
+| **Alt + Space** | Spotlight (can be changed in Settings). |
+| **Alt + Tab** | Next app. **Shift** goes back. Turn it on in **Settings → App Switcher**. |
+| **Alt + `** | Next window of the same app. |
+| **← / →**, with Alt held | Previous or next app in the switcher. |
+| **Q** / **H**, with Alt held | Quit or hide the selected app. |
 | **Esc** | Close the switcher without switching. |
-
-Outside the switcher, **Alt + `** goes through the windows of the app in front.
-
-### Everything else
-
-| Keys | What they do |
-|---|---|
-| **Alt + Space** | Spotlight (the shortcut can be changed in Settings). |
 | **Ctrl + Alt + Shift + Esc** | Emergency exit: Macify quits and gives Windows its taskbar back. |
 
-From a command line, `macify.exe --restore` puts the system back after a crash.
+## Settings
 
-## Settings worth knowing
+Open them from the menu bar logo → **System Settings…**
 
-- **Desktop & Dock → Show window previews on hover** and **Window preview delay** (1 s by default).
-- **App Switcher → Show the windows of the selected app**: the window cards in Alt+Tab. They appear one after
-  another once an app has stayed selected for a moment (**Windows appear after**, 0.5 s by default); **`** shows
-  them at once.
-- **Appearance → Liquid Glass**: from Clear to Tinted.
-- **Desktop & Dock → Icon style**: Default, Light or Dark, plus Clear and Tinted.
+| To change | Go to |
+|---|---|
+| Light or dark, accent colour, how clear the glass is | **Appearance** |
+| Dock size, magnification, icon style, window previews | **Desktop & Dock** |
+| Alt+Tab | **App Switcher** |
+| Corners of the screen | **Mission Control & Hot Corners** |
+| Less motion or transparency, more contrast | **Accessibility** |
+| Start with Windows, language | **General** |
 
-## Build
+## Something went wrong
 
-Rust (stable, MSVC) on Windows 11.
+- **The taskbar is gone or the screen looks wrong:** press **Ctrl + Alt + Shift + Esc**, or run:
 
-```bash
+  ```powershell
+  & "$env:LOCALAPPDATA\Macify\macify.exe" --restore
+  ```
+
+- **The App Switcher does not see a window:** windows running as administrator are hidden from it.
+- **Found a bug?** [Open an issue](https://github.com/whiledos/macify/issues) and say what you did and what you saw.
+
+Macify checks for a new release when it starts and asks before updating.
+
+## Build from source
+
+Rust (stable, MSVC) on Windows 11:
+
+```powershell
 cargo build --profile quick -p macify -p macify-island -p macify-apps -p macify-guard
 ```
 
-`scripts\build-run.bat` builds every program and starts the new `macify.exe` from `target\quick` (the installed
-Macify is left alone); `scripts\test-all.bat` runs the Rust tests and a smoke test of the built programs.
-`scripts\kit-demo.bat` shows the control gallery of the UI engine (`kit-demo prototype` its test window).
-`cargo run --release -p macify-measure` measures what a running Macify uses. `scripts\ui-preview.bat` shows the
-island's page in a browser.
+| Command | What it does |
+|---|---|
+| `scripts\build-run.bat` | Builds and starts Macify from `target\quick`. |
+| `scripts\test-all.bat` | Tests and a smoke test of the built programs. |
+| `tools\build-installer.ps1` | Makes the setup (needs NSIS). |
 
-Setups of 1.5 are made on the `main` branch.
-
-### Processes
+<details>
+<summary><b>How it is put together</b></summary>
 
 | Program | What it does |
 |---|---|
-| `macify.exe` | The native shell: Dock, menu bar, menus, Control Center, banners, App Switcher, Mission Control, tray, updates, and the panels: Spotlight, Sound, Notification Center and the Glass Lab. It runs the others and restarts one that fails. |
-| `macify-island.exe` | The Dynamic Island, while it is switched on. |
-| `macify-apps.exe` | One process per native app: Finder and Settings so far. |
-| `macify-guard.exe` | The watchdog that restores Windows if the shell dies. |
+| `macify.exe` | The native shell: Dock, menu bar, Control Center, switcher, banners, tray, updates and panels. |
+| `macify-apps.exe` | Finder and Settings, one process each. |
+| `macify-island.exe` | The Dynamic Island, the only web view. |
+| `macify-guard.exe` | Restores Windows if the shell dies. |
 
-They talk over a named pipe that only the current user can open; no network port is opened.
-
-### Layout
+They talk over a named pipe that only the current user can open. No network port is opened.
 
 | Path | What is there |
 |---|---|
-| `app/shell`, `app/island`, `app/apps`, `app/guard` | The programs above. |
-| `app/installer` | The setup (NSIS). |
-| `apps/finder`, `apps/settings` | The Finder and Settings apps. |
-| `crates/macify-files` | What the Finder does with files: listings, operations, search, previews, tags. |
-| `crates/macify-ui` | The native UI engine: windows, layout, controls, text and IME, animations, accessibility. |
-| `crates/macify-panels` | Spotlight, Sound, the Notification Center and the Glass Lab on that engine. |
-| `crates/macify-audio` | Windows' sound devices and levels. |
-| `crates/macify-ipc` | The messages between them. |
-| `crates/macify-store` | Data: SQLite with migrations and backups, the copy of 1.5's settings, secrets. |
-| `crates/macify-compositor` | The native thread that owns every glass surface and the frame loop. |
-| `crates/macify-glass` | Liquid Glass: desktop capture, the glass shader, the look. |
-| `crates/macify-dock` | The Dock, its icons and the Genie effect. |
-| `crates/macify-menubar` | The menu bar, its menus and Control Center. |
-| `crates/macify-switcher` | The App Switcher, its keyboard hook, and the window cards the Dock shares. |
-| `crates/macify-spaces` | Mission Control, Hot Corners and tiling. |
-| `crates/macify-notify` | Banners, alerts and the volume overlay. |
-| `ui/island` | The web page of the Dynamic Island. |
-| `tools/measure` | `macify-measure`. |
+| `app/` | The four programs and the installer. |
+| `apps/` | The Finder and Settings apps. |
+| `crates/macify-ui` | The native UI engine. |
+| `crates/macify-glass`, `macify-compositor` | Liquid Glass and the frame loop. |
+| `crates/` (the rest) | Dock, menu bar, switcher, Spaces, files, audio, data and messages. |
+| `ui/island` | The page of the Dynamic Island. |
 
-See [CREDITS.md](CREDITS.md) for whose work Macify builds on.
+</details>
+
+## Credits
+
+Built on other people's work: see [CREDITS.md](CREDITS.md). Macify is a free fan project, not affiliated with Apple.
