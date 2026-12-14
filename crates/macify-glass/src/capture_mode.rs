@@ -107,8 +107,9 @@ fn snipping() -> bool {
         let front = GetForegroundWindow();
         let mut frame = RECT::default();
         let _ = GetWindowRect(front, &mut frame);
-        let covers = (frame.right - frame.left) * 10 >= GetSystemMetrics(SM_CXSCREEN) * 9
-            && (frame.bottom - frame.top) * 10 >= GetSystemMetrics(SM_CYSCREEN) * 9;
+        let Some(screen) = crate::monitors::for_window(front) else { return false };
+        let covers = (frame.right - frame.left) * 10 >= screen.width() * 9
+            && (frame.bottom - frame.top) * 10 >= screen.height() * 9;
         covers
             && apps::app_of(front).is_some_and(|app| {
                 let app = app.to_lowercase();

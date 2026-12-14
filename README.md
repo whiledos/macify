@@ -50,6 +50,17 @@ in `%LOCALAPPDATA%\Macify\previous`.
 
 The interface is in English, Russian and Ukrainian. Macify uses the SF Pro font if you have it, and Segoe UI if not.
 
+## Two displays
+
+Choose **Extend** in Windows display settings. Macify follows the arrangement and scale of each screen,
+including displays above or to the left of the primary one.
+
+- Each display has a menu bar. The active one is brighter. Menus, Control Center and Notification Center open on the screen you use.
+- There is one Dock. Rest the pointer against the bottom edge of the other screen for about 0.35 seconds to bring it there. The corners are reserved for Hot Corners.
+- Mission Control groups windows by display. Spotlight opens on the pointer’s screen and Alt+Tab follows the active window.
+- A fullscreen video or game hides the bars on its display. The other display stays available.
+- Dynamic Island stays on the primary display. Genie animates windows on the same screen as the Dock. Windows on another screen minimize directly.
+
 ## Keyboard
 
 | Keys | What they do |

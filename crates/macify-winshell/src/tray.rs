@@ -2,7 +2,7 @@ use std::{
     cell::RefCell,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicIsize, Ordering},
+        atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering},
     },
 };
 use windows::{
@@ -93,10 +93,12 @@ pub enum Gesture {
 
 struct Model {
     icons: Vec<Icon>,
-    host: HWND,
 }
 
-thread_local!(static MODEL: RefCell<Model> = const { RefCell::new(Model { icons: Vec::new(), host: HWND(std::ptr::null_mut()) }) });
+thread_local!(static MODEL: RefCell<Model> = const { RefCell::new(Model { icons: Vec::new() }) });
+// The work-area thread also needs to distinguish our tray from Explorer's.
+static HOST: AtomicIsize = AtomicIsize::new(0);
+static ASIDE: AtomicUsize = AtomicUsize::new(0);
 static WATCHER: AtomicIsize = AtomicIsize::new(0);
 static POSTED: AtomicBool = AtomicBool::new(false);
 static ANNOUNCING: AtomicBool = AtomicBool::new(false);
@@ -295,12 +297,14 @@ unsafe extern "system" fn host(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 // (it raises itself now and then), their icons went to Explorer and never showed in the menu bar.
                 // Ours goes back in front, and once it was not for a while the programs are asked to add their
                 // icons again (as when the taskbar restarts), at most every few seconds.
-                if FindWindowW(w!("Shell_TrayWnd"), None).ok() != Some(hwnd) {
-                    let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                    LOST.store(true, Ordering::Relaxed);
-                } else if LOST.load(Ordering::Relaxed) && ask_again_due() {
-                    LOST.store(false, Ordering::Relaxed);
-                    announce();
+                if ASIDE.load(Ordering::Acquire) == 0 {
+                    if FindWindowW(w!("Shell_TrayWnd"), None).ok() != Some(hwnd) {
+                        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                        LOST.store(true, Ordering::Relaxed);
+                    } else if LOST.load(Ordering::Relaxed) && ask_again_due() {
+                        LOST.store(false, Ordering::Relaxed);
+                        announce();
+                    }
                 }
                 let gone = MODEL.with_borrow_mut(|model| {
                     let before = model.icons.len();
@@ -348,7 +352,7 @@ impl TrayHost {
                 Some(instance.into()),
                 None,
             )?;
-            MODEL.with_borrow_mut(|model| model.host = hwnd);
+            HOST.store(hwnd.0 as isize, Ordering::Release);
             // often: every moment Explorer's tray window is in front, new icons go to it instead
             SetTimer(Some(hwnd), TIMER, 100, None);
             Ok(Self { hwnd })
@@ -362,10 +366,8 @@ impl Drop for TrayHost {
             let _ = KillTimer(Some(self.hwnd), TIMER);
             let _ = DestroyWindow(self.hwnd);
         }
-        MODEL.with_borrow_mut(|model| {
-            model.icons.clear();
-            model.host = HWND::default();
-        });
+        HOST.store(0, Ordering::Release);
+        MODEL.with_borrow_mut(|model| model.icons.clear());
     }
 }
 
@@ -383,7 +385,28 @@ pub fn announcing() -> bool {
 }
 
 pub fn host_window() -> HWND {
-    MODEL.with_borrow(|model| model.host)
+    HWND(HOST.load(Ordering::Acquire) as _)
+}
+
+/// SHAppBarMessage uses the first Shell_TrayWnd. Our own strip updates have to reach Explorer
+/// directly, even when the compositor is busy and cannot forward a message from the worker.
+pub(crate) fn with_explorer<T>(talk: impl FnOnce() -> T) -> T {
+    let host = host_window();
+    if host.is_invalid() {
+        return talk();
+    }
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+    ASIDE.fetch_add(1, Ordering::AcqRel);
+    unsafe {
+        let _ = SetWindowPos(host, Some(HWND_BOTTOM), 0, 0, 0, 0, flags);
+    }
+    let answer = talk();
+    if ASIDE.fetch_sub(1, Ordering::AcqRel) == 1 && host == host_window() {
+        unsafe {
+            let _ = SetWindowPos(host, Some(HWND_TOPMOST), 0, 0, 0, 0, flags | SWP_ASYNCWINDOWPOS);
+        }
+    }
+    answer
 }
 
 pub fn watch(hwnd: HWND) {

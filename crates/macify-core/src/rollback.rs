@@ -10,8 +10,8 @@ use std::{fs, io, path::PathBuf, sync::Mutex};
 use serde::{Deserialize, Serialize};
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, FILETIME, HWND, LPARAM, RECT, WPARAM},
-        Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
+        Foundation::{CloseHandle, FILETIME, HWND, LPARAM, POINT, RECT, WPARAM},
+        Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromPoint},
         System::Threading::{GetCurrentProcessId, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
         UI::{
             Shell::{ABM_GETTASKBARPOS, ABM_REMOVE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage},
@@ -184,6 +184,18 @@ pub fn forget_min_animate() {
     Log::system().forget(&Undo::MinAnimate { value: 0 });
 }
 
+/// On a vertical stack an auto-hidden taskbar can lie almost entirely on the screen below.
+/// Sample just above the bar, inside the display it slides out of.
+fn taskbar_anchor(bar: RECT) -> POINT {
+    POINT { x: bar.left + (bar.right - bar.left) / 2, y: bar.top - 1 }
+}
+
+pub fn taskbar_screen(bar: RECT) -> Option<RECT> {
+    let monitor = unsafe { MonitorFromPoint(taskbar_anchor(bar), MONITOR_DEFAULTTONULL) };
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool().then_some(info.rcMonitor)
+}
+
 /// Give the taskbar `appbar_state` (an `ABS_*` value) and, when that state does not auto-hide, put every
 /// taskbar back in its place. Windows 11 switches auto-hide off but leaves a bar that had slid away where it
 /// was, off the screen edge, until the pointer touches it: the taskbar looked gone after Macify quit, and a
@@ -206,10 +218,8 @@ pub fn settle_taskbar(tray: HWND, appbar_state: u32) {
         while let Ok(bar) = FindWindowExW(None, last, w!("Shell_SecondaryTrayWnd"), None) {
             last = Some(bar);
             let mut rect = RECT::default();
-            let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-            if GetWindowRect(bar, &mut rect).is_ok() && GetMonitorInfoW(MonitorFromWindow(bar, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
+            if GetWindowRect(bar, &mut rect).is_ok() && let Some(screen) = taskbar_screen(rect) {
                 let tall = rect.bottom - rect.top;
-                let screen = info.rcMonitor;
                 if tall > 0 && rect.top > screen.bottom - tall {
                     let _ = SetWindowPos(bar, None, screen.left, screen.bottom - tall, screen.right - screen.left, tall, SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW);
                 }
@@ -289,6 +299,13 @@ pub fn recover_stale() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hidden_taskbar_stays_attached_to_the_upper_display() {
+        let hidden = RECT { left: -800, right: 1120, top: 0, bottom: 48 };
+        let at = taskbar_anchor(hidden);
+        assert_eq!((at.x, at.y), (160, -1));
+    }
 
     fn log(name: &str) -> Log {
         let dir = std::env::temp_dir().join(format!("macify-rollback-{name}-{}", std::process::id()));

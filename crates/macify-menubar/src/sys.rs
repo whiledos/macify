@@ -17,8 +17,7 @@ use windows::{
             DestroyPhysicalMonitors, GetMonitorBrightness, GetNumberOfPhysicalMonitorsFromHMONITOR, GetPhysicalMonitorsFromHMONITOR,
             PHYSICAL_MONITOR, SetMonitorBrightness,
         },
-        Foundation::POINT,
-        Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint},
+        Graphics::Gdi::HMONITOR,
         System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize},
     },
 };
@@ -37,6 +36,8 @@ pub struct Snapshot {
     pub bluetooth: Option<bool>,
     /// 0..1 when the monitor takes brightness commands (DDC/CI), else `None`.
     pub brightness: Option<f32>,
+    /// Only one Control Center can be open. Its HMONITOR identifies the requested reading.
+    monitor: isize,
     /// What is playing, if anything is.
     pub media: Option<Media>,
 }
@@ -44,10 +45,10 @@ pub struct Snapshot {
 pub enum Command {
     Wifi(bool),
     Bluetooth(bool),
-    Brightness(f32),
+    Brightness(isize, f32),
 }
 
-static SNAPSHOT: Mutex<Snapshot> = Mutex::new(Snapshot { wifi: None, bluetooth: None, brightness: None, media: None });
+static SNAPSHOT: Mutex<Snapshot> = Mutex::new(Snapshot { wifi: None, bluetooth: None, brightness: None, monitor: 0, media: None });
 static QUEUE: Mutex<Vec<Command>> = Mutex::new(Vec::new());
 static STARTED: OnceLock<()> = OnceLock::new();
 
@@ -58,19 +59,42 @@ pub fn start() {
     }
 }
 
-pub fn snapshot() -> Snapshot {
+impl Snapshot {
+    fn select(&mut self, monitor: isize) {
+        if self.monitor != monitor {
+            self.monitor = monitor;
+            self.brightness = None;
+        }
+    }
+
+    fn record(&mut self, monitor: isize, level: Option<f32>) {
+        // The panel can reopen on another screen during a slow DDC/CI call.
+        if self.monitor == monitor {
+            self.brightness = level;
+        }
+    }
+}
+
+pub fn snapshot(monitor: isize) -> Snapshot {
     start();
-    SNAPSHOT.lock().map(|s| s.clone()).unwrap_or_default()
+    SNAPSHOT.lock().map(|mut s| {
+        s.select(monitor);
+        s.clone()
+    }).unwrap_or_default()
+}
+
+fn enqueue(queue: &mut Vec<Command>, command: Command) {
+    // Keep the last slider position on each monitor, even when switching displays quickly.
+    if let Command::Brightness(monitor, _) = command {
+        queue.retain(|c| !matches!(c, Command::Brightness(other, _) if *other == monitor));
+    }
+    queue.push(command);
 }
 
 pub fn command(command: Command) {
     start();
     if let Ok(mut queue) = QUEUE.lock() {
-        // only the last brightness matters while the slider is dragged
-        if matches!(command, Command::Brightness(_)) {
-            queue.retain(|c| !matches!(c, Command::Brightness(_)));
-        }
-        queue.push(command);
+        enqueue(&mut queue, command);
     }
 }
 
@@ -103,10 +127,10 @@ fn read_media() -> Option<Media> {
     Some(Media { title, artist, playing })
 }
 
-/// The primary monitor's physical monitors, for DDC/CI brightness.
-fn with_monitor<T>(work: impl FnOnce(&PHYSICAL_MONITOR) -> Option<T>) -> Option<T> {
+/// If the requested display went away, do not fall back to a different display.
+fn with_monitor<T>(target: isize, work: impl FnOnce(&PHYSICAL_MONITOR) -> Option<T>) -> Option<T> {
     unsafe {
-        let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let monitor = HMONITOR(target as _);
         let mut count = 0u32;
         GetNumberOfPhysicalMonitorsFromHMONITOR(monitor, &mut count).ok()?;
         if count == 0 {
@@ -120,8 +144,8 @@ fn with_monitor<T>(work: impl FnOnce(&PHYSICAL_MONITOR) -> Option<T>) -> Option<
     }
 }
 
-fn read_brightness() -> Option<f32> {
-    with_monitor(|monitor| unsafe {
+fn read_brightness(target: isize) -> Option<f32> {
+    with_monitor(target, |monitor| unsafe {
         let (mut least, mut now, mut most) = (0u32, 0u32, 0u32);
         if GetMonitorBrightness(monitor.hPhysicalMonitor, &mut least, &mut now, &mut most) == 0 || most <= least {
             return None;
@@ -130,16 +154,18 @@ fn read_brightness() -> Option<f32> {
     })
 }
 
-fn set_brightness(level: f32) {
-    let _ = with_monitor(|monitor| unsafe {
+fn set_brightness(target: isize, level: f32) -> Option<f32> {
+    with_monitor(target, |monitor| unsafe {
         let (mut least, mut now, mut most) = (0u32, 0u32, 0u32);
         if GetMonitorBrightness(monitor.hPhysicalMonitor, &mut least, &mut now, &mut most) == 0 || most <= least {
             return None;
         }
         let value = least + (level.clamp(0.0, 1.0) * (most - least) as f32).round() as u32;
-        SetMonitorBrightness(monitor.hPhysicalMonitor, value);
-        Some(())
-    });
+        if SetMonitorBrightness(monitor.hPhysicalMonitor, value) == 0 {
+            return None;
+        }
+        Some((value - least) as f32 / (most - least) as f32)
+    })
 }
 
 fn update(change: impl FnOnce(&mut Snapshot)) {
@@ -153,7 +179,8 @@ fn run() {
         let _ = RoInitialize(RO_INIT_MULTITHREADED);
     }
     let long_ago = Instant::now() - Duration::from_secs(60);
-    let (mut radios_at, mut media_at, mut brightness_at, mut touched) = (long_ago, long_ago, long_ago, long_ago);
+    let (mut radios_at, mut media_at, mut brightness_at) = (long_ago, long_ago, long_ago);
+    let mut last_monitor = 0;
     loop {
         let commands: Vec<Command> = QUEUE.lock().map(|mut queue| std::mem::take(&mut *queue)).unwrap_or_default();
         for command in commands {
@@ -166,9 +193,11 @@ fn run() {
                     set_radio(RadioKind::Bluetooth, on);
                     radios_at = long_ago;
                 }
-                Command::Brightness(level) => {
-                    set_brightness(level);
-                    touched = Instant::now();
+                Command::Brightness(target, level) => {
+                    let actual = set_brightness(target, level);
+                    update(|s| s.record(target, actual));
+                    last_monitor = target;
+                    brightness_at = Instant::now();
                 }
             }
         }
@@ -186,11 +215,39 @@ fn run() {
             update(|s| s.media = media);
         }
         // reading the brightness is slow on some monitors: now and then, and not right after it was set
-        if brightness_at.elapsed() >= Duration::from_secs(5) && touched.elapsed() >= Duration::from_secs(2) {
+        let target = SNAPSHOT.lock().map(|s| s.monitor).unwrap_or(0);
+        if target != 0 && (target != last_monitor || brightness_at.elapsed() >= Duration::from_secs(5)) {
+            last_monitor = target;
             brightness_at = Instant::now();
-            let level = read_brightness();
-            update(|s| s.brightness = level);
+            let level = read_brightness(target);
+            update(|s| s.record(target, level));
         }
         std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_late_brightness_read_cannot_move_the_other_displays_slider() {
+        let mut snap = Snapshot::default();
+        snap.select(1);
+        snap.record(1, Some(0.8));
+        snap.select(2);
+        assert_eq!(snap.brightness, None);
+        snap.record(2, Some(0.3));
+        snap.record(1, Some(0.8));
+        assert_eq!(snap.brightness, Some(0.3));
+    }
+
+    #[test]
+    fn dragging_a_slider_only_supersedes_writes_to_the_same_display() {
+        let mut commands = Vec::new();
+        enqueue(&mut commands, Command::Brightness(1, 0.1));
+        enqueue(&mut commands, Command::Brightness(2, 0.5));
+        enqueue(&mut commands, Command::Brightness(1, 0.8));
+        assert!(matches!(commands.as_slice(), [Command::Brightness(2, 0.5), Command::Brightness(1, 0.8)]));
     }
 }

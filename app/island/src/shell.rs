@@ -108,11 +108,25 @@ fn battery_status() -> serde_json::Value {
     })
 }
 
-/// A window that covers its whole monitor and is not the desktop/taskbar.
-fn foreground_is_fullscreen(own: HWND) -> bool {
+/// A fullscreen video can keep playing on the Island's screen while the user works on another.
+fn island_screen_covered(own: HWND, last: &mut HWND) -> bool {
     unsafe {
-        let fg = GetForegroundWindow();
-        if fg.0.is_null() || fg == own || !IsWindowVisible(fg).as_bool() {
+        let front = GetForegroundWindow();
+        let mon = MonitorFromWindow(own, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(mon, &mut info).as_bool() {
+            return false;
+        }
+        let m = info.rcMonitor;
+        let covers = |rect: RECT| rect.left <= m.left && rect.top <= m.top && rect.right >= m.right && rect.bottom >= m.bottom;
+        let mut rect = RECT::default();
+        if front != own && GetWindowRect(front, &mut rect).is_ok()
+            && (MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST) == mon || covers(rect))
+        {
+            *last = front;
+        }
+        let fg = *last;
+        if fg.is_invalid() || IsIconic(fg).as_bool() || !IsWindowVisible(fg).as_bool() {
             return false;
         }
         let mut class = [0u16; 64];
@@ -121,17 +135,8 @@ fn foreground_is_fullscreen(own: HWND) -> bool {
         if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
             return false;
         }
-        let mut rect = RECT::default();
-        if GetWindowRect(fg, &mut rect).is_err() {
-            return false;
-        }
-        let mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
-        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-        if !GetMonitorInfoW(mon, &mut info).as_bool() {
-            return false;
-        }
-        let m = info.rcMonitor;
-        rect.left <= m.left && rect.top <= m.top && rect.right >= m.right && rect.bottom >= m.bottom
+        GetWindowLongW(fg, GWL_STYLE) as u32 & WS_CAPTION.0 != WS_CAPTION.0
+            && GetWindowRect(fg, &mut rect).is_ok() && covers(rect)
     }
 }
 
@@ -163,6 +168,7 @@ fn run(app: AppHandle, st: State) {
     let mut keys_prev = false;
     let mut battery_prev = String::new();
     let mut fullscreen_prev = false;
+    let mut local_front = HWND::default();
     // The pointer is in (or the mouse is held on) the island's strip: it is followed every frame. Elsewhere there is
     // nothing to hover, and every other frame is enough for the keys, Caps Lock and the timers below.
     let mut near = true;
@@ -243,7 +249,9 @@ fn run(app: AppHandle, st: State) {
             next_place = now + Duration::from_secs(1);
             if let (Some(win), Ok(Some(mon))) = (app.get_webview_window(crate::WINDOW), app.primary_monitor())
                 && let Ok(at) = win.outer_position()
-                && (at.y != mon.position().y || at.x != mon.position().x)
+                && let Ok(size) = win.outer_size()
+                && (at != *mon.position() || size.width != mon.size().width
+                    || size.height != (STAGE_HEIGHT * mon.scale_factor()).round() as u32)
             {
                 place_window(&app);
             }
@@ -270,7 +278,7 @@ fn run(app: AppHandle, st: State) {
         // --- fullscreen (every ~0.5 s) ------------------------------------------------------
         if now >= next_fullscreen {
             next_fullscreen = now + Duration::from_millis(500);
-            let fs = foreground_is_fullscreen(hwnd);
+            let fs = island_screen_covered(hwnd, &mut local_front);
             st.fullscreen.store(fs, Ordering::Relaxed);
             if fs != fullscreen_prev {
                 fullscreen_prev = fs;

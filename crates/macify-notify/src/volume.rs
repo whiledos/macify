@@ -51,12 +51,13 @@ pub struct VolumeHud {
 impl VolumeHud {
     pub fn new(gfx: &Gfx, level: f32, muted: bool) -> Result<Self> {
         unsafe {
-            let dpi = macify_winshell::shell::scale();
-            let screen_w = GetSystemMetrics(SM_CXSCREEN) as f32;
+            let monitor = macify_glass::monitors::active();
+            let dpi = monitor.scale();
+            let screen_w = monitor.width() as f32;
             let margin = MARGIN * dpi;
             let (win_w, win_h) = (((WIDTH + 2.0 * MARGIN) * dpi).ceil() as i32, ((HEIGHT + 2.0 * MARGIN) * dpi).ceil() as i32);
-            let x = ((screen_w - win_w as f32) / 2.0).round() as i32;
-            let y = (44.0 * dpi - margin).round() as i32;
+            let x = monitor.rect.left + ((screen_w - win_w as f32) / 2.0).round() as i32;
+            let y = monitor.rect.top + (44.0 * dpi - margin).round() as i32;
             let hwnd = CreateWindowExW(
                 WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
                 macify_winshell::msg::CLASS,

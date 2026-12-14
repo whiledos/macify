@@ -8,7 +8,7 @@ use std::time::Duration;
 use macify_glass::{
     engine::{Scene, Shape},
     gfx::{Canvas, Capture, Gfx, Lens, sift},
-    look,
+    look, monitors,
 };
 use macify_winshell::shell::Reply;
 use windows::{
@@ -26,11 +26,32 @@ use windows::{
 };
 use windows_numerics::Vector2;
 
-use crate::cards::{Card, Cards};
+use crate::cards::{Card, Cards, strip};
 
 const FADE: Duration = Duration::from_millis(150);
 /// The timer on the picker's window with which the compositor checks where the pointer is.
 pub const PICKER_TIMER: usize = 7;
+
+/// Keep every row on the icon's display, even with many windows on a short, high-DPI display.
+/// Returns the effective scale, available strip width and window rectangle in desktop pixels.
+fn layout(count: usize, bounds: RECT, anchor: POINT, dpi: f32) -> (f32, f32, RECT) {
+    let width = bounds.right - bounds.left;
+    let height = anchor.y - bounds.top;
+    let mut scale = dpi;
+    loop {
+        let max_width = (width as f32 * 0.9 - 72.0 * scale).max(1.0);
+        let cards = strip(count, max_width, scale);
+        // 36 pt shadow on each side and above, 10 pt gap between the frame and the icon.
+        let w = (cards.width + 72.0 * scale).ceil() as i32;
+        let h = (cards.height + 46.0 * scale).ceil() as i32;
+        if (w <= width && h <= height) || scale <= 0.1 {
+            let left = (anchor.x - w / 2).clamp(bounds.left, (bounds.right - w).max(bounds.left));
+            let top = (anchor.y - h).max(bounds.top);
+            return (scale, max_width, RECT { left, top, right: left + w, bottom: top + h });
+        }
+        scale *= 0.9;
+    }
+}
 
 pub struct Picker {
     pub hwnd: HWND,
@@ -55,36 +76,29 @@ impl Picker {
     /// A picker for `windows` of `app`, its bottom edge centred over `anchor` (screen pixels, the top of the icon).
     pub fn new(gfx: &Gfx, app: String, windows: &[isize], anchor: POINT, icon: Option<ID2D1Bitmap1>, bleed: f32, reduced_motion: bool) -> Result<Self> {
         unsafe {
-            let dpi = macify_winshell::shell::scale();
-            let (screen_w, _) = (GetSystemMetrics(SM_CXSCREEN) as f32, GetSystemMetrics(SM_CYSCREEN) as f32);
+            let monitor = monitors::at(anchor);
+            let mut bounds = monitor.rect;
+            bounds.top = (bounds.top + macify_winshell::shell::taken_top_on(bounds)).max(monitor.work.top);
+            let (dpi, room, area) = layout(windows.len(), bounds, anchor, monitor.scale());
+            let (width, height) = (area.right - area.left, area.bottom - area.top);
             let margin = 36.0 * dpi;
             let cards: Vec<Card> = windows.iter().map(|&window| Card::of(window)).collect();
-            // created on a hidden window first: the pictures need it, the size follows from them
             let hwnd = CreateWindowExW(
                 WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
                 macify_winshell::msg::CLASS,
                 w!("Tahoe Window Picker"),
                 WS_POPUP,
-                0,
-                0,
-                1,
-                1,
+                area.left,
+                area.top,
+                width,
+                height,
                 None,
                 None,
                 Some(GetModuleHandleW(None)?.into()),
                 None,
             )?;
             macify_core::zorder::set_layer(hwnd, macify_core::zorder::Layer::Switcher);
-            let cards = Cards::new(hwnd, cards, screen_w * 0.9 - 2.0 * margin, dpi, dpi, icon, bleed);
-            // the frame's glass ends 10 pt over the icon, and the window with it: below it the pointer belongs to the
-            // icon again
-            let below = 10.0 * dpi;
-            let (width, height) = ((cards.strip.width + 2.0 * margin).ceil(), (cards.strip.height + margin + below).ceil());
-            let left = ((anchor.x as f32 - width / 2.0).round() as i32).clamp(0, (screen_w - width).max(0.0) as i32);
-            // many windows on a short screen: the frame (inside the transparent margin) stops under the menu bar
-            let top = ((anchor.y as f32 - height).round() as i32).max(macify_winshell::shell::taken_top() - margin as i32);
-            let area = RECT { left, top, right: left + width as i32, bottom: top + height as i32 };
-            SetWindowPos(hwnd, Some(HWND_TOPMOST), area.left, area.top, width as i32, height as i32, SWP_NOACTIVATE)?;
+            let cards = Cards::new(hwnd, cards, room, dpi, dpi, icon, bleed);
             let canvas = gfx.canvas(hwnd, width as u32, height as u32)?;
             let lens = Lens::new(gfx, &canvas)?;
             let mut picker = Self {
@@ -235,5 +249,32 @@ impl Drop for Picker {
     fn drop(&mut self) {
         let _ = unsafe { KillTimer(Some(self.hwnd), PICKER_TIMER) };
         let _ = unsafe { DestroyWindow(self.hwnd) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{POINT, RECT, layout};
+
+    #[test]
+    fn picker_is_clamped_to_the_icons_display_on_either_side() {
+        let screen = RECT { left: -1920, top: -1040, right: 0, bottom: 0 };
+        for x in [-1919, -960, -1] {
+            let (scale, _, area) = layout(2, screen, POINT { x, y: -156 }, 1.5);
+            assert_eq!(scale, 1.5);
+            assert_eq!(area.bottom, -156);
+            assert!(area.left >= screen.left && area.right <= screen.right);
+            assert!(area.top >= screen.top);
+        }
+    }
+
+    #[test]
+    fn many_windows_fit_above_a_magnified_icon_on_a_short_display() {
+        let screen = RECT { left: 1080, top: 52, right: 2360, bottom: 768 };
+        let (scale, _, area) = layout(30, screen, POINT { x: 1720, y: 526 }, 2.0);
+        assert!(scale < 2.0);
+        assert_eq!(area.bottom, 526);
+        assert!(area.top >= screen.top);
+        assert!(area.left >= screen.left && area.right <= screen.right);
     }
 }

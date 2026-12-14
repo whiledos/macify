@@ -6,16 +6,16 @@
 
 use windows::{
     Win32::{
-        Foundation::{LPARAM, RECT},
+        Foundation::{HWND, LPARAM, POINT, RECT},
         Graphics::{
             Dxgi::{
                 CreateDXGIFactory1,
                 Common::DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020,
                 IDXGIFactory1, IDXGIOutput6,
             },
-            Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO},
+            Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST, MonitorFromPoint, MonitorFromWindow},
         },
-        UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
+        UI::{HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI}, WindowsAndMessaging::{GetCursorPos, GetForegroundWindow, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN}},
     },
     core::{BOOL, Interface},
 };
@@ -40,6 +40,10 @@ pub struct Monitor {
 impl Monitor {
     pub fn scale(&self) -> f32 {
         self.dpi as f32 / 96.0
+    }
+
+    pub fn contains(&self, p: POINT) -> bool {
+        (self.rect.left..self.rect.right).contains(&p.x) && (self.rect.top..self.rect.bottom).contains(&p.y)
     }
 
     pub fn width(&self) -> i32 {
@@ -74,21 +78,53 @@ fn hdr_monitors() -> Vec<isize> {
     found
 }
 
-unsafe extern "system" fn collect(monitor: HMONITOR, _: HDC, _: *mut RECT, out: LPARAM) -> BOOL {
-    let list = unsafe { &mut *(out.0 as *mut Vec<Monitor>) };
+// Geometry lookups are on input paths. Only list() needs to enumerate DXGI outputs for HDR.
+fn geometry(monitor: HMONITOR) -> Option<Monitor> {
     let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     if unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
         let (mut dpi, mut vertical) = (96, 96);
         let _ = unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut vertical) };
-        list.push(Monitor {
+        return Some(Monitor {
             handle: monitor,
             rect: info.rcMonitor,
             work: info.rcWork,
-            dpi,
+            dpi: dpi.max(96),
             primary: info.dwFlags & MONITORINFOF_PRIMARY != 0,
             hdr: false,
         });
     }
+    None
+}
+
+pub fn at(point: POINT) -> Monitor {
+    unsafe {
+        let handle = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
+        geometry(handle).unwrap_or_else(|| {
+            // The display may have disappeared between the two calls.
+            let rect = RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) };
+            Monitor { handle, rect, work: rect, dpi: 96, primary: true, hdr: false }
+        })
+    }
+}
+
+pub fn cursor() -> Monitor {
+    let mut point = POINT::default();
+    let _ = unsafe { GetCursorPos(&mut point) };
+    at(point)
+}
+
+pub fn for_window(window: HWND) -> Option<Monitor> {
+    if window.is_invalid() { return None; }
+    geometry(unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) })
+}
+
+pub fn active() -> Monitor {
+    for_window(unsafe { GetForegroundWindow() }).unwrap_or_else(cursor)
+}
+
+unsafe extern "system" fn collect(monitor: HMONITOR, _: HDC, _: *mut RECT, out: LPARAM) -> BOOL {
+    let list = unsafe { &mut *(out.0 as *mut Vec<Monitor>) };
+    list.extend(geometry(monitor));
     true.into()
 }
 

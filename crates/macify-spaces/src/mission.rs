@@ -57,17 +57,17 @@ pub struct Mission {
 }
 
 impl Mission {
-    pub fn new(windows: Vec<MissionWindow>) -> Result<Self> {
+    pub fn on_monitor(windows: Vec<MissionWindow>, monitor: macify_glass::monitors::Monitor) -> Result<Self> {
         unsafe {
-            let dpi = macify_winshell::shell::scale();
-            let (width, height) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+            let dpi = monitor.scale();
+            let (width, height) = (monitor.width(), monitor.height());
             let hwnd = CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
                 macify_winshell::msg::CLASS,
                 w!("Tahoe Mission Control"),
                 WS_POPUP,
-                0,
-                0,
+                monitor.rect.left,
+                monitor.rect.top,
                 width,
                 height,
                 None,

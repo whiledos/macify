@@ -106,7 +106,12 @@ fn child_process() {
             assert_eq!(welcomed.received.recv_timeout(WAIT).unwrap(), Received::Command(Order::Quit));
         }
         // the shell is killed or goes away: the child is told
-        "wait" => assert_eq!(welcomed.received.recv_timeout(WAIT).unwrap(), Received::Closed),
+        "wait" => {
+            // Server::connected only means Welcome was queued. Acknowledge receiving
+            // it so abort() tests a broken live connection, not a cancelled handshake.
+            client.event(note());
+            assert_eq!(welcomed.received.recv_timeout(WAIT).unwrap(), Received::Closed);
+        }
         "die" => std::process::exit(3),
         other => panic!("unknown mode {other}"),
     }
@@ -154,6 +159,8 @@ fn a_child_is_told_when_the_shell_lets_go() {
     let (server, handler, seen) = shell(Role::Island);
     let mut process = child("wait", server.name());
     assert_eq!(seen.recv_timeout(WAIT).unwrap(), Seen::Connected(process.id()));
+    assert_eq!(seen.recv_timeout(WAIT).unwrap(), Seen::Event(note()));
     handler.peer.lock().unwrap().take().unwrap().connection.abort();
     assert!(process.wait().unwrap().success());
+    assert_eq!(seen.recv_timeout(WAIT).unwrap(), Seen::Gone);
 }

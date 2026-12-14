@@ -157,6 +157,11 @@ impl GlassBacking {
         self.target
     }
 
+    /// Keep the panel's request across display changes even when its layout is unchanged.
+    pub fn regions(&self) -> (f32, &[Region]) {
+        (self.scale, &self.regions)
+    }
+
     /// Replace the regions. `scale` is the display scale of that window (it sizes the
     /// bezel, the shadow and the blur, like the dock's DPI).
     pub fn set_regions(&mut self, regions: Vec<Region>, scale: f32) {

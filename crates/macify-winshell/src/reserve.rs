@@ -1,4 +1,4 @@
-//! The menu bar and the dock each keep a strip of the primary screen for themselves (an appbar), so that
+//! Each menu bar and the single Dock reserve a strip on their own monitor (an appbar), so that
 //! maximized windows stop at them instead of sliding underneath.
 //!
 //! The shell can lose these reservations: Explorer restarts, a game or another program resets the work area,
@@ -18,12 +18,10 @@ use std::{
 };
 use windows::Win32::{
     Foundation::{HWND, RECT},
+    Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromRect},
     UI::{
-        Shell::{ABE_BOTTOM, ABE_TOP, ABM_NEW, ABM_REMOVE, ABM_SETPOS, APPBARDATA, SHAppBarMessage},
-        WindowsAndMessaging::{
-            GetSystemMetrics, IsWindow, SM_CXSCREEN, SM_CYSCREEN, SPI_GETWORKAREA, SPI_SETWORKAREA, SPIF_SENDCHANGE,
-            SystemParametersInfoW,
-        },
+        Shell::{ABE_BOTTOM, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA, SHAppBarMessage},
+        WindowsAndMessaging::{IsWindow, SPI_SETWORKAREA, SPIF_SENDCHANGE, SystemParametersInfoW},
     },
 };
 
@@ -34,41 +32,62 @@ const SETTLE: Duration = Duration::from_millis(80);
 /// and taken again (Macify restarted by its setup): every repair then resized the maximized windows once more, and
 /// they flickered for as long as the two kept at it. Backing off lets Explorer settle first.
 const MIN_GAP: Duration = Duration::from_millis(400);
-/// How long the work area has to stay put before windows are fitted to it again (see `settled`).
+/// How long the work area has to stay put before windows are fitted to it again (see `settled_on`).
 const STEADY: Duration = Duration::from_millis(1500);
 /// How long the shell is given to take in a strip it was just told about: it changes the work area after the call
 /// has returned. Looked at right away, every repair set the work area by hand as well, and with Explorer's hidden
 /// taskbar that ended in a loop: Explorer dropped the strips again, every few seconds, for as long as Macify ran.
 const APPLY: Duration = Duration::from_millis(400);
 
-/// When the last repair was made.
-static LAST_REPAIR: Mutex<Option<Instant>> = Mutex::new(None);
-
 /// The gap before repair number `streak + 1` of a run of repairs.
 fn backoff(streak: u32) -> Duration {
     MIN_GAP * (1 << streak.min(4))
 }
 
-/// Whether the strips are in place and have stayed so for a moment (no repair lately): only then are windows
-/// fitted to the work area, so they are not resized again with every round of a quarrel with the shell.
-pub fn settled() -> bool {
-    in_place() && LAST_REPAIR.lock().unwrap_or_else(PoisonError::into_inner).is_none_or(|when| when.elapsed() >= STEADY)
-}
-
-/// One strip of the primary screen that an appbar window keeps for itself.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Bounds and thickness are in physical desktop pixels, including negative monitor origins.
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Strip {
     hwnd: isize,
     edge: u32,
     thickness: i32,
     message: u32,
+    screen: RECT,
 }
 
+impl Strip {
+    fn bounds(&self, available: RECT) -> RECT {
+        if self.edge == ABE_BOTTOM {
+            RECT { top: available.bottom - self.thickness, ..available }
+        } else {
+            RECT { bottom: available.top + self.thickness, ..available }
+        }
+    }
+}
+
+/// A fullscreen app or a stubborn Explorer on one display must not block repairs on another.
+#[derive(Default)]
+struct MonitorState {
+    screen: RECT,
+    paused: bool,
+    last_repair: Option<Instant>,
+    streak: u32,
+}
+
+impl MonitorState {
+    fn due(&self) -> bool {
+        !self.paused && self.last_repair.is_none_or(|when| when.elapsed() >= backoff(self.streak))
+    }
+}
+
+#[derive(Default)]
 struct State {
     /// What must be reserved.
     strips: Vec<Strip>,
     /// The shell has to be told about the strips again (new or changed).
-    resend: bool,
+    resend: Vec<isize>,
+    monitors: Vec<MonitorState>,
+    /// Before/after pairs only for monitors that needed a manual SPI_SETWORKAREA fallback.
+    overrides: Vec<Override>,
     /// Windows to take out of the shell's list.
     removed: Vec<isize>,
     /// The work area lost a strip: put it back.
@@ -76,10 +95,11 @@ struct State {
     stop: bool,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { strips: Vec::new(), resend: false, removed: Vec::new(), repair: false, stop: false });
+static STATE: Mutex<State> = Mutex::new(State {
+    strips: Vec::new(), resend: Vec::new(), monitors: Vec::new(), overrides: Vec::new(),
+    removed: Vec::new(), repair: false, stop: false,
+});
 static WAKE: Condvar = Condvar::new();
-/// Set while the dock and bar are hidden for a fullscreen program: it owns the screen then.
-static PAUSED: AtomicBool = AtomicBool::new(false);
 /// This process registered appbars (and wrote them to the rollback journal).
 static RECORDED: AtomicBool = AtomicBool::new(false);
 static START: Once = Once::new();
@@ -89,23 +109,18 @@ fn state() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn screen() -> (i32, i32) {
-    unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }
+/// Reject stale bounds after unplugging, rotating or rearranging screens. Falling back to the
+/// nearest monitor would apply a queued repair to a different display.
+pub fn work_area_on(screen: RECT) -> Option<RECT> {
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let monitor = unsafe { MonitorFromRect(&screen, MONITOR_DEFAULTTONULL) };
+    let found = unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool();
+    (found && info.rcMonitor == screen).then_some(info.rcWork)
 }
 
-/// The work area of the primary monitor: where maximized windows go.
-pub fn work_area() -> RECT {
-    let mut area = RECT::default();
-    unsafe {
-        let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as _), Default::default());
-    }
-    area
-}
-
-/// The work area the strips leave: the screen less the top strip and the bottom strip.
-fn wanted(strips: &[Strip], screen: (i32, i32)) -> RECT {
-    let taken = |edge: u32| strips.iter().filter(|strip| strip.edge == edge).map(|strip| strip.thickness).max().unwrap_or(0);
-    RECT { left: 0, top: taken(ABE_TOP), right: screen.0, bottom: screen.1 - taken(ABE_BOTTOM) }
+fn wanted(strips: &[Strip], screen: RECT) -> RECT {
+    let taken = |edge| strips.iter().filter(|s| s.screen == screen && s.edge == edge).map(|s| s.thickness).max().unwrap_or(0);
+    RECT { top: screen.top + taken(ABE_TOP), bottom: screen.bottom - taken(ABE_BOTTOM), ..screen }
 }
 
 /// Windows can reach into a strip when the work area starts above, or ends below, what is wanted.
@@ -120,45 +135,90 @@ fn appbar(hwnd: isize) -> APPBARDATA {
 
 /// Register (or move) one strip with the shell. Slow when the shell is busy: never on the frame loop.
 fn register(strip: &Strip) {
-    let (width, height) = screen();
-    let top = if strip.edge == ABE_BOTTOM { height - strip.thickness } else { 0 };
+    if work_area_on(strip.screen).is_none() || !unsafe { IsWindow(Some(HWND(strip.hwnd as _))) }.as_bool() {
+        return;
+    }
     let mut data = APPBARDATA {
         uCallbackMessage: strip.message,
         uEdge: strip.edge,
-        rc: RECT { left: 0, top, right: width, bottom: top + strip.thickness },
+        rc: strip.bounds(strip.screen),
         ..appbar(strip.hwnd)
     };
-    unsafe {
+    crate::tray::with_explorer(|| unsafe {
         SHAppBarMessage(ABM_NEW, &mut data);
+        SHAppBarMessage(ABM_QUERYPOS, &mut data);
+        data.rc = strip.bounds(data.rc);
         SHAppBarMessage(ABM_SETPOS, &mut data);
+    });
+    // An in-flight worker call can finish after release() on the compositor.
+    if !state().strips.iter().any(|s| s.hwnd == strip.hwnd) {
+        unregister(strip.hwnd);
     }
 }
 
 fn unregister(hwnd: isize) {
     let mut data = appbar(hwnd);
-    unsafe { SHAppBarMessage(ABM_REMOVE, &mut data) };
+    crate::tray::with_explorer(|| unsafe { SHAppBarMessage(ABM_REMOVE, &mut data) });
 }
 
-/// Make the strip part of what is wanted (replacing an earlier one of the same window).
-fn note(strip: Strip) {
-    let mut state = state();
-    match state.strips.iter_mut().find(|known| known.hwnd == strip.hwnd) {
-        Some(known) => *known = strip,
-        None => {
-            state.strips.push(strip);
-            // in the journal, so a run that is killed does not leave it registered with Explorer
-            macify_core::rollback::record_appbar(strip.hwnd);
-            RECORDED.store(true, Ordering::Relaxed);
+impl State {
+    fn trim(&mut self) {
+        self.monitors.retain(|m| self.strips.iter().any(|s| s.screen == m.screen));
+    }
+
+    fn note(&mut self, strip: Strip, later: bool) -> bool {
+        let new = match self.strips.iter_mut().find(|s| s.hwnd == strip.hwnd) {
+            Some(known) => {
+                if known.screen != strip.screen && !self.removed.contains(&strip.hwnd) {
+                    // Explorer can keep the previous monitor's bottom strip when the same HWND moves.
+                    self.removed.push(strip.hwnd);
+                }
+                *known = strip;
+                false
+            }
+            None => {
+                self.strips.push(strip);
+                true
+            }
+        };
+        self.trim();
+        if !self.monitors.iter().any(|m| m.screen == strip.screen) {
+            self.monitors.push(MonitorState { screen: strip.screen, ..Default::default() });
+        }
+        if later && !self.resend.contains(&strip.hwnd) {
+            self.resend.push(strip.hwnd);
+        }
+        new
+    }
+
+    fn forget(&mut self, hwnd: isize, later: bool) {
+        let known = self.strips.len();
+        self.strips.retain(|s| s.hwnd != hwnd);
+        self.trim();
+        self.resend.retain(|&h| h != hwnd);
+        if !later {
+            self.removed.retain(|&h| h != hwnd);
+        } else if self.strips.len() != known && !self.removed.contains(&hwnd) {
+            self.removed.push(hwnd);
         }
     }
-    state.removed.retain(|&hwnd| hwnd != strip.hwnd);
+
+    fn settled(&self, screen: RECT) -> bool {
+        self.monitors.iter().find(|m| m.screen == screen).is_some_and(|m| {
+            !m.paused && m.last_repair.is_none_or(|when| when.elapsed() >= STEADY)
+        })
+    }
+
+    fn valid(&self, strip: &Strip) -> bool {
+        !self.stop && self.strips.contains(strip) && self.monitors.iter().any(|m| m.screen == strip.screen && !m.paused)
+    }
 }
 
-fn forget(hwnd: isize) -> bool {
-    let mut state = state();
-    let known = state.strips.len();
-    state.strips.retain(|strip| strip.hwnd != hwnd);
-    state.strips.len() != known
+fn note(strip: Strip, later: bool) {
+    if state().note(strip, later) {
+        macify_core::rollback::record_appbar(strip.hwnd);
+        RECORDED.store(true, Ordering::Relaxed);
+    }
 }
 
 fn start() {
@@ -170,66 +230,66 @@ fn start() {
 
 /// Keep a strip of the screen for `hwnd`, telling the shell now, on this thread. For start-up, when the
 /// window has to hold its strip before it is shown.
-pub fn reserve(hwnd: HWND, edge: u32, thickness: i32, message: u32) {
-    let strip = Strip { hwnd: hwnd.0 as isize, edge, thickness, message };
-    note(strip);
+pub fn reserve(hwnd: HWND, edge: u32, thickness: i32, message: u32, screen: RECT) {
+    let strip = Strip { hwnd: hwnd.0 as isize, edge, thickness, message, screen };
+    note(strip, false);
     register(&strip);
     start();
 }
 
 /// The same, for a strip that changes while the shell runs (the dock's size, auto-hide): the worker tells the
 /// shell, and several changes in a row (a slider) collapse into the last one.
-pub fn reserve_later(hwnd: HWND, edge: u32, thickness: i32, message: u32) {
-    note(Strip { hwnd: hwnd.0 as isize, edge, thickness, message });
-    state().resend = true;
+pub fn reserve_later(hwnd: HWND, edge: u32, thickness: i32, message: u32, screen: RECT) {
+    note(Strip { hwnd: hwnd.0 as isize, edge, thickness, message, screen }, true);
     start();
     WAKE.notify_one();
 }
 
 /// Give the strip back now, on this thread (the window is about to be destroyed).
 pub fn release(hwnd: HWND) {
-    forget(hwnd.0 as isize);
+    state().forget(hwnd.0 as isize, false);
     unregister(hwnd.0 as isize);
+    release_overrides();
 }
 
 /// Give the strip back through the worker (the window stays, e.g. a dock that hides itself).
 pub fn release_later(hwnd: HWND) {
-    let hwnd = hwnd.0 as isize;
-    if forget(hwnd) {
-        state().removed.push(hwnd);
-        start();
-        WAKE.notify_one();
-    }
+    state().forget(hwnd.0 as isize, true);
+    start();
+    WAKE.notify_one();
 }
 
-/// How much of the screen's top edge the menu bar keeps (0 when nothing is registered).
-pub fn taken_top() -> i32 {
-    wanted(&state().strips, screen()).top
+/// Thickness reserved at this display's top edge in pixels, excluding its desktop offset.
+pub fn taken_top_on(screen: RECT) -> i32 {
+    wanted(&state().strips, screen).top - screen.top
 }
 
-/// Whether the work area keeps both strips clear right now (true while nothing is registered). Windows fitted to
-/// the work area only then end at the bar and the dock.
-pub fn in_place() -> bool {
-    !lost(work_area(), wanted(&state().strips, screen()))
+/// Whether the work area on this display currently keeps both strips clear.
+pub fn in_place_on(screen: RECT) -> bool {
+    work_area_on(screen).is_some_and(|area| !lost(area, wanted(&state().strips, screen)))
+}
+
+/// Fit windows only after the display's own reservations have stopped changing.
+pub fn settled_on(screen: RECT) -> bool {
+    in_place_on(screen) && state().settled(screen)
 }
 
 /// Stop keeping the strips while a fullscreen program owns the screen, and keep them again afterwards.
-pub fn pause(paused: bool) {
-    PAUSED.store(paused, Ordering::Relaxed);
+pub fn pause_on(screen: RECT, paused: bool) {
+    if let Some(monitor) = state().monitors.iter_mut().find(|m| m.screen == screen) {
+        monitor.paused = paused;
+    }
 }
 
-/// Look at the work area, which costs one cheap call and does not ask the shell; if windows could reach under the
-/// bar or the dock, the worker puts the strips back. Called a couple of times a second and whenever the work
-/// area changes.
+/// One cheap work-area check per display. The worker handles any slow Explorer calls.
 pub fn check_work_area() {
-    if PAUSED.load(Ordering::Relaxed) {
-        return;
-    }
     let mut state = state();
     if state.stop || state.strips.is_empty() || state.repair {
         return;
     }
-    if lost(work_area(), wanted(&state.strips, screen())) {
+    if state.monitors.iter().any(|m| {
+        m.due() && work_area_on(m.screen).is_some_and(|have| lost(have, wanted(&state.strips, m.screen)))
+    }) {
         state.repair = true;
         drop(state);
         start();
@@ -252,10 +312,12 @@ pub fn stop(wait: Duration) {
         }
     }
     // whatever is still registered (a panic skips the windows' own clean-up) goes out of Explorer's list
-    let left = std::mem::take(&mut state().strips);
-    for strip in left {
-        unregister(strip.hwnd);
+    let mut left = std::mem::take(&mut state().removed);
+    left.extend(std::mem::take(&mut state().strips).iter().map(|s| s.hwnd));
+    for hwnd in left {
+        unregister(hwnd);
     }
+    release_overrides();
     // only this run's own entry (`macify --restore` must not drop a dead run's before applying it)
     if RECORDED.load(Ordering::Relaxed) {
         macify_core::rollback::forget_appbars();
@@ -276,91 +338,146 @@ fn nap(duration: Duration) -> bool {
     false
 }
 
-fn stopped() -> bool {
-    state().stop
+/// An explicit work-area change is a last resort. Keep enough information to give that space back
+/// when the Dock moves or shrinks, even if Explorer never took its registration.
+#[derive(Clone, Copy)]
+struct Override {
+    screen: RECT,
+    before: RECT,
+    after: RECT,
 }
 
-/// Wait until the work area keeps what `want` asks clear. False when it did not within [`APPLY`].
-fn applied(want: RECT) -> bool {
-    let deadline = Instant::now() + APPLY;
-    loop {
-        if !lost(work_area(), want) {
-            return true;
+impl Override {
+    fn update(&mut self, have: RECT, want: RECT) -> RECT {
+        // If someone else has since claimed an edge, their value takes precedence.
+        if have.top != self.after.top {
+            self.before.top = have.top;
         }
-        if Instant::now() >= deadline || !nap(Duration::from_millis(20)) {
-            return false;
+        if have.bottom != self.after.bottom {
+            self.before.bottom = have.bottom;
         }
+        self.after = RECT { top: self.before.top.max(want.top), bottom: self.before.bottom.min(want.bottom), ..have };
+        self.after
+    }
+
+    fn active(&self) -> bool {
+        self.after.top != self.before.top || self.after.bottom != self.before.bottom
     }
 }
 
+fn set_work_area(screen: RECT, mut area: RECT) {
+    if area.top >= area.bottom || work_area_on(screen).is_none() {
+        return;
+    }
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_SETWORKAREA, 0, Some(&mut area as *mut _ as _), SPIF_SENDCHANGE);
+    }
+}
+
+fn release_overrides() {
+    let changes = {
+        let mut state = state();
+        let State { strips, overrides, .. } = &mut *state;
+        let mut changes = Vec::new();
+        overrides.retain_mut(|entry| {
+            let Some(have) = work_area_on(entry.screen) else { return false };
+            let want = wanted(strips, entry.screen);
+            // Only release excess space here. New strips are always offered to Explorer first.
+            let area = entry.update(have, RECT { top: have.top.min(want.top), bottom: have.bottom.max(want.bottom), ..want });
+            if area != have {
+                changes.push((entry.screen, area));
+            }
+            entry.active()
+        });
+        changes
+    };
+    for (screen, area) in changes {
+        set_work_area(screen, area);
+    }
+}
+
+/// Abort a queued repair if the monitor, its strips or fullscreen state changed while Explorer was busy.
+fn current(screen: RECT, strips: &[Strip]) -> bool {
+    let state = state();
+    !state.stop && state.monitors.iter().any(|m| m.screen == screen && !m.paused)
+        && state.strips.iter().filter(|s| s.screen == screen).eq(strips.iter())
+}
+
+fn repair(screen: RECT) {
+    let strips: Vec<_> = {
+        let mut state = state();
+        let Some(have) = work_area_on(screen) else { return };
+        if !lost(have, wanted(&state.strips, screen)) {
+            return;
+        }
+        let Some(monitor) = state.monitors.iter_mut().find(|m| m.screen == screen && m.due()) else { return };
+        monitor.streak = match monitor.last_repair {
+            Some(when) if when.elapsed() < Duration::from_secs(60) => monitor.streak.saturating_add(1),
+            _ => 0,
+        };
+        monitor.last_repair = Some(Instant::now());
+        state.strips.iter().filter(|s| s.screen == screen).copied().collect()
+    };
+    macify_core::log::warn(format!("repairing the work area on the display at ({}, {})", screen.left, screen.top));
+    for (index, strip) in strips.iter().enumerate() {
+        if !current(screen, &strips) {
+            return;
+        }
+        register(strip);
+        let want = wanted(&strips[..=index], screen);
+        let deadline = Instant::now() + APPLY;
+        while work_area_on(screen).is_some_and(|have| lost(have, want)) && Instant::now() < deadline {
+            if !nap(Duration::from_millis(20)) || !current(screen, &strips) {
+                return;
+            }
+        }
+    }
+    let want = wanted(&strips, screen);
+    let Some(have) = work_area_on(screen) else { return };
+    if !lost(have, want) || !current(screen, &strips) {
+        return;
+    }
+    let area = {
+        let mut state = state();
+        let mut entry = Override { screen, before: have, after: have };
+        if let Some(index) = state.overrides.iter().position(|entry| entry.screen == screen) {
+            entry = state.overrides.swap_remove(index);
+        }
+        let area = entry.update(have, want);
+        state.overrides.push(entry);
+        area
+    };
+    macify_core::log::warn("the shell did not reserve the strips; setting the work area by hand");
+    set_work_area(screen, area);
+}
+
 fn work() {
-    let mut last: Option<Instant> = None;
-    let mut streak = 0u32;
     loop {
-        let (strips, removed, resend, repair) = {
+        let (removed, resend, check) = {
             let mut state = state();
-            while !state.stop && !state.resend && state.removed.is_empty() && !state.repair {
+            while !state.stop && state.resend.is_empty() && state.removed.is_empty() && !state.repair {
                 state = WAKE.wait(state).unwrap_or_else(PoisonError::into_inner);
             }
             if state.stop {
                 return;
             }
-            (state.strips.clone(), std::mem::take(&mut state.removed), std::mem::take(&mut state.resend), std::mem::take(&mut state.repair))
+            let pending = std::mem::take(&mut state.resend);
+            let resend: Vec<_> = state.strips.iter().filter(|s| pending.contains(&s.hwnd)).copied().collect();
+            (std::mem::take(&mut state.removed), resend, std::mem::take(&mut state.repair))
         };
         for hwnd in removed {
             unregister(hwnd);
         }
-        if resend {
-            for strip in strips.iter().filter(|strip| unsafe { IsWindow(Some(HWND(strip.hwnd as _))) }.as_bool()) {
-                register(strip);
+        for strip in resend {
+            if state().valid(&strip) {
+                register(&strip);
             }
         }
-        if !repair {
-            continue;
-        }
-        // Explorer often corrects the work area by itself a moment after changing it.
-        if !nap(SETTLE) || PAUSED.load(Ordering::Relaxed) {
-            continue;
-        }
-        let strips = state().strips.clone();
-        let want = wanted(&strips, screen());
-        if !lost(work_area(), want) {
-            continue;
-        }
-        if let Some(before) = last {
-            streak = if before.elapsed() < Duration::from_secs(60) { streak + 1 } else { 0 };
-            if !nap(backoff(streak).saturating_sub(before.elapsed())) || PAUSED.load(Ordering::Relaxed) {
-                continue;
-            }
-            // the shell may have settled by itself meanwhile
-            if !lost(work_area(), want) {
-                continue;
-            }
-        }
-        last = Some(Instant::now());
-        *LAST_REPAIR.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
-        let have = work_area();
-        macify_core::log::warn(format!(
-            "the work area ({}..{}) lost the menu bar or the dock; putting it back ({}..{})",
-            have.top, have.bottom, want.top, want.bottom
-        ));
-        // First through the shell, which then keeps the strips itself; by hand if it does not. One strip at a time,
-        // each taken in before the next is sent.
-        let mut told = Vec::new();
-        for strip in strips.iter().filter(|strip| unsafe { IsWindow(Some(HWND(strip.hwnd as _))) }.as_bool()) {
-            register(strip);
-            told.push(*strip);
-            applied(wanted(&told, screen()));
-            if stopped() {
-                return;
-            }
-        }
-        if !applied(want) && !stopped() {
-            // in the log, so a report shows whether the shell takes the strips or not
-            macify_core::log::warn("the shell did not take the strips; setting the work area by hand");
-            let mut area = want;
-            unsafe {
-                let _ = SystemParametersInfoW(SPI_SETWORKAREA, 0, Some(&mut area as *mut _ as _), SPIF_SENDCHANGE);
+        release_overrides();
+        if check && nap(SETTLE) {
+            let screens: Vec<_> = state().monitors.iter().filter(|m| m.due()).map(|m| m.screen).collect();
+            for screen in screens {
+                repair(screen);
             }
         }
     }
@@ -370,8 +487,11 @@ fn work() {
 mod tests {
     use super::*;
 
+    const MAIN: RECT = RECT { left: 0, top: 0, right: 3440, bottom: 1440 };
+    const LEFT: RECT = RECT { left: -1920, top: -200, right: 0, bottom: 880 };
+
     fn strip(edge: u32, thickness: i32) -> Strip {
-        Strip { hwnd: 1, edge, thickness, message: 0 }
+        Strip { hwnd: 1, edge, thickness, message: 0, screen: MAIN }
     }
 
     #[test]
@@ -385,21 +505,86 @@ mod tests {
     #[test]
     fn the_work_area_is_the_screen_less_both_strips() {
         let strips = [strip(ABE_TOP, 28), strip(ABE_BOTTOM, 90)];
-        let area = wanted(&strips, (3440, 1440));
+        let area = wanted(&strips, MAIN);
         assert_eq!((area.left, area.top, area.right, area.bottom), (0, 28, 3440, 1350));
     }
 
     #[test]
     fn without_strips_the_whole_screen_is_wanted() {
-        let area = wanted(&[], (1920, 1080));
-        assert_eq!((area.top, area.bottom), (0, 1080));
+        let area = wanted(&[], LEFT);
+        assert_eq!(area, LEFT);
         assert!(!lost(area, area));
     }
 
     #[test]
     fn two_strips_of_one_edge_take_the_thicker() {
         let strips = [strip(ABE_BOTTOM, 40), Strip { hwnd: 2, ..strip(ABE_BOTTOM, 90) }];
-        assert_eq!(wanted(&strips, (800, 600)).bottom, 510);
+        assert_eq!(wanted(&strips, MAIN).bottom, 1350);
+    }
+
+    #[test]
+    fn a_stale_display_rectangle_cannot_repair_a_neighbouring_display() {
+        // This small rectangle touches the actual primary, but does not describe the display.
+        assert!(work_area_on(RECT { left: -64, top: -64, right: 64, bottom: 64 }).is_none());
+    }
+
+    #[test]
+    fn each_monitor_reserves_its_own_top_and_the_dock_moves_once() {
+        let mut state = State::default();
+        let left_bar = Strip { screen: LEFT, hwnd: 2, ..strip(ABE_TOP, 42) };
+        let dock = Strip { hwnd: 3, ..strip(ABE_BOTTOM, 90) };
+        state.note(strip(ABE_TOP, 28), false);
+        state.note(left_bar, false);
+        state.note(dock, false);
+        assert_eq!(left_bar.bounds(LEFT), RECT { bottom: -158, ..LEFT });
+        assert_eq!(wanted(&state.strips, MAIN), RECT { top: 28, bottom: 1350, ..MAIN });
+        assert_eq!(wanted(&state.strips, LEFT), RECT { top: -158, ..LEFT });
+
+        let moved = Strip { screen: LEFT, thickness: 135, ..dock };
+        state.note(moved, true);
+        state.note(moved, true);
+        assert_eq!(state.removed, vec![3]);
+        assert_eq!(state.resend, vec![3]);
+        assert_eq!(moved.bounds(LEFT), RECT { top: 745, ..LEFT });
+        assert_eq!(wanted(&state.strips, MAIN), RECT { top: 28, ..MAIN });
+        assert_eq!(wanted(&state.strips, LEFT), RECT { top: -158, bottom: 745, ..LEFT });
+        assert!(!state.valid(&dock), "do not replay an old worker request");
+
+        state.forget(3, true);
+        assert!(state.resend.is_empty());
+        assert_eq!(state.removed, vec![3]);
+        assert_eq!(wanted(&state.strips, LEFT), RECT { top: -158, ..LEFT });
+    }
+
+    #[test]
+    fn fullscreen_or_a_recent_repair_only_pauses_its_own_screen() {
+        let mut state = State::default();
+        let left = Strip { hwnd: 2, screen: LEFT, ..strip(ABE_TOP, 42) };
+        state.note(strip(ABE_TOP, 28), false);
+        state.note(left, false);
+        state.monitors[0].paused = true;
+        assert!(!state.settled(MAIN));
+        assert!(state.settled(LEFT) && state.valid(&left));
+        state.monitors[0].paused = false;
+        state.monitors[0].last_repair = Some(Instant::now());
+        assert!(!state.settled(MAIN));
+        assert!(state.settled(LEFT));
+        state.forget(1, false);
+        assert_eq!(state.monitors.len(), 1);
+        assert_eq!(state.monitors[0].screen, LEFT);
+    }
+
+    #[test]
+    fn manual_fallback_releases_only_its_own_space() {
+        let before = RECT { left: -1900, top: -120, bottom: 870, ..LEFT };
+        let mut entry = Override { screen: LEFT, before, after: before };
+        let applied = entry.update(before, RECT { top: -158, bottom: 745, ..LEFT });
+        assert_eq!(applied, RECT { bottom: 745, ..before }, "keep other appbars");
+        let mut changed = entry;
+        assert_eq!(entry.update(applied, LEFT), before, "Dock moved away");
+        assert!(!entry.active());
+        let other_app = RECT { bottom: 600, ..applied };
+        assert_eq!(changed.update(other_app, LEFT), other_app);
     }
 
     #[test]

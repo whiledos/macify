@@ -295,13 +295,10 @@ impl Alert {
             // as administrator does not take orders from Macify (UIPI), and would not take our answer either -
             // ours is not shown at all: two dialogs, one of them deaf, was the worst of both.
             let mut at = RECT::default();
-            let _ = GetWindowRect(found.hwnd, &mut at);
+            let monitor = macify_glass::monitors::for_window(found.hwnd).unwrap_or_else(macify_glass::monitors::cursor);
+            if !found.hwnd.is_invalid() { GetWindowRect(found.hwnd, &mut at)?; }
             let restore = (at.left, at.top);
-            if !found.hwnd.is_invalid() && !hide_off_screen(found.hwnd) {
-                let _ = SetWindowPos(found.hwnd, None, restore.0, restore.1, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-                return Err(windows::core::Error::new(windows::Win32::Foundation::E_ACCESSDENIED, "the dialog cannot be moved (another integrity level?); left as it is"));
-            }
-            let dpi = macify_winshell::shell::scale();
+            let dpi = monitor.scale();
             // The kit's alert: 260 wide, 20 above and 16 below, 16 at the sides, 14 between the parts;
             // a bold 13 pt title, an 11 pt text, 28 pt pill buttons 6 apart.
             let (title_text, message_text) = if found.title.trim().is_empty() {
@@ -309,7 +306,7 @@ impl Alert {
             } else {
                 (found.title.clone(), found.message.clone())
             };
-            let (screen_w, screen_h) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+            let (screen_w, screen_h) = (monitor.width(), monitor.height());
             // a long text widens the alert, and it grows in height up to most of the screen
             let natural = |text: &str, size: f32, weight: i32| -> Result<f32> {
                 Ok(if text.is_empty() { 0.0 } else { gfx.layout(text, TEXT_FONT, weight, size * dpi)?.1.X / dpi })
@@ -368,9 +365,9 @@ impl Alert {
             let margin = MARGIN * dpi;
             let win_w = ((card.0 * dpi) + 2.0 * margin).ceil() as i32;
             let win_h = ((card.1 * dpi) + 2.0 * margin).ceil() as i32;
-            let x = (screen_w - win_w) / 2;
+            let x = monitor.rect.left + (screen_w - win_w) / 2;
             // a tall alert moves up rather than past the bottom edge
-            let top = (((screen_h as f32 * 0.4) - win_h as f32 / 2.0).max(40.0) as i32).min(screen_h - win_h).max(0);
+            let top = monitor.rect.top + (((screen_h as f32 * 0.4) - win_h as f32 / 2.0).max(40.0) as i32).min(screen_h - win_h).max(0);
             let hwnd = CreateWindowExW(
                 WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
                 macify_winshell::msg::CLASS,
@@ -390,6 +387,12 @@ impl Alert {
             let lens = Lens::new(gfx, &canvas)?;
             // our own pixels stay out of the capture the glass is made from
             canvas.set_presentation(gfx, 0.94, Vector2::new(0.0, 0.0), Vector2::new(win_w as f32 / 2.0, win_h as f32 / 2.0), 0.0)?;
+            // Only park the original after every fallible drawing operation has succeeded.
+            if !found.hwnd.is_invalid() && !hide_off_screen(found.hwnd) {
+                let _ = SetWindowPos(found.hwnd, None, restore.0, restore.1, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                let _ = DestroyWindow(hwnd);
+                return Err(windows::core::Error::new(windows::Win32::Foundation::E_ACCESSDENIED, "the dialog cannot be moved (another integrity level?); left as it is"));
+            }
             let _ = ShowWindow(hwnd, SW_SHOW);
             let _ = SetForegroundWindow(hwnd);
             let _ = SetFocus(Some(hwnd));

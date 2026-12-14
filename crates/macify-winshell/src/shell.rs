@@ -5,13 +5,12 @@ use windows::{
         Graphics::Gdi::{
             BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleBitmap, CreateCompatibleDC,
             DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, HALFTONE,
-            MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint, ReleaseDC, SRCCOPY, SelectObject,
+            ReleaseDC, SRCCOPY, SelectObject,
             SetStretchBltMode, StretchBlt,
         },
         System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
         UI::{
             Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
-            HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             Input::KeyboardAndMouse::{
                 INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
                 SendInput, VIRTUAL_KEY,
@@ -186,22 +185,16 @@ pub fn press(keys: &[VIRTUAL_KEY]) {
     unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
 }
 
-pub fn scale() -> f32 {
-    let (mut dpi, mut vertical) = (96, 96);
-    unsafe {
-        let monitor = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
-        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut vertical);
-    }
-    dpi as f32 / 96.0
-}
-
 pub fn class(hwnd: HWND) -> String {
     let mut name = [0u16; 128];
     let len = unsafe { GetClassNameW(hwnd, &mut name) };
     String::from_utf16_lossy(&name[..len as usize])
 }
 
-pub use crate::reserve::{check_work_area, in_place as strips_in_place, settled as strips_settled, pause as pause_keeping, release, release_later, reserve, reserve_later, taken_top, work_area};
+pub use crate::reserve::{
+    check_work_area, in_place_on as strips_in_place_on, pause_on as pause_keeping_on, release, release_later,
+    reserve, reserve_later, settled_on as strips_settled_on, taken_top_on, work_area_on,
+};
 
 static HIDDEN: AtomicBool = AtomicBool::new(false);
 static ORIGINAL_TASKBAR_STATE: AtomicU32 = AtomicU32::new(0);
@@ -241,17 +234,21 @@ unsafe extern "system" fn keep_hidden(
     }
 }
 
+fn taskbars() -> Vec<HWND> {
+    let mut bars = Vec::new();
+    bars.extend(taskbar());
+    let mut last = None;
+    while let Ok(next) = unsafe { FindWindowExW(None, last, w!("Shell_SecondaryTrayWnd"), None) } {
+        bars.push(next);
+        last = Some(next);
+    }
+    bars
+}
+
 pub fn show_taskbar(visible: bool) {
     HIDDEN.store(!visible, Ordering::Relaxed);
     unsafe {
-        let mut bars = Vec::new();
-        bars.extend(taskbar());
-        let mut last = None;
-        while let Ok(next) = FindWindowExW(None, last, w!("Shell_SecondaryTrayWnd"), None) {
-            bars.push(next);
-            last = Some(next);
-        }
-        for bar in bars {
+        for bar in taskbars() {
             let _ = ShowWindow(bar, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
         }
     }
@@ -282,29 +279,20 @@ fn slid_away(bar: RECT, monitor: RECT) -> bool {
     if bar.right - bar.left >= bar.bottom - bar.top { !showing(down) } else { !showing(across) }
 }
 
-/// Wait (at most `limit`, a few polls) until the auto-hide taskbar has slid away, or until there is nothing to wait for.
-fn settle_slide(tray: HWND, limit: std::time::Duration) {
-    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
-    if tray.is_invalid() {
-        return;
-    }
+/// Wait for all taskbars to slide away, sharing one deadline across the displays.
+fn settle_slide(limit: std::time::Duration) {
+    let bars = taskbars();
     let started = std::time::Instant::now();
-    unsafe {
-        while IsWindowVisible(tray).as_bool() {
-            let mut bar = RECT::default();
-            let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-            if GetWindowRect(tray, &mut bar).is_err() || !GetMonitorInfoW(MonitorFromWindow(tray, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
-                return;
-            }
-            if slid_away(bar, info.rcMonitor) {
-                return;
-            }
-            if started.elapsed() >= limit {
-                macify_core::log::info("the taskbar did not slide away by itself; hiding it anyway");
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
+    while bars.iter().any(|&tray| unsafe {
+        let mut bar = RECT::default();
+        IsWindowVisible(tray).as_bool() && GetWindowRect(tray, &mut bar).is_ok()
+            && macify_core::rollback::taskbar_screen(bar).is_some_and(|screen| !slid_away(bar, screen))
+    }) {
+        if started.elapsed() >= limit {
+            macify_core::log::info("the taskbar did not slide away by itself; hiding it anyway");
+            return;
         }
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
 
@@ -374,7 +362,7 @@ impl Taskbar {
             // over it since it became auto-hide), Explorer kept trying to finish the slide: it showed the bar again
             // and again, reset the work area every second or two, and Macify kept hiding the bar and putting the
             // area back. Moving the pointer over the taskbar before starting Macify used to be the cure.
-            settle_slide(data.hWnd, std::time::Duration::from_millis(1500));
+            settle_slide(std::time::Duration::from_millis(1500));
             // Register the hook first, then hide; there is no unobserved gap.
             show_taskbar(false);
             Ok(Self { hook })

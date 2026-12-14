@@ -5,7 +5,7 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, RECT, WPARAM},
+        Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
         Graphics::{
             Direct3D::D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
             Direct3D11::{
@@ -19,7 +19,7 @@ use windows::{
                 DwmGetWindowAttribute, DwmQueryThumbnailSourceSize, DwmRegisterThumbnail,
                 DwmUnregisterThumbnail, DwmUpdateThumbnailProperties,
             },
-            Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
+            Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow},
         },
         System::{
             LibraryLoader::GetModuleHandleW,
@@ -41,8 +41,9 @@ use macify_core::{
 use macify_glass::{
     capture_mode,
     gfx::{Canvas, Capture, Gfx},
+    monitors,
 };
-use macify_winshell::{apps, shell};
+use macify_winshell::apps;
 
 pub const WM_FLIGHT: u32 = WM_APP + 30;
 const CELLS: u32 = 24 * 72 * 6;
@@ -80,6 +81,7 @@ struct Flight {
 
 pub struct Genie {
     pub hwnd: HWND,
+    screen: RECT,
     canvas: Canvas,
     vertex: ID3D11VertexShader,
     pixel: ID3D11PixelShader,
@@ -161,17 +163,52 @@ unsafe fn resting(window: HWND) -> Result<RECT> {
     }
 }
 
+/// Captures use virtual desktop coordinates. DWM thumbnails and the shader use overlay-local pixels.
+fn local(area: RECT, screen: RECT) -> RECT {
+    RECT {
+        left: area.left - screen.left,
+        right: area.right - screen.left,
+        top: area.top - screen.top,
+        bottom: area.bottom - screen.top,
+    }
+}
+
+fn on_screen(visible: RECT, screen: RECT) -> Option<RECT> {
+    // The overlay stops one pixel short of fullscreen so it never trips shell fullscreen detection.
+    let source = RECT {
+        left: visible.left.max(screen.left),
+        top: visible.top.max(screen.top),
+        right: visible.right.min(screen.right),
+        bottom: visible.bottom.min(screen.bottom - 1),
+    };
+    (source.right - source.left >= 16 && source.bottom - source.top >= 16).then_some(source)
+}
+
+/// Only use an overlay for windows on the Dock's display. For minimized windows Windows
+/// reports the display they occupied before minimizing.
+fn on_dock_display(window: HWND, dock: &Dock) -> bool {
+    let screen = dock.screen();
+    let point = POINT { x: screen.left, y: screen.top };
+    unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) == MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST) }
+}
+
+fn window_radius(source: RECT) -> f32 {
+    let monitor = monitors::at(POINT { x: source.left, y: source.top });
+    if source.left <= monitor.work.left && source.right >= monitor.work.right { 0.0 } else { 8.0 * monitor.scale() }
+}
+
 impl Genie {
     pub fn new(gfx: &Gfx) -> Result<Self> {
         unsafe {
-            let (width, height) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+            let monitor = monitors::at(POINT::default());
+            let (width, height) = (monitor.width(), monitor.height());
             let hwnd = CreateWindowExW(
                 WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED,
                 macify_winshell::msg::CLASS,
                 w!("Tahoe Window Effects"),
                 WS_POPUP,
-                0,
-                0,
+                monitor.rect.left,
+                monitor.rect.top,
                 width,
                 height - 1,
                 None,
@@ -218,6 +255,7 @@ impl Genie {
             );
             let mut genie = Self {
                 hwnd,
+                screen: monitor.rect,
                 canvas,
                 vertex,
                 pixel,
@@ -233,6 +271,26 @@ impl Genie {
             genie.sync_system_animation();
             Ok(genie)
         }
+    }
+
+    pub fn flying(&self) -> bool {
+        self.flight.is_some()
+    }
+
+    /// The event hook and the user's saved animation setting live across Dock moves.
+    /// Resize the hidden overlay only when the new display actually needs an animation.
+    fn follow(&mut self, gfx: &Gfx, dock: &Dock) -> Result<()> {
+        let screen = dock.screen();
+        if self.screen != screen {
+            let (width, height) = (screen.right - screen.left, screen.bottom - screen.top - 1);
+            self.canvas.resize(gfx, width as u32, height as u32)?;
+            unsafe {
+                SetWindowPos(self.hwnd, None, screen.left, screen.top, width, height, SWP_NOACTIVATE | SWP_NOZORDER)?;
+            }
+            self.screen = screen;
+            self.kept.clear();
+        }
+        Ok(())
     }
 
     /// Windows' own minimize and restore animation is switched off only while the Genie replaces it: with window
@@ -265,12 +323,7 @@ impl Genie {
     pub fn event(&mut self, gfx: &Gfx, capture: Option<&Capture>, dock: &Dock, window: HWND, event: u32) -> Result<()> {
         match event {
             EVENT_SYSTEM_MINIMIZESTART => {
-                // Most apps (Chrome, Edge, Discord, VS Code, every Electron app) stop drawing the moment they are
-                // minimized, so the live thumbnail the Genie used to fly was empty: no animation at all. The desktop
-                // picture from just before the minimize still shows the window; it is used when there is one.
-                if !self.begin_from_frame(gfx, capture, dock, window)? {
-                    self.begin(dock, window, false)?;
-                }
+                self.begin(gfx, capture, dock, window, false)?;
             }
             EVENT_SYSTEM_MINIMIZEEND => {
                 self.kept.retain(|(kept, ..)| *kept != window.0 as isize);
@@ -283,36 +336,24 @@ impl Genie {
 
     /// A window that was just minimized (title bar button, Win+Down...): fly it from the last desktop picture taken
     /// before it went, when there is one. False when there is none (the caller falls back to the live thumbnail).
-    fn begin_from_frame(&mut self, gfx: &Gfx, capture: Option<&Capture>, dock: &Dock, window: HWND) -> Result<bool> {
-        let Some(capture) = capture else { return Ok(false) };
-        let Some(target) = dock.window_target(window) else { return Ok(false) };
-        if self.flight.is_some() || !enabled() || MINIMIZED.load(Ordering::Relaxed) != window.0 as isize {
+    fn begin_from_frame(&mut self, gfx: &Gfx, capture: &Capture, dock: &Dock, window: HWND, target: RECT) -> Result<bool> {
+        if MINIMIZED.load(Ordering::Relaxed) != window.0 as isize {
             return Ok(false);
         }
         let happened = MINIMIZED_AT.load(Ordering::Relaxed);
-        if !capture.stamp().is_some_and(|stamp| stamp < happened - BEFORE) {
+        if !capture.stamp_for(self.screen).is_some_and(|stamp| stamp < happened - BEFORE) {
             return Ok(false);
         }
         // where the window was: its last seen frame when that matches where it rests, else where it rests
         let Ok(resting) = (unsafe { resting(window) }) else { return Ok(false) };
-        let close = |a: &RECT| ((a.right - a.left) - (resting.right - resting.left)).abs() <= 48 && ((a.bottom - a.top) - (resting.bottom - resting.top)).abs() <= 48;
+        let close = |a: &RECT| (a.left - resting.left).abs() <= 48 && (a.top - resting.top).abs() <= 48
+            && (a.right - resting.right).abs() <= 48 && (a.bottom - resting.bottom).abs() <= 48;
         let visible = self.rects.get(&(window.0 as isize)).copied().filter(close).unwrap_or(resting);
-        let source = RECT {
-            left: visible.left.max(0),
-            top: visible.top.max(0),
-            right: visible.right.min(self.canvas.width as i32),
-            bottom: visible.bottom.min(self.canvas.height as i32),
-        };
-        if source.right - source.left < 16 || source.bottom - source.top < 16 {
-            return Ok(false);
-        }
+        let Some(source) = on_screen(visible, self.screen) else { return Ok(false) };
         let Some(image) = capture.crop(gfx, source)? else { return Ok(false) };
-        let mut work = RECT::default();
         unsafe {
-            let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut work as *mut _ as _), Default::default());
             let _ = SetWindowPos(self.hwnd, Some(dock.hwnd), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
-        let filling = source.left <= work.left && source.right >= work.right;
         self.flight = Some(Flight {
             window,
             source,
@@ -324,21 +365,21 @@ impl Genie {
             stage: Stage::Flying,
             opening: false,
             hide: false,
-            radius: if filling { 0.0 } else { 8.0 * shell::scale() },
+            radius: window_radius(source),
         });
         Ok(true)
     }
 
-    pub fn minimize(&mut self, dock: &Dock, window: HWND) -> Result<bool> {
-        self.begin(dock, window, true)
+    pub fn minimize(&mut self, gfx: &Gfx, dock: &Dock, window: HWND) -> Result<bool> {
+        self.begin(gfx, None, dock, window, true)
     }
 
-    fn begin(&mut self, dock: &Dock, window: HWND, hide: bool) -> Result<bool> {
+    fn begin(&mut self, gfx: &Gfx, capture: Option<&Capture>, dock: &Dock, window: HWND, hide: bool) -> Result<bool> {
         let Some(target) = dock.window_target(window) else {
             skipped("the window has no icon in the Dock");
             return Ok(false);
         };
-        if self.flight.is_some() {
+        if self.flying() {
             skipped("another window is still flying");
             return Ok(false);
         }
@@ -346,12 +387,23 @@ impl Genie {
             skipped(if capture_mode::is_active() { "a screenshot or recording mode is on" } else { "window effects are off in Settings" });
             return Ok(false);
         }
+        if dock.is_hidden() || !on_dock_display(window, dock) {
+            skipped("the Dock is hidden or on another display");
+            return Ok(false);
+        }
+        self.follow(gfx, dock)?;
+        // Some apps stop drawing as soon as they minimize. Prefer their last desktop image
+        // when Windows has already started the minimize and a previous frame is available.
+        if let Some(capture) = capture && self.begin_from_frame(gfx, capture, dock, window, target)? {
+            return Ok(true);
+        }
         unsafe {
             let Ok(thumbnail) = DwmRegisterThumbnail(self.hwnd, window) else { return Ok(false) };
             let placed = (|| -> Result<RECT> {
                 let size = DwmQueryThumbnailSourceSize(thumbnail)?;
                 let fits = |frame: &RECT| {
                     (size.cx - (frame.right - frame.left)).abs() <= 48 && (size.cy - (frame.bottom - frame.top)).abs() <= 48
+                        && on_screen(*frame, self.screen).is_some()
                 };
                 let visible = if IsIconic(window).as_bool() {
                     match self.rects.get(&(window.0 as isize)).copied().filter(fits) {
@@ -366,7 +418,7 @@ impl Genie {
                     thumbnail,
                     &DWM_THUMBNAIL_PROPERTIES {
                         dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
-                        rcDestination: RECT { left, top: visible.top, right: left + size.cx, bottom: visible.top + size.cy },
+                        rcDestination: local(RECT { left, top: visible.top, right: left + size.cx, bottom: visible.top + size.cy }, self.screen),
                         opacity: 255,
                         fVisible: true.into(),
                         fSourceClientAreaOnly: false.into(),
@@ -375,22 +427,10 @@ impl Genie {
                 )?;
                 Ok(visible)
             })();
-            let source = match placed {
-                Ok(visible) => RECT {
-                    left: visible.left.max(0),
-                    top: visible.top.max(0),
-                    right: visible.right.min(self.canvas.width as i32),
-                    bottom: visible.bottom.min(self.canvas.height as i32),
-                },
-                Err(_) => RECT::default(),
-            };
-            if source.right - source.left < 16 || source.bottom - source.top < 16 {
+            let Some(source) = placed.ok().and_then(|visible| on_screen(visible, self.screen)) else {
                 let _ = DwmUnregisterThumbnail(thumbnail);
                 return Ok(false);
-            }
-            let mut work = RECT::default();
-            let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut work as *mut _ as _), Default::default());
-            let filling = source.left <= work.left && source.right >= work.right;
+            };
             let _ = SetWindowPos(self.hwnd, Some(dock.hwnd), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
             let _ = DwmFlush();
             self.flight = Some(Flight {
@@ -404,14 +444,14 @@ impl Genie {
                 stage: Stage::Sampling,
                 opening: false,
                 hide,
-                radius: if filling { 0.0 } else { 8.0 * shell::scale() },
+                radius: window_radius(source),
             });
         }
         Ok(true)
     }
 
     pub fn open(&mut self, dock: &Dock, window: HWND) -> bool {
-        if self.flight.is_some() || !enabled() {
+        if self.flying() || !enabled() || dock.is_hidden() || self.screen != dock.screen() || !on_dock_display(window, dock) {
             return false;
         }
         let (Some(index), Some(target)) =
@@ -442,7 +482,7 @@ impl Genie {
     pub fn frame(&mut self, gfx: &Gfx, capture: &Capture) -> Result<()> {
         if let Some(flight) = &mut self.flight
             && matches!(flight.stage, Stage::Sampling)
-            && capture.stamp().is_some_and(|stamp| stamp > flight.armed)
+            && capture.stamp_for(flight.source).is_some_and(|stamp| stamp > flight.armed)
         {
             flight.image = capture.crop(gfx, flight.source)?;
             if flight.image.is_some() {
@@ -455,7 +495,7 @@ impl Genie {
     fn draw(&self, gfx: &Gfx, flight: &Flight, progress: f32) -> Result<()> {
         let Some(image) = flight.image.clone() else { return Ok(()) };
         let edges = |area: RECT| [area.left as f32, area.top as f32, area.right as f32, area.bottom as f32];
-        let (source, target) = (edges(flight.source), edges(flight.target));
+        let (source, target) = (edges(local(flight.source, self.screen)), edges(local(flight.target, self.screen)));
         let uniforms: [f32; 16] = [
             self.canvas.width as f32,
             self.canvas.height as f32,
@@ -602,5 +642,29 @@ impl Drop for Genie {
             OVERLAY.store(0, Ordering::Relaxed);
             let _ = DestroyWindow(self.hwnd);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RECT, local, on_screen};
+
+    #[test]
+    fn capture_uses_global_pixels_and_rendering_uses_overlay_pixels() {
+        let screen = RECT { left: -1920, top: -1080, right: 0, bottom: 0 };
+        let window = RECT { left: -1800, top: -1060, right: 50, bottom: 100 };
+        let source = on_screen(window, screen).unwrap();
+        assert_eq!(source, RECT { right: 0, bottom: -1, ..window });
+        assert_eq!(local(source, screen), RECT { left: 120, top: 20, right: 1920, bottom: 1079 });
+        let target = RECT { left: -988, top: -92, right: -932, bottom: -36 };
+        assert_eq!(local(target, screen), RECT { left: 932, top: 988, right: 988, bottom: 1044 });
+    }
+
+    #[test]
+    fn a_window_on_a_different_display_is_not_sampled() {
+        let screen = RECT { left: 1920, top: 0, right: 4480, bottom: 1440 };
+        let window = RECT { left: 30, top: 50, right: 1920, bottom: 1080 };
+        assert!(on_screen(window, screen).is_none());
+        assert!(on_screen(RECT { right: 1928, ..window }, screen).is_none(), "invisible resize border");
     }
 }

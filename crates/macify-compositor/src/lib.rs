@@ -5,13 +5,16 @@
 //! The Tauri side talks to it through [`spawn`] / [`Compositor::quit`] and the settings store
 //! (a change is posted to this thread as a thread message).
 
+mod displays;
+
+use displays::{Display, DockEdge};
 use std::{
     cell::RefCell,
     os::windows::process::CommandExt,
     panic::AssertUnwindSafe,
     process::Command,
     sync::{
-        Mutex,
+        Mutex, PoisonError,
         atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc,
     },
@@ -20,7 +23,7 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Dwm::DwmFlush,
         System::{
             Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
@@ -47,7 +50,7 @@ use macify_glass::{
     backing::{Following, GlassBacking},
     capture_mode,
     gfx::{self, Capture, Gfx},
-    look, monitors,
+    look, monitors::{self, Monitor},
 };
 use macify_switcher::{
     hook::{self, Hook, WM_SWITCHER},
@@ -59,7 +62,7 @@ use macify_switcher::{
 use macify_core::settings::{CornerAction, ModifierKey};
 use macify_spaces::{
     corners::{Corner, HotCorners},
-    geometry::{self as geo, Rect as SRect, Zone},
+    geometry::{self as geo, Rect as SRect},
     mission::{Mission, MissionWindow, Outcome},
     preview::Preview,
     watch::{self, WM_MOVESIZE},
@@ -68,7 +71,7 @@ pub use macify_glass::{backing::Region, engine::Variant};
 use macify_menubar::{bar::Bar, control::ControlCenter, popup::Popup};
 use macify_winshell::{
     apps::{self, Win},
-    msg::{CLASS, WM_APPBAR, WM_FRAME, WM_STATUS},
+    msg::{CLASS, WM_APPBAR, WM_FRAME, WM_STATUS, WM_TRAY},
     shell::{self, Action, Menu, Reply, Taskbar},
     tray,
 };
@@ -243,7 +246,10 @@ struct App {
     capture: Option<Capture>,
     genie: Genie,
     dock: Dock,
-    bar: Bar,
+    displays: Vec<Display>,
+    menu_display: usize,
+    dock_edge: DockEdge,
+    rebuild_at: Option<Instant>,
     /// Glass under other windows (declared before `gfx`: they are dropped first).
     backings: Vec<GlassBacking>,
     backing_timer: usize,
@@ -266,57 +272,76 @@ struct App {
     pending_power: Vec<(isize, Vec<String>)>,
     /// Questions asked with `ask` that wait for an answer: the alert's window and what to do with it.
     pending_questions: Vec<(isize, Answer)>,
-    /// A fullscreen program found by looking (not told by the shell): when we last looked, and whether we hid for it.
+    /// Last check of per-display fullscreen windows and work areas.
     fullscreen_check: Instant,
-    fullscreen_polled: bool,
     /// Maximized windows fitted again because they reached under a strip: (window, what was tried last, when).
     refitted: Vec<(isize, Fix, Instant)>,
-    /// Windows that sat with their title bar under the menu bar when Macify started have been moved down.
-    placed: bool,
     last_volume: Option<(f32, bool)>,
     switcher_timer: usize,
     cycle: Option<(Vec<isize>, usize)>,
     clock: Instant,
     /// Mission Control while it is open; tiling while a window is being dragged; hot corners.
-    mission: Option<Mission>,
+    missions: Vec<Mission>,
     tile_window: Option<HWND>,
-    tile_zone: Option<Zone>,
+    tile_zone: Option<SRect>,
     tile_preview: Option<Preview>,
     tile_timer: usize,
     corners: HotCorners,
     corner_timer: usize,
     gfx: Gfx,
     wins: Vec<Win>,
-    area: RECT,
     shellhook: u32,
     restarted: u32,
-    fullscreen: bool,
 }
 
 thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
 
 impl Drop for App {
     fn drop(&mut self) {
-        let mut bar = RECT::default();
-        let _ = unsafe { GetWindowRect(self.bar.hwnd, &mut bar) };
-        let freed = RECT { top: self.area.top - (bar.bottom - bar.top), bottom: self.area.bottom + self.dock.reserved(), ..self.area };
-        self.fit(freed);
+        for timer in [&mut self.corner_timer, &mut self.backing_timer, &mut self.switcher_timer, &mut self.tile_timer] {
+            Self::sync_timer(true, timer);
+        }
+        for display in &mut self.displays {
+            let screen = display.monitor.rect;
+            if display.covered {
+                shell::pause_keeping_on(screen, false);
+            }
+            let area = display.monitor.work;
+            let bottom = if self.dock.screen() == screen { self.dock.reserved() } else { 0 };
+            let freed = RECT {
+                top: (area.top - shell::taken_top_on(screen)).max(screen.top),
+                bottom: (area.bottom + bottom).min(screen.bottom),
+                ..area
+            };
+            if area != freed && shell::work_area_on(screen).is_some() { Self::fit(&self.wins, area, freed); }
+        }
     }
 }
 
 impl App {
-    fn new() -> Result<Self> {
-        let area = shell::work_area();
+    fn new(previous_dock: Option<Monitor>) -> Result<Self> {
+        let monitors = monitors::list();
+        let Some(&primary) = monitors.first().filter(|m| m.primary) else {
+            return Err(Error::new(windows::Win32::Foundation::E_FAIL, "No display available"));
+        };
         let gfx = Gfx::new()?;
-        let dock = Dock::new(&gfx)?;
+        let home = previous_dock.and_then(|old| monitors.iter().find(|m| m.handle == old.handle)
+            .or_else(|| monitors.iter().find(|m| m.rect == old.rect))).copied().unwrap_or(primary);
+        let dock = Dock::on_monitor(&gfx, home)?;
+        let displays = monitors.iter().map(|&monitor| {
+            let bar = Bar::on_monitor(&gfx, monitor)?;
+            Ok(Display { monitor, bar, covered: false, placed: false })
+        }).collect::<Result<Vec<_>>>()?;
         let mut app = Self {
             popup: None,
             control: None,
-            capture: Some(Capture::new(&gfx, dock.hwnd, WM_FRAME)?),
+            capture: None,
             genie: Genie::new(&gfx)?,
-            area,
             dock,
-            bar: Bar::new(&gfx)?,
+            displays,
+            menu_display: 0,
+            dock_edge: DockEdge::default(),
+            rebuild_at: None,
             backings: Vec::new(),
             backing_timer: 0,
             switcher: Switcher::new(settings::get().switcher.hud_delay_ms as u64),
@@ -332,14 +357,12 @@ impl App {
             pending_power: Vec::new(),
             pending_questions: Vec::new(),
             fullscreen_check: Instant::now(),
-            fullscreen_polled: false,
             refitted: Vec::new(),
-            placed: false,
             last_volume: None,
             switcher_timer: 0,
             cycle: None,
             clock: Instant::now(),
-            mission: None,
+            missions: Vec::new(),
             tile_window: None,
             tile_zone: None,
             tile_preview: None,
@@ -350,18 +373,13 @@ impl App {
             wins: Vec::new(),
             shellhook: unsafe { RegisterWindowMessageW(w!("SHELLHOOK")) },
             restarted: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
-            fullscreen: false,
         };
-        if busy() {
-            app.fullscreen = true;
-            app.set_visible(false)?;
-        }
         app.sync_corner_timer();
         app.refresh()?;
-        if app.fullscreen && !busy() {
-            app.fullscreen = false;
-            app.set_visible(true)?;
+        if app.displays[0].bar.target_window().is_invalid() {
+            app.refresh_bars()?;
         }
+        app.update_screens(true)?;
         Ok(app)
     }
 
@@ -377,8 +395,14 @@ impl App {
             let name = self.dock.name(&app).map_or_else(|| apps::name(&app), String::from);
             self.mru.touch_app(&apps::key(&app));
             self.mru.touch_window(front.0 as isize);
-            self.bar.focus(&self.gfx, front, app, name)?;
-            if !self.fullscreen && !apps::is_macify_process(owner) && self.wins.iter().any(|win| win.hwnd == front) {
+            let active = monitors::for_window(front);
+            for display in &mut self.displays {
+                if self.popup.is_none() && self.control.is_none() && let Some(active) = active {
+                    display.bar.set_active(&self.gfx, active.handle == display.monitor.handle)?;
+                }
+                display.bar.focus(&self.gfx, front, app.clone(), name.clone())?;
+            }
+            if !apps::is_macify_process(owner) && self.wins.iter().any(|win| win.hwnd == front) {
                 keep_below_bar(front);
             }
         }
@@ -390,29 +414,31 @@ impl App {
     }
 
     fn refit(&mut self) {
-        let area = shell::work_area();
-        if area != self.area {
-            self.fit(area);
+        for display in &mut self.displays {
+            let m = &mut display.monitor;
+            if !display.covered && let Some(area) = shell::work_area_on(m.rect) && area != m.work {
+                Self::fit(&self.wins, m.work, area);
+                m.work = area;
+            }
         }
     }
 
-    fn fit(&mut self, area: RECT) {
-        for win in &self.wins {
+    fn fit(wins: &[Win], previous: RECT, area: RECT) {
+        for win in wins {
             unsafe {
                 let mut frame = RECT::default();
                 let style = WINDOW_STYLE(GetWindowLongW(win.hwnd, GWL_STYLE) as u32);
                 if GetWindowRect(win.hwnd, &mut frame).is_ok()
-                    && frame == self.area
+                    && frame == previous
                     && !IsZoomed(win.hwnd).as_bool()
                     && style.contains(WS_SYSMENU)
                     && shell::class(win.hwnd).starts_with("Qt")
                 {
-                    let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+                    let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
                     let _ = SetWindowPos(win.hwnd, None, area.left, area.top, area.right - area.left, area.bottom - area.top, flags);
                 }
             }
         }
-        self.area = area;
     }
 
     fn open(&mut self, menu: Menu, target: Option<HWND>) -> Result<()> {
@@ -433,7 +459,7 @@ impl App {
     fn toggle_control(&mut self, sound: bool) -> Result<()> {
         // the Volume icon (and Control Center's output button) open the app's Sound panel: devices and app levels
         if sound && let Some(open) = SOUND_OPENER.get() {
-            let at = self.bar.anchor(true);
+            let at = self.displays[self.menu_display].bar.anchor(true);
             self.close(false)?;
             open(at.x, at.y);
             return Ok(());
@@ -441,13 +467,14 @@ impl App {
         if self.control.as_ref().is_some_and(|control| !control.is_closing() && control.sound == sound) {
             return self.close(true);
         }
-        let front = self.bar.target_window();
+        let bar = &mut self.displays[self.menu_display].bar;
+        let front = bar.target_window();
         self.popup.take();
         self.control.take();
-        let mut control = ControlCenter::new(&self.gfx, self.bar.anchor(sound), front, self.bar.volume_endpoint(), sound)?;
+        let mut control = ControlCenter::new(&self.gfx, bar.anchor(sound), front, bar.volume_endpoint(), sound)?;
         control.set_reduced_motion(settings::dock().reduced_motion);
         self.control = Some(control);
-        self.bar.opened(&self.gfx, sound)
+        bar.opened(&self.gfx, sound)
     }
 
     fn close(&mut self, restore: bool) -> Result<()> {
@@ -465,35 +492,12 @@ impl App {
                 }
                 control.dismiss(settings::dock().reduced_motion);
             }
-        self.bar.closed(&self.gfx)
+        self.displays[self.menu_display].bar.closed(&self.gfx)
     }
 
-    fn set_visible(&mut self, visible: bool) -> Result<()> {
-        if visible == self.capture.is_some() {
-            return Ok(());
-        }
-        self.capture = None;
-        // a fullscreen program owns the screen: the strips are not kept meanwhile, and are looked at again afterwards
-        shell::pause_keeping(!visible);
-        if visible {
-            self.capture = Some(Capture::new(&self.gfx, self.dock.hwnd, WM_FRAME)?);
-            self.dock.invalidate();
-        } else {
-            self.close(false)?;
-            self.popup.take();
-            self.control.take();
-        }
-        self.dock.show(visible);
-        self.bar.show(visible);
-        if !visible {
-            self.hud = None;
-            self.picker = None;
-            self.dock.hold(false);
-            self.mission = None;
-            self.tile_preview = None;
-            for backing in &mut self.backings {
-                backing.show(false);
-            }
+    fn refresh_bars(&mut self) -> Result<()> {
+        for display in &mut self.displays {
+            display.bar.refresh(&self.gfx)?;
         }
         Ok(())
     }
@@ -535,6 +539,7 @@ impl App {
         let updates = std::mem::take(&mut *REGION_UPDATES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
         for update in updates {
             let target = HWND(update.target as _);
+            if !unsafe { IsWindow(Some(target)) }.as_bool() { continue; }
             let existing = self.backings.iter().position(|backing| backing.target() == target);
             if update.regions.is_empty() {
                 if let Some(index) = existing {
@@ -569,11 +574,11 @@ impl App {
     /// open (its own slider shows it) or the Dynamic Island is on (it shows the volume itself; both at once
     /// were two indicators, one under the other).
     fn volume_changed(&mut self) {
-        if settings::island().enabled {
+        if settings::island().enabled || fullscreen_in_front() {
             self.volume_hud = None;
             return;
         }
-        let Some(endpoint) = self.bar.volume_endpoint() else { return };
+        let Some(endpoint) = self.displays[0].bar.volume_endpoint() else { return };
         let read = unsafe { endpoint.GetMasterVolumeLevelScalar().and_then(|level| endpoint.GetMute().map(|muted| (level, muted.as_bool()))) };
         let Ok((level, muted)) = read else { return };
         let before = self.last_volume.replace((level, muted));
@@ -596,15 +601,19 @@ impl App {
     /// Show what `notify` queued: new banners stack under the menu bar, at most four at a time.
     fn take_notes(&mut self) {
         use macify_notify::banner::Banner;
+        let active = monitors::active();
+        let screen = self.displays.iter().find(|d| !d.covered && d.monitor.handle == active.handle)
+            .or_else(|| self.displays.iter().find(|d| !d.covered)).map(|d| d.monitor);
         for note in macify_notify::drain() {
-            if self.banners.iter().filter(|banner| !banner.leaving()).count() >= 4
-                && let Some(oldest) = self.banners.iter_mut().find(|banner| !banner.leaving())
+            let Some(m) = screen else { continue };
+            let visible = |b: &&Banner| b.screen == m.rect && !b.leaving();
+            if self.banners.iter().filter(visible).count() >= 4
+                && let Some(oldest) = self.banners.iter_mut().find(|b| b.screen == m.rect && !b.leaving())
             {
                 oldest.dismiss();
             }
-            let icon = note.icon.clone();
-            let top =49.0 * shell::scale() + self.banners.iter().filter(|banner| !banner.leaving()).map(Banner::slot).sum::<f32>();
-            match Banner::new(&self.gfx, &note, icon.as_ref(), top) {
+            let top = m.rect.top as f32 + 44.0 * m.scale() + self.banners.iter().filter(visible).map(Banner::slot).sum::<f32>();
+            match Banner::new(&self.gfx, &note, note.icon.as_ref(), top, m) {
                 Ok(banner) => {
                     macify_notify::sound::play(macify_notify::sound::Sound::Ding);
                     self.banners.push(banner)
@@ -661,7 +670,7 @@ impl App {
 
     /// The pointer is polled for hot corners only while one is set.
     fn sync_corner_timer(&mut self) {
-        Self::sync_timer_ms(!settings::get().hot_corners.any(), &mut self.corner_timer, 60);
+        Self::sync_timer_ms(self.displays.len() == 1 && !settings::get().hot_corners.any(), &mut self.corner_timer, 60);
     }
 
     fn apply_settings(&mut self) -> Result<()> {
@@ -672,7 +681,7 @@ impl App {
         // the Finder icon may now gather File Explorer's windows (or give them back)
         self.dock.sync(&self.wins)?;
         self.dock.ensure_recents(&self.gfx)?;
-        self.bar.refresh(&self.gfx)?; // the clock format may have changed
+        self.refresh_bars()?; // the clock format may have changed
         self.sync_corner_timer();
         let switcher = settings::get().switcher;
         self.switcher.set_delay(switcher.hud_delay_ms as u64);
@@ -690,7 +699,8 @@ impl App {
 
     /// Open Mission Control (every window), or App Exposé (one app); the same call closes it.
     fn open_mission(&mut self, app: Option<&str>) {
-        if self.mission.take().is_some() {
+        if !self.missions.is_empty() {
+            self.missions.clear();
             return;
         }
         let ids: Vec<isize> = self
@@ -700,18 +710,21 @@ impl App {
             .filter(|win| !unsafe { IsIconic(win.hwnd) }.as_bool())
             .map(|win| win.hwnd.0 as isize)
             .collect();
-        let windows: Vec<MissionWindow> = self
-            .mru
-            .order_windows(&ids)
-            .into_iter()
-            .map(|window| MissionWindow { window, title: apps::title(HWND(window as _)) })
-            .collect();
-        if windows.is_empty() {
-            return;
+        let mut groups: Vec<Vec<MissionWindow>> = self.displays.iter().map(|_| Vec::new()).collect();
+        for window in self.mru.order_windows(&ids) {
+            let hwnd = HWND(window as _);
+            if let Some(m) = monitors::for_window(hwnd)
+                && let Some(index) = self.displays.iter().position(|d| d.monitor.handle == m.handle && !d.covered)
+            {
+                groups[index].push(MissionWindow { window, title: apps::title(hwnd) });
+            }
         }
-        match Mission::new(windows) {
-            Ok(mission) => self.mission = Some(mission),
-            Err(error) => log::error(format!("could not open Mission Control: {error}")),
+        for (display, windows) in self.displays.iter().zip(groups) {
+            if windows.is_empty() { continue; }
+            match Mission::on_monitor(windows, display.monitor) {
+                Ok(mission) => self.missions.push(mission),
+                Err(error) => log::error(format!("could not open Mission Control: {error}")),
+            }
         }
     }
 
@@ -727,18 +740,15 @@ impl App {
         }
     }
 
-    fn corners_tick(&mut self) {
+    fn corners_tick(&mut self, at: POINT, monitor: Monitor) {
         use windows::Win32::UI::Input::KeyboardAndMouse::{VK_D, VK_LWIN, VK_N};
         let prefs = settings::get().hot_corners;
-        if !prefs.any() || self.fullscreen {
+        if !prefs.any() {
             return;
         }
         self.corners.dwell_ms = prefs.dwell_ms as u64;
-        let mut at = windows::Win32::Foundation::POINT::default();
-        if unsafe { GetCursorPos(&mut at) }.is_err() {
-            return;
-        }
-        let screen = SRect::new(0, 0, unsafe { GetSystemMetrics(SM_CXSCREEN) }, unsafe { GetSystemMetrics(SM_CYSCREEN) });
+        let r = monitor.rect;
+        let screen = SRect::new(r.left, r.top, r.right, r.bottom);
         let now = self.clock.elapsed().as_millis() as u64;
         let Some(corner) = self.corners.update((at.x, at.y), screen, now, Self::modifier_held(prefs.modifier)) else { return };
         let action = match corner {
@@ -751,20 +761,11 @@ impl App {
             CornerAction::None => {}
             CornerAction::MissionControl => self.open_mission(None),
             CornerAction::ShowDesktop => shell::press(&[VK_LWIN, VK_D]),
-            CornerAction::NotificationCenter => shell::press(&[VK_LWIN, VK_N]),
+            CornerAction::NotificationCenter => match CENTER_OPENER.get() {
+                Some(open) => open(),
+                None => shell::press(&[VK_LWIN, VK_N]),
+            },
             CornerAction::StartMenu => shell::press(&[VK_LWIN]),
-        }
-    }
-
-    /// (whole monitor, work area) of the monitor under a point.
-    fn monitor_at(at: windows::Win32::Foundation::POINT) -> (SRect, SRect) {
-        use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
-        unsafe {
-            let monitor = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
-            let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-            let _ = GetMonitorInfoW(monitor, &mut info);
-            let rect = |r: RECT| SRect::new(r.left, r.top, r.right, r.bottom);
-            (rect(info.rcMonitor), rect(info.rcWork))
         }
     }
 
@@ -793,8 +794,9 @@ impl App {
                 Self::sync_timer(false, &mut self.tile_timer);
             }
         } else if self.tile_window == Some(window) {
-            if let Some(zone) = self.tile_zone {
-                self.apply_tile(window, zone);
+            self.tile_tick();
+            if let Some(target) = self.tile_zone {
+                self.apply_tile(window, target);
             }
             self.tile_window = None;
             self.tile_zone = None;
@@ -810,27 +812,22 @@ impl App {
         if unsafe { GetCursorPos(&mut at) }.is_err() {
             return;
         }
-        let (screen, work) = Self::monitor_at(at);
-        let dpi = shell::scale();
+        let monitor = monitors::at(at);
+        let rect = |r: RECT| SRect::new(r.left, r.top, r.right, r.bottom);
+        let dpi = monitor.scale();
         let allowed = !prefs.require_alt || Self::modifier_held(ModifierKey::Alt);
-        let zone = if allowed { geo::zone_at((at.x, at.y), screen, 6, (100.0 * dpi) as i32) } else { None };
-        if zone != self.tile_zone {
-            self.tile_zone = zone;
-            self.tile_preview = zone.and_then(|zone| {
-                let rect = geo::zone_rect(zone, work, prefs.padding as i32);
+        let zone = if allowed { geo::zone_at((at.x, at.y), rect(monitor.rect), 6, (100.0 * dpi) as i32) } else { None };
+        let target = zone.map(|z| geo::zone_rect(z, rect(monitor.work), prefs.padding as i32));
+        if target != self.tile_zone {
+            self.tile_zone = target;
+            self.tile_preview = target.and_then(|rect| {
                 Preview::new(&self.gfx, rect, dpi).map_err(|error| log::error(format!("tile preview: {error}"))).ok()
             });
         }
     }
 
-    fn apply_tile(&mut self, window: HWND, zone: Zone) {
+    fn apply_tile(&mut self, window: HWND, target: SRect) {
         use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
-        let mut at = windows::Win32::Foundation::POINT::default();
-        if unsafe { GetCursorPos(&mut at) }.is_err() {
-            return;
-        }
-        let (_, work) = Self::monitor_at(at);
-        let target = geo::zone_rect(zone, work, settings::get().tiling.padding as i32);
         unsafe {
             if IsZoomed(window).as_bool() {
                 let _ = ShowWindow(window, SW_RESTORE);
@@ -1061,21 +1058,20 @@ impl App {
     /// reaches under a strip (it was maximized while the strips were missing, e.g. before Macify started) is
     /// fitted to the work area again — not only the one in front.
     fn keep_windows_clear(&mut self) {
-        // not while the shell is still changing the work area: the windows would be resized with every round
-        if !shell::strips_settled() {
-            return;
-        }
-        if !self.placed {
-            self.placed = true;
-            for win in &self.wins {
-                keep_below_bar(win.hwnd);
-            }
-        }
+        // Skip displays where Explorer is still changing the work area.
+        let ready: Vec<_> = self.displays.iter_mut()
+            .filter(|d| !d.covered && shell::strips_settled_on(d.monitor.rect))
+            .map(|d| (d.monitor.rect, std::mem::replace(&mut d.placed, true)))
+            .collect();
+        if ready.is_empty() { return; }
         let mut seen = Vec::new();
         for win in &self.wins {
+            let Some(m) = monitors::for_window(win.hwnd) else { continue };
+            let Some(&(_, placed)) = ready.iter().find(|(r, _)| *r == m.rect) else { continue };
+            if !placed { keep_below_bar(win.hwnd); }
             let key = win.hwnd.0 as isize;
             let known = self.refitted.iter().position(|(window, _, _)| *window == key);
-            if !reaches_under_strip(win.hwnd) {
+            if !reaches_under_strip(win.hwnd, m) {
                 // fitted (or never needed it): the next loss of a strip starts afresh
                 if let Some(index) = known {
                     self.refitted.remove(index);
@@ -1085,7 +1081,7 @@ impl App {
             seen.push(key);
             let fix = next_fix(known.map(|index| (self.refitted[index].1, self.refitted[index].2.elapsed())));
             match fix {
-                Fix::Move => move_maximized(win.hwnd),
+                Fix::Move => move_maximized(win.hwnd, m.work),
                 Fix::Remaximize => remaximize(win.hwnd),
                 Fix::Wait => continue,
             }
@@ -1098,7 +1094,12 @@ impl App {
     }
 
     fn tick(&mut self, dt: f32) -> Result<bool> {
-        self.corners_tick();
+        if self.rebuild_at.is_some_and(|when| Instant::now() >= when) {
+            self.rebuild_at = None;
+            unsafe { PostMessageW(None, WM_REBUILD, WPARAM(0), LPARAM(0))? };
+            return Ok(false);
+        }
+        self.pointer_tick()?;
         if self.tile_window.is_some() {
             self.tile_tick();
         }
@@ -1108,66 +1109,15 @@ impl App {
                 self.switcher_effects(effects)?;
             }
         }
-        if capture_mode::take_resume_request() {
-            // Restart the frame pool only after the excluded surfaces have
-            // committed, so a queued screenshot frame cannot feed back into glass.
-            if self.fullscreen {
-                self.set_visible(false)?;
-            } else if self.capture.is_some() {
-                self.capture = None;
-                self.capture = Some(Capture::new(&self.gfx, self.dock.hwnd, WM_FRAME)?);
-            }
-            self.dock.invalidate();
-            if let Some(popup) = &mut self.popup {
-                popup.invalidate();
-            }
-            if let Some(control) = &mut self.control {
-                control.invalidate();
-            }
-        }
-        // A game (Fortnite and others) may not tell the shell that it is fullscreen: look twice a second,
-        // hide the dock and bar while one is in front and bring them back when it is gone.
-        if self.fullscreen_check.elapsed().as_millis() >= 500 {
+        let resume = capture_mode::take_resume_request();
+        if resume || self.fullscreen_check.elapsed().as_millis() >= 500 {
             self.fullscreen_check = Instant::now();
-            // The bar and the dock must keep their strips of the screen, or windows slide under them. One cheap
-            // look here; when a strip is lost another thread puts it back (the shell can be slow to answer).
-            if !self.fullscreen {
-                shell::check_work_area();
-                self.keep_windows_clear();
-            }
-            // Macify's own fullscreen window (Mission Control) is no game: the shell reports it as one too
-            let covering = !own_window_in_front() && (busy() || foreground_covers_monitor());
-            if covering && !self.fullscreen && !capture_mode::is_active() {
-                self.fullscreen = true;
-                self.fullscreen_polled = true;
-                announce_fullscreen(true);
-                log::info(format!("dock and bar hidden: a fullscreen program is in front (notification state busy: {})", busy()));
-                self.set_visible(false)?;
-            } else if !covering && self.fullscreen_polled {
-                self.fullscreen_polled = false;
-                announce_fullscreen(false);
-                if self.fullscreen {
-                    self.fullscreen = false;
-                    log::info("dock and bar back: no fullscreen program any more".to_string());
-                    self.set_visible(true)?;
-                }
-            } else if !covering && !self.fullscreen && !capture_mode::is_active() {
-                // Whatever hid the dock (a screenshot tool, the shell's own fullscreen notice) is over, and the
-                // dock is still not there: bring everything back instead of leaving the user without a dock.
-                if self.capture.is_none() {
-                    log::warn("no desktop capture while nothing is fullscreen; starting it again".to_string());
-                    self.set_visible(true)?;
-                }
-                if self.dock.is_hidden() {
-                    log::warn("the dock was hidden while nothing is fullscreen; showing it".to_string());
-                    self.dock.show(true);
-                }
-                if !unsafe { IsWindowVisible(self.bar.hwnd) }.as_bool() {
-                    log::warn("the menu bar was hidden while nothing is fullscreen; showing it".to_string());
-                    self.bar.show(true);
-                }
-            }
+            self.update_screens(resume)?;
+            self.refit();
+            shell::check_work_area();
+            self.keep_windows_clear();
         }
+        let dock_covered = self.dock_covered();
         let flying = self.genie.tick(&self.gfx)?;
         // a screenshot-mode hide that got no frame must not leave Macify hidden from the screenshot
         capture_mode::settle_clean();
@@ -1224,7 +1174,7 @@ impl App {
             if let Some(preview) = &mut self.tile_preview {
                 preview.frame(&dirty, &own);
             }
-            self.dock.frame(&self.gfx, capture, &dirty, &own)?;
+            if !dock_covered { self.dock.frame(&self.gfx, capture, &dirty, &own)?; }
             if let Some(popup) = &mut self.popup {
                 popup.frame(&dirty, &own);
             }
@@ -1260,14 +1210,14 @@ impl App {
             self.picker = None;
         }
         if self.last_volume.is_none()
-            && let Some(endpoint) = self.bar.volume_endpoint()
+            && let Some(endpoint) = self.displays[0].bar.volume_endpoint()
         {
             // remember the volume the session starts with
             self.last_volume = unsafe { endpoint.GetMasterVolumeLevelScalar().and_then(|level| endpoint.GetMute().map(|muted| (level, muted.as_bool()))).ok() };
         }
         // Message boxes of other programs: look for new ones a few times a second, show ours instead,
         // and close ours when the program closes its own.
-        if self.dialog_scan.elapsed().as_millis() >= 300 && !self.fullscreen {
+        if self.dialog_scan.elapsed().as_millis() >= 300 && !fullscreen_in_front() {
             self.dialog_scan = Instant::now();
             self.dialog_seen.retain(|&hwnd| macify_notify::dialog::exists(HWND(hwnd as _)));
             let seen = &self.dialog_seen;
@@ -1315,11 +1265,12 @@ impl App {
             }
         }
         if !self.banners.is_empty() {
-            let mut top = 44.0 * shell::scale();
-            for banner in &mut self.banners {
-                backing_drew |= banner.tick(gfx, capture, dt, top)?;
-                if !banner.leaving() {
-                    top += banner.slot();
+            for display in &self.displays {
+                let m = display.monitor;
+                let mut top = m.rect.top as f32 + 44.0 * m.scale();
+                for banner in self.banners.iter_mut().filter(|b| b.screen == m.rect) {
+                    backing_drew |= banner.tick(gfx, capture, dt, top)?;
+                    if !banner.leaving() { top += banner.slot(); }
                 }
             }
             let before = self.banners.len();
@@ -1345,7 +1296,7 @@ impl App {
         if self.control.as_ref().is_some_and(ControlCenter::finished) {
             self.control.take();
         }
-        let dock_moving = self.dock.tick(&self.gfx, capture, dt)? || flying;
+        let dock_moving = (!dock_covered && self.dock.tick(&self.gfx, capture, dt)?) || flying;
         let moving = popup_moving || control_moving || dock_moving || backing_drew;
         if gfx::presented() {
             if unsafe { DwmFlush() }.is_err() {
@@ -1358,6 +1309,7 @@ impl App {
     }
 
     fn message(&mut self, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Result<Reply> {
+        let bar_index = self.displays.iter().position(|d| d.bar.hwnd == hwnd);
         let menu = self.popup.as_ref().map(|popup| popup.hwnd);
         let panel = self.control.as_ref().map(|control| control.hwnd);
         let menu_open = self.popup.as_ref().is_some_and(|popup| !popup.is_closing())
@@ -1365,7 +1317,7 @@ impl App {
         // Windows changed the theme, transparency effects or high contrast: re-read them first.
         // (The bar still receives the message below.)
         if matches!(msg, WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED)
-            && hwnd == self.bar.hwnd
+            && bar_index == Some(0)
             && !(msg == WM_SETTINGCHANGE && wparam.0 as u32 == SPI_SETWORKAREA.0)
         {
             look::refresh_system();
@@ -1377,7 +1329,7 @@ impl App {
                     HSHELL_GETMINRECT => {}
                     HSHELL_FLASH => self.dock.attention(HWND(lparam.0 as _)),
                     HSHELL_REDRAW if self.wins.iter().any(|win| win.hwnd.0 as isize == lparam.0) => {}
-                    HSHELL_LANGUAGE => self.bar.refresh(&self.gfx)?,
+                    HSHELL_LANGUAGE => self.refresh_bars()?,
                     _ => self.refresh()?,
                 }
                 Reply::Done(0)
@@ -1387,23 +1339,15 @@ impl App {
                 if msg == self.restarted {
                     shell::show_taskbar(false);
                 }
-                if hwnd == self.bar.hwnd {
-                    unsafe { PostMessageW(None, WM_REBUILD, WPARAM(0), LPARAM(0))? };
+                if bar_index == Some(0) || (msg == WM_DPICHANGED && bar_index.is_some()) {
+                    // One hot-plug can send several size/DPI messages. Wait out the burst.
+                    self.rebuild_at = Some(Instant::now() + Duration::from_millis(160));
                 }
                 Reply::Done(0)
             }
-            // Mission Control is a fullscreen window in front, and the shell tells the appbars so: hiding everything
-            // for it closed Mission Control again a moment after it opened. Macify's own windows do not count.
-            WM_APPBAR if wparam.0 as u32 == ABN_FULLSCREENAPP && lparam.0 != 0 && (self.mission.is_some() || own_window_in_front()) => Reply::Done(0),
             WM_APPBAR if wparam.0 as u32 == ABN_FULLSCREENAPP => {
-                let visible = lparam.0 == 0;
-                self.fullscreen = !visible;
-                announce_fullscreen(!visible);
-                // A snipping overlay can be fullscreen too. Keep the dock in
-                // the screenshot, then reconcile the last shell state on resume.
-                if visible || !capture_mode::is_active() {
-                    self.set_visible(visible)?;
-                }
+                // Explorer broadcasts the same notification to every appbar.
+                self.fullscreen_check = Instant::now() - Duration::from_secs(1);
                 Reply::Done(0)
             }
             WM_FRAME => Reply::Done(0),
@@ -1411,14 +1355,10 @@ impl App {
                 self.genie.event(&self.gfx, self.capture.as_ref(), &self.dock, HWND(wparam.0 as _), lparam.0 as u32)?;
                 Reply::Done(0)
             }
-            WM_SETTINGCHANGE if hwnd == self.bar.hwnd && wparam.0 as u32 == SPI_SETWORKAREA.0 => {
+            WM_SETTINGCHANGE if bar_index == Some(0) && wparam.0 as u32 == SPI_SETWORKAREA.0 => {
                 self.refit();
                 shell::check_work_area();
-                if !self.fullscreen {
-                    // the strips are back (Macify just started, Explorer reset them, a game left): windows that were
-                    // maximized meanwhile end at the bar and the dock again
-                    self.keep_windows_clear();
-                }
+                self.keep_windows_clear();
                 Reply::Done(0)
             }
             WM_TIMER if hwnd == self.dock.hwnd && wparam.0 == dock::AUTOHIDE_TIMER => {
@@ -1431,7 +1371,7 @@ impl App {
             }
             WM_TIMER if hwnd == self.dock.hwnd && wparam.0 == dock::PEEK_TIMER => {
                 self.dock.peek_fired();
-                if !menu_open && self.hud.is_none() && self.mission.is_none()
+                if !menu_open && !self.dock_covered() && self.hud.is_none() && self.missions.is_empty()
                     && let Some(peek) = self.dock.peek_target()
                 {
                     self.open_picker(peek);
@@ -1461,11 +1401,11 @@ impl App {
                 Some(reply) => reply?,
                 None => Reply::Pass,
             },
-            _ if self.mission.as_ref().is_some_and(|mission| mission.hwnd == hwnd) => {
-                let reply = self.mission.as_mut().map_or(Reply::Pass, |mission| mission.message(msg, wparam, lparam));
-                let outcome = self.mission.as_mut().and_then(|mission| mission.take_outcome());
-                if let Some(outcome) = outcome {
-                    self.mission = None;
+            _ if self.missions.iter().any(|mission| mission.hwnd == hwnd) => {
+                let mission = self.missions.iter_mut().find(|mission| mission.hwnd == hwnd).unwrap();
+                let reply = mission.message(msg, wparam, lparam);
+                if let Some(outcome) = mission.take_outcome() {
+                    self.missions.clear();
                     if let Outcome::Pick(window) = outcome {
                         self.run(Action::Activate(HWND(window as _)))?;
                     }
@@ -1512,14 +1452,26 @@ impl App {
             }
             // Keep bar clicks/hover available while a menu is open, so adjacent
             // menus switch and clicking the active menu toggles it closed.
-            _ if hwnd == self.bar.hwnd => {
-                if msg == WM_STATUS || msg == WM_POWERBROADCAST {
+            _ if bar_index.is_some() => {
+                let index = bar_index.unwrap();
+                if index == 0 && matches!(msg, WM_STATUS | WM_POWERBROADCAST) {
                     self.volume_changed();
                     if let Some(control) = &mut self.control {
                         control.status_changed();
                     }
                 }
-                self.bar.message(&self.gfx, &self.wins, msg, wparam, lparam)?
+                if index == 0 && matches!(msg, WM_STATUS | WM_TRAY) {
+                    for other in &mut self.displays[1..] {
+                        other.bar.refresh(&self.gfx)?;
+                    }
+                }
+                if index != self.menu_display && matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
+                    self.close(false)?;
+                    self.popup.take();
+                    self.control.take();
+                    self.menu_display = index;
+                }
+                self.displays[index].bar.message(&self.gfx, &self.wins, msg, wparam, lparam)?
             }
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN if menu_open => {
                 self.close(true)?;
@@ -1548,7 +1500,10 @@ impl App {
                 self.run(action)?;
             }
             Reply::Menu(menu) => {
-                let target = (hwnd == self.bar.hwnd).then(|| self.bar.target_window());
+                if hwnd == self.dock.hwnd && let Some(index) = self.displays.iter().position(|d| d.monitor.rect == self.dock.screen()) {
+                    self.menu_display = index;
+                }
+                let target = bar_index.map(|index| self.displays[index].bar.target_window());
                 self.open(menu, target)?;
             }
             Reply::Dismiss(restore) => self.close(restore)?,
@@ -1561,7 +1516,7 @@ impl App {
         unsafe {
             match action {
                 Action::Activate(hwnd) => {
-                    if !IsIconic(hwnd).as_bool() || !self.genie.open(&self.dock, hwnd) {
+                    if !IsIconic(hwnd).as_bool() || self.dock_covered() || !self.genie.open(&self.dock, hwnd) {
                         apps::activate(hwnd);
                     }
                 }
@@ -1581,7 +1536,7 @@ impl App {
                 Action::EndTask(wins) => apps::end_task(&wins),
                 Action::Minimize(wins) => {
                     for hwnd in wins {
-                        if self.capture.is_none() || !self.genie.minimize(&self.dock, hwnd)? {
+                        if self.capture.is_none() || self.dock_covered() || !self.genie.minimize(&self.gfx, &self.dock, hwnd)? {
                             apps::minimize(hwnd);
                         }
                     }
@@ -1669,10 +1624,10 @@ impl App {
                     } else {
                         notify("", "Recording Mode off", "Macify is left out of recordings. PrtSc and Win+Shift+S still capture it.");
                     }
-                    self.bar.refresh(&self.gfx)?;
+                    self.refresh_bars()?;
                 }
-                Action::Volume(level) => self.bar.set_volume(level)?,
-                Action::Mute => self.bar.toggle_mute()?,
+                Action::Volume(level) => self.displays[0].bar.set_volume(level)?,
+                Action::Mute => self.displays[0].bar.toggle_mute()?,
                 Action::Quit => PostQuitMessage(0),
             }
         }
@@ -1714,10 +1669,10 @@ fn visible_frame(window: HWND) -> Option<RECT> {
         .map(|_| seen)
 }
 
-/// Whether a maximized window of another program on the main screen reaches above or below the work area: it was
+/// Whether a maximized window of another program on its screen reaches above or below the work area: it was
 /// sized while the bar's or the dock's strip was missing (before Macify started, or while Explorer had reset the
 /// work area), and Windows does not size maximized windows again when the area is put right.
-fn reaches_under_strip(window: HWND) -> bool {
+fn reaches_under_strip(window: HWND, monitor: Monitor) -> bool {
     unsafe {
         if !IsZoomed(window).as_bool() || IsIconic(window).as_bool() || !IsWindowVisible(window).as_bool() {
             return false;
@@ -1728,27 +1683,26 @@ fn reaches_under_strip(window: HWND) -> bool {
             return false;
         }
         let Some(seen) = visible_frame(window) else { return false };
-        let screen = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        let screen = monitor.rect;
         // a borderless window over the whole screen is a game in "windowed fullscreen", even when it is behind
         let style = GetWindowLongW(window, GWL_STYLE) as u32;
-        let covers = seen.left <= 0 && seen.top <= 0 && seen.right >= screen.0 && seen.bottom >= screen.1;
+        let covers = seen.left <= screen.left && seen.top <= screen.top && seen.right >= screen.right && seen.bottom >= screen.bottom;
         if covers && style & WS_CAPTION.0 != WS_CAPTION.0 {
             return false;
         }
-        overlaps_strip(seen, shell::work_area(), screen)
+        overlaps_strip(seen, monitor.work, screen)
     }
 }
 
-/// Whether a visible frame on the main screen reaches past the top or the bottom of the work area.
-fn overlaps_strip(seen: RECT, work: RECT, screen: (i32, i32)) -> bool {
-    let on_main_screen = seen.left < screen.0 && seen.right > 0 && seen.top < screen.1 && seen.bottom > 0 && seen.top >= -1;
-    on_main_screen && (seen.top < work.top - 1 || seen.bottom > work.bottom + 1)
+/// Whether a visible frame on its screen reaches past the top or the bottom of the work area.
+fn overlaps_strip(seen: RECT, work: RECT, screen: RECT) -> bool {
+    seen.left < screen.right && seen.right > screen.left && seen.top < screen.bottom && seen.bottom > screen.top
+        && seen.top >= screen.top - 1 && (seen.top < work.top - 1 || seen.bottom > work.bottom + 1)
 }
 
 /// Fit a maximized window onto the work area, keeping it maximized, without waiting for it to answer.
-fn move_maximized(window: HWND) {
+fn move_maximized(window: HWND, work: RECT) {
     let Some(seen) = visible_frame(window) else { return };
-    let work = shell::work_area();
     let rect = |r: RECT| SRect::new(r.left, r.top, r.right, r.bottom);
     unsafe {
         let mut outer = RECT::default();
@@ -1772,7 +1726,7 @@ fn remaximize(window: HWND) {
 
 /// A window that opens, or comes to the front, with its title bar under the menu bar cannot be grabbed (apps
 /// that remember a position from before). It is moved down until its top edge is at the bar's bottom edge.
-/// Only ordinary framed windows that sit in the bar's strip on the main screen are touched, and the move is
+/// Only ordinary framed windows that sit in the bar's strip on its screen are touched, and the move is
 /// asked for without waiting: a window that does not answer must not hold up the frame loop.
 fn keep_below_bar(window: HWND) {
     unsafe {
@@ -1784,8 +1738,9 @@ fn keep_below_bar(window: HWND) {
         if GetWindowRect(window, &mut frame).is_err() {
             return;
         }
-        let top = shell::taken_top().max(shell::work_area().top);
-        let screen = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        let Some(monitor) = monitors::for_window(window) else { return };
+        let top = (monitor.rect.top + shell::taken_top_on(monitor.rect)).max(monitor.work.top);
+        let screen = monitor.rect;
         if under_bar(frame, top, screen) {
             let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
             let _ = SetWindowPos(window, None, frame.left, top, 0, 0, flags);
@@ -1793,13 +1748,12 @@ fn keep_below_bar(window: HWND) {
     }
 }
 
-/// Whether a window's top edge is in the bar's strip (`top` pixels) of the main screen. A window above the
+/// Whether a window's top edge is in the bar's strip (`top` pixels) of its screen. A window above the
 /// screen (on a monitor over this one, or pushed up on purpose) is left where it is.
-fn under_bar(frame: RECT, top: i32, screen: (i32, i32)) -> bool {
-    frame.top >= 0 && frame.top < top && frame.left < screen.0 && frame.right > 0 && frame.bottom <= screen.1
+fn under_bar(frame: RECT, top: i32, screen: RECT) -> bool {
+    frame.top >= screen.top && frame.top < top && frame.left < screen.right && frame.right > screen.left && frame.bottom <= screen.bottom
 }
 
-/// Whether the window in front is not ours and covers its whole monitor (a fullscreen game or video).
 /// Whether the window in front is one of Macify's own (Mission Control, a menu, Spotlight...).
 fn own_window_in_front() -> bool {
     unsafe {
@@ -1807,43 +1761,6 @@ fn own_window_in_front() -> bool {
         let mut pid = 0;
         GetWindowThreadProcessId(front, Some(&mut pid));
         !front.0.is_null() && apps::is_macify_process(pid)
-    }
-}
-
-fn foreground_covers_monitor() -> bool {
-    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
-    unsafe {
-        let front = GetForegroundWindow();
-        if front.0.is_null() || !IsWindowVisible(front).as_bool() {
-            return false;
-        }
-        let mut pid = 0;
-        GetWindowThreadProcessId(front, Some(&mut pid));
-        if apps::is_macify_process(pid) {
-            return false;
-        }
-        let mut class = [0u16; 64];
-        let len = GetClassNameW(front, &mut class).max(0) as usize;
-        if matches!(String::from_utf16_lossy(&class[..len]).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
-            return false;
-        }
-        // an ordinary window is not a game: it has a title bar and a frame, and a maximized one only reaches
-        // past the work area by its border. A borderless window that covers the whole monitor is one, even when
-        // the game has maximized it (Fortnite's windowed fullscreen).
-        let style = GetWindowLongW(front, GWL_STYLE) as u32;
-        if style & WS_CAPTION.0 == WS_CAPTION.0 {
-            return false;
-        }
-        let mut area = RECT::default();
-        if GetWindowRect(front, &mut area).is_err() {
-            return false;
-        }
-        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        if !GetMonitorInfoW(MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
-            return false;
-        }
-        let m = info.rcMonitor;
-        area.left <= m.left && area.top <= m.top && area.right >= m.right && area.bottom >= m.bottom
     }
 }
 
@@ -2000,7 +1917,7 @@ fn run(started: &mpsc::Sender<std::result::Result<u32, String>>) -> Result<bool>
                 if monitor.hdr { ", HDR (the glass samples the SDR desktop Windows composes)" } else { "" },
             ));
         }
-        APP.set(Some(App::new()?));
+        APP.set(Some(App::new(None)?));
         tray::announce();
 
         let this_thread = GetCurrentThreadId();
@@ -2049,9 +1966,28 @@ fn run(started: &mpsc::Sender<std::result::Result<u32, String>>) -> Result<bool>
                     WM_QUIT => break 'pump,
                     WM_REBUILD if msg.hwnd.is_invalid() => {
                         capture_mode::cancel_for_rebuild();
-                        APP.take();
+                        let previous = APP.take().and_then(|app| {
+                            let mut queued = REGION_UPDATES.lock().unwrap_or_else(PoisonError::into_inner);
+                            // Put earlier requests before any pending moves or dismissals.
+                            queued.splice(..0, app.backings.iter().map(|backing| {
+                                let (scale, regions) = backing.regions();
+                                RegionUpdate { target: backing.target().0 as isize, scale, regions: regions.to_vec() }
+                            }));
+                            app.displays.iter().find(|d| d.monitor.rect == app.dock.screen()).map(|d| d.monitor)
+                        });
                         look::refresh_system();
-                        APP.set(Some(App::new()?));
+                        shell::show_taskbar(false);
+                        // A GPU or monitor can take a moment to come back after waking or unplugging.
+                        let mut attempt = App::new(previous);
+                        for pause in [200, 400, 800] {
+                            let Err(error) = &attempt else { break };
+                            log::warn(format!("display not ready, retrying in {pause} ms: {error}"));
+                            thread::sleep(Duration::from_millis(pause));
+                            attempt = App::new(previous);
+                        }
+                        let mut app = attempt?;
+                        app.apply_regions();
+                        APP.set(Some(app));
                     }
                     WM_SWITCHER if msg.hwnd.is_invalid() => {
                         if let Some(signal) = hook::decode(msg.wParam, msg.lParam) {
@@ -2149,7 +2085,7 @@ mod tests {
 
     #[test]
     fn a_window_in_the_bars_strip_is_moved_and_others_are_not() {
-        let screen = (1920, 1080);
+        let screen = at(0, 0, 1920, 1080);
         assert!(under_bar(at(100, 0, 900, 600), 28, screen), "title bar under the bar");
         assert!(under_bar(at(100, 27, 900, 600), 28, screen));
         assert!(!under_bar(at(100, 28, 900, 600), 28, screen), "already below the bar");
@@ -2160,7 +2096,7 @@ mod tests {
 
     #[test]
     fn a_maximized_window_reaching_under_a_strip_is_noticed() {
-        let screen = (1280, 1024);
+        let screen = at(0, 0, 1280, 1024);
         let work = at(0, 37, 1280, 926);
         assert!(overlaps_strip(at(0, 0, 1280, 1024), work, screen), "maximized before the strips were there");
         assert!(overlaps_strip(at(0, 37, 1280, 1024), work, screen), "under the dock only");
@@ -2168,6 +2104,16 @@ mod tests {
         assert!(!overlaps_strip(at(0, 38, 1280, 925), work, screen), "a pixel off is no overlap");
         assert!(!overlaps_strip(at(1280, 0, 2560, 1024), work, screen), "on the monitor to the right");
         assert!(!overlaps_strip(at(0, -1024, 1280, 0), work, screen), "on the monitor above");
+    }
+
+    #[test]
+    fn a_monitor_above_and_left_keeps_its_own_strips() {
+        let screen = at(-1600, -400, 0, 500);
+        let work = at(-1600, -350, 0, 390);
+        assert!(under_bar(at(-1500, -390, -800, 100), work.top, screen));
+        assert!(!under_bar(at(0, 0, 800, 200), work.top, screen));
+        assert!(overlaps_strip(screen, work, screen));
+        assert!(!overlaps_strip(work, work, screen));
     }
 
     #[test]

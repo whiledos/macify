@@ -219,6 +219,8 @@ pub struct ControlCenter {
     pub hwnd: HWND,
     pub area: RECT,
     pub front: HWND,
+    /// The display whose brightness slider was opened.
+    monitor: isize,
     canvas: Canvas,
     lens: Lens,
     panel: Vector2,
@@ -266,8 +268,8 @@ pub struct ControlCenter {
     /// The sliders as drawn: they follow the real values smoothly.
     shown: f32,
     bright_shown: f32,
-    /// The brightness while it is being dragged (the monitor answers slowly).
-    bright_want: Option<f32>,
+    /// Pending slider value and when it was requested. DDC/CI can lag behind gestures.
+    bright_want: Option<(f32, std::time::Instant)>,
     /// Seconds since the panel opened (the pieces come in row by row).
     age: f32,
     /// Wi-Fi, Bluetooth and screenshot mode as drawn: their blue fades in and out instead of switching.
@@ -305,27 +307,26 @@ fn fitted_text(gfx: &Gfx, text: &str, width: f32, size: f32, weight: i32) -> Res
     gfx.layout("…", TEXT_FONT, weight, size)
 }
 
+fn panel_scale(screen: RECT, top: i32, dpi: f32, tall_pts: f32) -> f32 {
+    dpi.min((screen.right - screen.left - 16) as f32 / WIDTH)
+        .min((screen.bottom - top - 8) as f32 / tall_pts)
+        .max(0.5)
+}
+
 impl ControlCenter {
     pub fn new(gfx: &Gfx, at: POINT, front: HWND, endpoint: Option<IAudioEndpointVolume>, sound: bool) -> Result<Self> {
-        let dpi = shell::scale();
-        let (width, height) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+        let display = macify_glass::monitors::at(at);
+        let monitor = display.handle.0 as isize;
         // The Volume icon opens just the Sound piece; the Control Center icon opens everything.
         let (tall_pts, dy) = if sound { (SOUND_PANEL, 12.0 - SOUND_TOP) } else { (HEIGHT, 0.0) };
         // Fit the entire panel even on a compact display with high text scaling.
-        let s = dpi.min((width as f32 - 16.0) / WIDTH)
-            .min(((height - at.y - 8).max(1) as f32) / tall_pts).max(0.5);
+        let s = panel_scale(display.rect, at.y, display.scale(), tall_pts);
         let wide = (WIDTH * s).ceil() as i32;
         let tall = (tall_pts * s).ceil() as i32;
-        let left = (at.x - wide).clamp(4, (width - wide - 4).max(4));
-        let top = at.y.clamp(4, (height - tall - 4).max(4));
-        let margin = (MARGIN * s).ceil() as i32;
-        let area = RECT {
-            left: (left - margin).max(0),
-            top: (top - margin).max(0),
-            right: (left + wide + margin).min(width),
-            bottom: (top + tall + margin).min(height),
-        };
-        let panel = Vector2::new((left - area.left) as f32, (top - area.top) as f32);
+        let (pos, area) = crate::panel_bounds(
+            display.rect, POINT { x: at.x - wide, y: at.y }, wide, tall, (MARGIN * s).ceil() as i32,
+        );
+        let panel = Vector2::new((pos.x - area.left) as f32, (pos.y - area.top) as f32);
         let origin = Vector2::new(
             ((at.x - area.left) as f32).clamp(panel.X, panel.X + wide as f32), panel.Y,
         );
@@ -358,12 +359,12 @@ impl ControlCenter {
         let lens = Lens::new(gfx, &canvas)?;
         canvas.set_presentation(gfx, 0.92, Vector2::new(0.0, 0.0), origin, 0.0)?;
         let mut center = Self {
-            sound, hwnd, area, front, canvas, lens, panel, origin, dpi: s,
+            sound, hwnd, area, front, monitor, canvas, lens, panel, origin, dpi: s,
             dark: look::current().dark, glyphs, titles, endpoint,
             volume: -1.0, muted: false,
             network_name, connected, wireless,
             capture_active: macify_glass::capture_mode::recording(),
-            snap: sys::snapshot(),
+            snap: sys::snapshot(monitor),
             net_text,
             bluetooth_text: gfx.layout("", TEXT_FONT, 400, 11.0 * s)?,
             media_title: gfx.layout("", TEXT_FONT, 650, 13.0 * s)?,
@@ -474,7 +475,15 @@ impl ControlCenter {
             }
         }
         // the radios, the music and the brightness, as the worker thread last read them
-        let snap = sys::snapshot();
+        let snap = sys::snapshot(self.monitor);
+        if let Some((want, sent)) = self.bright_want
+            && self.drag != Some(Hit::Brightness)
+            && (snap.brightness.is_none_or(|level| (level - want).abs() <= 0.005)
+                || sent.elapsed() >= std::time::Duration::from_secs(2))
+        {
+            // A wheel or keyboard adjustment has no mouse-up to clear it.
+            self.bright_want = None;
+        }
         if snap != self.snap || self.state_dirty {
             let s = self.dpi;
             if snap.bluetooth != self.snap.bluetooth || self.state_dirty {
@@ -598,7 +607,7 @@ impl ControlCenter {
             self.shown += diff * k;
             moving = true;
         }
-        let want = self.bright_want.or(self.snap.brightness).unwrap_or(self.bright_shown);
+        let want = self.bright_want.map(|(value, _)| value).or(self.snap.brightness).unwrap_or(self.bright_shown);
         let diff = want - self.bright_shown;
         if self.drag == Some(Hit::Brightness) || self.reduced_motion || diff.abs() <= 0.002 {
             if diff != 0.0 {
@@ -877,8 +886,8 @@ impl ControlCenter {
 
     fn set_brightness(&mut self, value: f32) {
         let value = value.clamp(0.0, 1.0);
-        self.bright_want = Some(value);
-        sys::command(sys::Command::Brightness(value));
+        self.bright_want = Some((value, std::time::Instant::now()));
+        sys::command(sys::Command::Brightness(self.monitor, value));
         self.stale = true;
     }
 
@@ -1052,7 +1061,6 @@ impl ControlCenter {
                 }
                 if let Some(hit) = dragging {
                     self.drag_to(hit, x);
-                    self.bright_want = None;
                     Reply::Done(0)
                 } else if let Some(hit) = pressed.filter(|&hit| self.hit(x, y) == Some(hit)) {
                     self.activate(hit)
@@ -1075,7 +1083,7 @@ impl ControlCenter {
                 if self.endpoint.is_some() && (sound_piece[0]..sound_piece[2]).contains(&x) && (sound_piece[1]..sound_piece[3]).contains(&y) {
                     self.set_volume(self.volume + delta * 0.03);
                 } else if !self.sound && self.snap.brightness.is_some() && (display_piece[0]..display_piece[2]).contains(&x) && (display_piece[1]..display_piece[3]).contains(&y) {
-                    self.set_brightness(self.bright_want.unwrap_or(self.bright_shown) + delta * 0.05);
+                    self.set_brightness(self.bright_want.map_or(self.bright_shown, |(value, _)| value) + delta * 0.05);
                 }
                 Reply::Done(0)
             }
@@ -1091,7 +1099,8 @@ impl ControlCenter {
                     Reply::Done(0)
                 }
                 key @ (VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) if self.hot == Some(Hit::Brightness) => {
-                    self.set_brightness(self.bright_want.unwrap_or(self.bright_shown) + if matches!(key, VK_RIGHT | VK_UP) { 0.05 } else { -0.05 });
+                    let value = self.bright_want.map_or(self.bright_shown, |(value, _)| value);
+                    self.set_brightness(value + if matches!(key, VK_RIGHT | VK_UP) { 0.05 } else { -0.05 });
                     Reply::Done(0)
                 }
                 key @ (VK_HOME | VK_END) if self.hot == Some(Hit::Volume) => {
@@ -1118,6 +1127,23 @@ impl Drop for ControlCenter {
                 let _ = ReleaseCapture();
             }
             let _ = DestroyWindow(self.hwnd);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn control_center_fits_the_local_display_at_mixed_scales() {
+        for top in [-1080, 0, 1440] {
+            let screen = RECT { left: -1440, top, right: 0, bottom: top + 720 };
+            assert_eq!(panel_scale(screen, top + 43, 1.0, HEIGHT), 1.0);
+            assert_eq!(panel_scale(screen, top + 86, 2.0, SOUND_PANEL), 2.0);
+            let scale = panel_scale(screen, top + 86, 2.0, HEIGHT);
+            assert!((1.4..1.5).contains(&scale));
+            assert!(top + 86 + (HEIGHT * scale).ceil() as i32 <= screen.bottom - 4);
         }
     }
 }

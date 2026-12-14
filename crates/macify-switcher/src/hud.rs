@@ -89,9 +89,34 @@ pub fn most_windows(entries: &[usize], show: bool) -> usize {
     entries.iter().copied().filter(|&count| count >= 2).max().unwrap_or(0)
 }
 
+/// Fit the icons and the tallest possible preview together, keeping the HUD
+/// still when changing the selected application on a short or high-DPI display.
+fn fit(count: usize, most: usize, screen: RECT, mut dpi: f32, icon_scale: f32) -> (Layout, f32, RECT) {
+    let w = (screen.right - screen.left) as f32;
+    let h = (screen.bottom - screen.top) as f32;
+    loop {
+        let layout = layout(count, w, dpi * icon_scale);
+        let (strip_w, strip_h) = if most > 0 {
+            let strip = cards::strip(most, w * 0.9, dpi);
+            (strip.width, strip.height + 14.0 * dpi)
+        } else {
+            (0.0, 0.0)
+        };
+        let width = (layout.panel_w.max(strip_w) + 96.0 * dpi).ceil();
+        let height = (layout.panel_h + strip_h + 96.0 * dpi).ceil();
+        if (width <= w && height <= h) || dpi <= 0.1 {
+            let left = screen.left + ((w - width) / 2.0).round() as i32;
+            let top = screen.top + (h * 0.46 - height / 2.0).round().max(0.0) as i32;
+            return (layout, dpi, RECT { left, top, right: left + width as i32, bottom: top + height as i32 });
+        }
+        dpi *= 0.9;
+    }
+}
+
 pub struct Hud {
     pub hwnd: HWND,
     pub area: RECT,
+    screen_w: f32,
     canvas: Canvas,
     lens: Lens,
     entries: Vec<HudEntry>,
@@ -129,26 +154,15 @@ impl Hud {
     /// dock's icon bitmaps (`macify_dock::tile::BLEED`).
     pub fn new(gfx: &Gfx, entries: Vec<HudEntry>, selected: usize, icon_scale: f32, bleed: f32, reduced_motion: bool, show_windows: bool, windows_delay: Duration) -> Result<Self> {
         unsafe {
-            let dpi = macify_winshell::shell::scale();
-            let (screen_w, screen_h) = (GetSystemMetrics(SM_CXSCREEN) as f32, GetSystemMetrics(SM_CYSCREEN) as f32);
-            let layout = layout(entries.len(), screen_w, dpi * icon_scale);
-            let margin = 48.0 * dpi;
-            // room for the largest strip of window cards any app needs, so the panel never jumps while Tab moves
+            let monitor = macify_glass::monitors::active();
+            let mut screen = monitor.rect;
+            screen.top = (screen.top + macify_winshell::shell::taken_top_on(screen)).max(monitor.work.top);
+            let screen_w = monitor.width() as f32;
             let counts: Vec<usize> = entries.iter().map(|entry| entry.windows.len()).collect();
             let most = most_windows(&counts, show_windows);
-            let (strip_w, strip_h) = if most > 0 {
-                let strip = cards::strip(most, screen_w * 0.9, dpi);
-                (strip.width, strip.height + 14.0 * dpi)
-            } else {
-                (0.0, 0.0)
-            };
-            let width = (layout.panel_w.max(strip_w) + 2.0 * margin).ceil();
-            let height = (layout.panel_h + strip_h + 2.0 * margin).ceil();
-            let left = ((screen_w - width) / 2.0).round() as i32;
-            // a short screen with many apps and window cards: the panel (inside the transparent margin) stays under
-            // the menu bar instead of starting above the screen
-            let top = ((screen_h * 0.46 - height / 2.0).round() as i32).max(macify_winshell::shell::taken_top() - margin as i32);
-            let area = RECT { left, top, right: left + width as i32, bottom: top + height as i32 };
+            let (layout, dpi, area) = fit(entries.len(), most, screen, monitor.scale(), icon_scale);
+            let (width, height) = ((area.right - area.left) as f32, (area.bottom - area.top) as f32);
+            let margin = 48.0 * dpi;
             let hwnd = CreateWindowExW(
                 WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
                 macify_winshell::msg::CLASS,
@@ -173,6 +187,7 @@ impl Hud {
             let mut hud = Self {
                 hwnd,
                 area,
+                screen_w,
                 canvas,
                 lens,
                 selected: selected.min(entries.len().saturating_sub(1)),
@@ -228,7 +243,7 @@ impl Hud {
         if !self.show_windows || entry.windows.len() < 2 {
             return;
         }
-        let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) } as f32;
+        let screen_w = self.screen_w;
         let list: Vec<Card> = entry.windows.iter().map(|&window| Card::of(window)).collect();
         let cards = Cards::new(self.hwnd, list, screen_w * 0.9, self.dpi, self.dpi, entry.icon.clone(), self.bleed);
         self.cards = Some(cards);
@@ -479,6 +494,17 @@ impl Drop for Hud {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hud_and_window_cards_fit_a_short_secondary_display() {
+        let screen = RECT { left: -1280, top: -694, right: 0, bottom: 0 };
+        let (layout, scale, area) = fit(20, 12, screen, 2.0, 1.25);
+        assert!(scale < 2.0);
+        assert!(area.left >= screen.left && area.right <= screen.right);
+        assert!(area.top >= screen.top && area.bottom <= screen.bottom);
+        let strip = cards::strip(12, 1280.0 * 0.9, scale);
+        assert!(layout.panel_h + strip.height + 110.0 * scale <= (area.bottom - area.top) as f32);
+    }
 
     #[test]
     fn a_few_apps_sit_in_one_row() {

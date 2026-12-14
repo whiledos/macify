@@ -32,13 +32,14 @@ use macify_ui::{Hooks, Lang, Pixels, Proxy, Size, Spec, Theme, Ui, WindowId, ren
 use macify_winshell::apps::ImageKind;
 use windows::{
     Win32::{
-        Foundation::{FILETIME, POINT, RECT, SYSTEMTIME},
+        Foundation::{FILETIME, HWND, POINT, RECT, SYSTEMTIME},
         Globalization::{GetDateFormatEx, GetLocaleInfoEx},
-        Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint},
+        Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow},
         System::{
             SystemInformation::GetLocalTime,
             Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime},
         },
+        UI::WindowsAndMessaging::GetCursorPos,
         UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
     },
     core::{HSTRING, PCWSTR},
@@ -93,7 +94,7 @@ fn screen_at(x: i32, y: i32) -> Screen {
         let _ = GetMonitorInfoW(monitor, &mut info);
         let (mut dpi_x, mut dpi_y) = (96, 96);
         let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
-        Screen { whole: info.rcMonitor, work: info.rcWork, scale: dpi_x as f32 / 96.0 }
+        Screen { whole: info.rcMonitor, work: info.rcWork, scale: dpi_x.max(96) as f32 / 96.0 }
     }
 }
 
@@ -114,9 +115,10 @@ fn spotlight_place(mode: spotlight::Mode, screen: Screen) -> (i32, i32, Size) {
     if mode == spotlight::Mode::Apps {
         return centred(size, screen);
     }
-    let x = screen.whole.left + (((screen.whole.right - screen.whole.left) as f32 - size.w * screen.scale) / 2.0).round() as i32;
+    let (x, _, size) = centred(size, screen);
     let y = screen.whole.top + ((screen.whole.bottom - screen.whole.top) as f32 * 0.16).round() as i32;
-    (x, y, size)
+    let limit = screen.work.bottom - (size.h * screen.scale).round() as i32;
+    (x, y.clamp(screen.work.top, limit.max(screen.work.top)), size)
 }
 
 /// Under the Volume icon: its right edge at `x`, its top at `y`, kept on the screen.
@@ -128,10 +130,10 @@ fn sound_place(x: i32, y: i32, height: f32, screen: Screen) -> (i32, i32, Size) 
 
 /// At the right edge, below the 37 pt menu bar with a 6 pt gap, above the Dock.
 fn center_place(screen: Screen) -> (i32, i32, Size) {
-    let height = ((screen.whole.bottom - screen.whole.top) as f32 / screen.scale - 43.0 - 118.0).max(320.0);
-    let x = screen.whole.right - ((center::WIDTH + 10.0) * screen.scale).round() as i32;
-    let y = screen.whole.top + (43.0 * screen.scale).round() as i32;
-    (x, y, Size::new(center::WIDTH, height))
+    let y = (screen.whole.top + (43.0 * screen.scale).round() as i32).max(screen.work.top);
+    let x = screen.work.right - ((center::WIDTH + 10.0) * screen.scale).round() as i32;
+    let height = ((screen.work.bottom - y) as f32 / screen.scale - 20.0).max(1.0);
+    (x.max(screen.work.left), y, Size::new(center::WIDTH, height))
 }
 
 // ---- the time and its names --------------------------------------------------------------------------------------
@@ -641,14 +643,17 @@ fn ensure(ui: &Ui, panel: Panel) -> Option<WindowId> {
 }
 
 /// Show a panel, or hide it if it is on screen already.
-fn toggle(ui: &Ui, window: Window) {
+fn toggle(ui: &Ui, window: Window, requested: POINT) {
     let Some(panel) = Panel::of(&window) else { return };
     let Some(id) = ensure(ui, panel) else { return };
-    if ui.visible(id) {
+    let same_display = ui.hwnd(id).is_some_and(|handle| unsafe {
+        MonitorFromWindow(HWND(handle as _), MONITOR_DEFAULTTONEAREST) == MonitorFromPoint(requested, MONITOR_DEFAULTTONEAREST)
+    });
+    if same_display && ui.visible(id) {
         ui.ask_close(id);
         return;
     }
-    if matches!(panel, Panel::Sound | Panel::Center) && ui.hidden_for(id).is_some_and(|gone| gone < REOPEN) {
+    if same_display && matches!(panel, Panel::Sound | Panel::Center) && ui.hidden_for(id).is_some_and(|gone| gone < REOPEN) {
         return;
     }
     let (x, y, size) = match window {
@@ -658,7 +663,7 @@ fn toggle(ui: &Ui, window: Window) {
                 SpotlightMode::Search => spotlight::Mode::Search,
             };
             ui.message(id, Box::new(spotlight::Message::Open(mode)));
-            spotlight_place(mode, screen_at(0, 0))
+            spotlight_place(mode, screen_at(requested.x, requested.y))
         }
         Window::Sound { x, y } => {
             ui.message(id, Box::new(sound::Message::Open));
@@ -673,9 +678,9 @@ fn toggle(ui: &Ui, window: Window) {
             let note = std::fs::read_to_string(notes_file()).unwrap_or_default();
             ui.message(id, Box::new(center::Message::Open { now: now(), names: Box::new(names(lang)), note }));
             ui.message(id, Box::new(center::Message::History(history(lang))));
-            center_place(screen_at(0, 0))
+            center_place(screen_at(requested.x, requested.y))
         }
-        _ => centred(lab::SIZE, screen_at(0, 0)),
+        _ => centred(lab::SIZE, screen_at(requested.x, requested.y)),
     };
     ui.place(id, x, y, size);
     ui.show(id);
@@ -738,7 +743,15 @@ impl Panels {
 
     /// Show a panel, or hide it again.
     pub fn open(&self, window: Window) {
-        self.proxy.run(move |ui| toggle(ui, window));
+        // Resolve the display when the user invokes the panel, before the UI thread
+        // queues work or the pointer has time to cross the boundary.
+        let mut requested = POINT::default();
+        if let Window::Sound { x, y } = &window {
+            requested = POINT { x: *x, y: *y };
+        } else {
+            let _ = unsafe { GetCursorPos(&mut requested) };
+        }
+        self.proxy.run(move |ui| toggle(ui, window, requested));
     }
 
     /// Save what waits to be saved and end the thread.
@@ -781,9 +794,27 @@ mod tests {
 
     #[test]
     fn the_notification_center_is_at_the_right_edge_between_bar_and_dock() {
-        let (x, y, size) = center_place(screen(2560, 1440, 1.25));
+        let monitor = screen(2560, 1440, 1.25);
+        let (x, y, size) = center_place(monitor);
         assert_eq!((x, y), (2560 - 503, 54));
-        assert!((size.h - (1152.0 - 161.0)).abs() < 0.01);
+        assert_eq!(y + (size.h * monitor.scale).round() as i32, monitor.work.bottom - 25);
+    }
+
+    #[test]
+    fn panels_use_the_secondary_work_area_even_above_the_origin() {
+        let whole = RECT { left: -1280, top: -850, right: 0, bottom: 50 };
+        let screen = Screen { whole, work: RECT { top: -795, ..whole }, scale: 1.5 };
+        for (x, y, size) in [
+            spotlight_place(spotlight::Mode::Search, screen),
+            spotlight_place(spotlight::Mode::Apps, screen),
+            center_place(screen),
+            sound_place(-10, -780, 300.0, screen),
+        ] {
+            assert!(x >= whole.left && x + (size.w * screen.scale).round() as i32 <= whole.right);
+            assert!(y >= screen.work.top && y + (size.h * screen.scale).round() as i32 <= screen.work.bottom);
+        }
+        let (_, y, size) = center_place(screen);
+        assert_eq!(y + (size.h * screen.scale).round() as i32, whole.bottom - 30);
     }
 
     #[test]

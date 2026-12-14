@@ -1,8 +1,8 @@
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, RECT, WPARAM},
+        Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
         Graphics::{
-            Direct2D::{D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ROUNDED_RECT},
+            Direct2D::{D2D1_ANTIALIAS_MODE_ALIASED, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ROUNDED_RECT},
             DirectWrite::IDWriteTextLayout,
         },
         System::LibraryLoader::GetModuleHandleW,
@@ -67,6 +67,11 @@ struct Row {
     height: f32,
     label: Option<Text>,
     keys: Option<Text>,
+}
+
+/// Scroll just enough to show the selected row, including the menu's outer padding.
+fn reveal_row(scroll: f32, height: f32, row: &Row, pad: f32) -> f32 {
+    scroll.min(row.top - pad).max(row.top + row.height + pad - height)
 }
 
 // Exact integration of a damped spring keeps the response consistent across
@@ -148,6 +153,8 @@ pub struct Popup {
     rows: Vec<Row>,
     tick: Text,
     panel: (f32, f32, f32, f32),
+    scroll: f32,
+    max_scroll: f32,
     gutter: f32,
     hot: Option<usize>,
     tracking: bool,
@@ -169,7 +176,8 @@ pub struct Popup {
 
 impl Popup {
     pub fn new(gfx: &Gfx, menu: Menu, front: HWND) -> Result<Self> {
-        let s = shell::scale();
+        let display = macify_glass::monitors::at(menu.at);
+        let s = display.scale();
         let gutter = if menu.entries.iter().any(|entry| entry.checked) { GUTTER * s } else { 0.0 };
         let mut rows = Vec::new();
         let (mut wide, mut tall) = (MIN_WIDTH * s, PAD * s);
@@ -195,24 +203,19 @@ impl Popup {
             rows.push(Row { top: tall, height, label, keys });
             tall += height;
         }
-        let (wide, tall) = (wide.ceil(), (tall + PAD * s).ceil());
+        // A long app menu on a smaller or higher-DPI display needs a scrolling viewport.
+        let wide = wide.ceil().min((display.width() - 8).max(1) as f32);
+        let full = (tall + PAD * s).ceil();
+        let available = if menu.above { menu.at.y - display.rect.top } else { display.rect.bottom - menu.at.y };
+        let tall = full.min((available - 4).max(1) as f32);
 
         unsafe {
-            let (width, height) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-            let (mut left, mut top) = (menu.at.x as f32, menu.at.y as f32);
-            if menu.above {
-                left -= wide / 2.0;
-                top -= tall;
-            }
-            let left = left.clamp(4.0, (width as f32 - wide - 4.0).max(4.0)).round() as i32;
-            let top = top.clamp(4.0, (height as f32 - tall - 4.0).max(4.0)).round() as i32;
-            let margin = (MARGIN * s) as i32;
-            let area = RECT {
-                left: (left - margin).max(0),
-                top: (top - margin).max(0),
-                right: (left + wide as i32 + margin).min(width),
-                bottom: (top + tall as i32 + margin).min(height),
+            let at = if menu.above {
+                POINT { x: menu.at.x - wide as i32 / 2, y: menu.at.y - tall as i32 }
+            } else {
+                menu.at
             };
+            let (pos, area) = crate::panel_bounds(display.rect, at, wide as i32, tall as i32, (MARGIN * s) as i32);
 
             let hwnd = CreateWindowExW(
                 WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
@@ -232,7 +235,7 @@ impl Popup {
             SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
             let canvas = gfx.canvas(hwnd, (area.right - area.left) as u32, (area.bottom - area.top) as u32)?;
             let lens = Lens::new(gfx, &canvas)?;
-            let panel = ((left - area.left) as f32, (top - area.top) as f32, wide, tall);
+            let panel = ((pos.x - area.left) as f32, (pos.y - area.top) as f32, wide, tall);
             let origin = Vector2::new(
                 ((menu.at.x - area.left) as f32).clamp(panel.0, panel.0 + wide),
                 panel.1 + if menu.above { tall } else { 0.0 },
@@ -251,6 +254,8 @@ impl Popup {
                 rows,
                 tick: gfx.layout("\u{E73E}", ICON_FONT, 400, 11.0 * s)?,
                 panel,
+                scroll: 0.0,
+                max_scroll: full - tall,
                 gutter,
                 hot: None,
                 tracking: false,
@@ -391,8 +396,14 @@ impl Popup {
                 gfx.ink(if self.dark { color(0.25, 0.25, 0.25, 0.62) }
                     else { color(0.851, 0.851, 0.851, 0.4) }),
             );
+            let pad = PAD * s;
+            dc.PushAxisAlignedClip(&rect(left + pad, top + pad, left + wide - pad, top + tall - pad), D2D1_ANTIALIAS_MODE_ALIASED);
             for (index, (row, entry)) in self.rows.iter().zip(&self.entries).enumerate() {
-                let (above, below) = (top + row.top, top + row.top + row.height);
+                let above = top + row.top - self.scroll;
+                let below = above + row.height;
+                if below <= top || above >= top + tall {
+                    continue;
+                }
                 let Some((label, extent)) = &row.label else {
                     // the separator: #E6E6E6 plus-darker (black 10 %) light, #141414 plus-lighter (white 8 %) dark
                     let middle = (above + below) / 2.0;
@@ -443,6 +454,7 @@ impl Popup {
                     );
                 }
             }
+            dc.PopAxisAlignedClip();
             Ok(())
         })?;
         self.canvas.present(0)?;
@@ -454,14 +466,21 @@ impl Popup {
     }
 
     fn row_at(&self, x: f32, y: f32) -> Option<usize> {
-        let (left, top, wide, _) = self.panel;
-        if x < left || x >= left + wide {
+        let (_, top, _, tall) = self.panel;
+        if !self.inside(x, y) || y < top + PAD * self.dpi || y >= top + tall - PAD * self.dpi {
             return None;
         }
+        let y = y + self.scroll;
         (0..self.rows.len()).find(|&index| {
             let row = &self.rows[index];
             self.live(index) && y >= top + row.top && y < top + row.top + row.height
         })
+    }
+
+    fn reveal_selection(&mut self) {
+        if let Some(row) = self.hot.and_then(|index| self.rows.get(index)) {
+            self.scroll = reveal_row(self.scroll, self.panel.3, row, PAD * self.dpi).clamp(0.0, self.max_scroll);
+        }
     }
 
     fn step(&mut self, forward: bool) {
@@ -474,6 +493,7 @@ impl Popup {
             index = if forward { (index + 1) % count } else { (index + count - 1) % count };
             if self.live(index) {
                 self.hot = Some(index);
+                self.reveal_selection();
                 self.stale = true;
                 return;
             }
@@ -492,7 +512,11 @@ impl Popup {
         }
         let raw_x = (lparam.0 & 0xFFFF) as i16 as f32;
         let raw_y = (lparam.0 >> 16 & 0xFFFF) as i16 as f32;
-        let (x, y) = self.local_point(raw_x, raw_y);
+        let (x, y) = if matches!(msg, WM_NCHITTEST | WM_MOUSEWHEEL) {
+            self.local_point(raw_x - self.area.left as f32, raw_y - self.area.top as f32)
+        } else {
+            self.local_point(raw_x, raw_y)
+        };
         let chosen = |index: Option<usize>| index.and_then(|index| self.entries[index].action.clone());
         Ok(match msg {
             WM_TIMER if wparam.0 == BACKDROP_TIMER => {
@@ -501,10 +525,16 @@ impl Popup {
                 Reply::Done(0)
             }
             WM_NCHITTEST => {
-                let (x, y) = self.local_point(raw_x - self.area.left as f32, raw_y - self.area.top as f32);
                 // Transparent shadow margins must not cover the originating
                 // menu-bar button or intercept adjacent-menu hover switching.
                 Reply::Done(if self.inside(x, y) { HTCLIENT as isize } else { HTTRANSPARENT as isize })
+            }
+            WM_MOUSEWHEEL if self.max_scroll > 0.0 && !self.closing => {
+                let delta = (wparam.0 >> 16) as i16 as f32 / 120.0;
+                self.scroll = (self.scroll - delta * ROW * 3.0 * self.dpi).clamp(0.0, self.max_scroll);
+                self.hot = self.row_at(x, y);
+                self.stale = true;
+                Reply::Done(0)
             }
             WM_ACTIVATE if wparam.0 & 0xFFFF == WA_INACTIVE as usize => Reply::Dismiss(false),
             WM_CANCELMODE | WM_CLOSE => Reply::Dismiss(true),
@@ -574,6 +604,7 @@ impl Popup {
                     } else {
                         (0..self.rows.len()).rev().find(|&index| self.live(index))
                     };
+                    self.reveal_selection();
                     self.stale = true;
                     Reply::Done(0)
                 }
@@ -598,6 +629,17 @@ impl Drop for Popup {
 #[cfg(test)]
 mod tests {
     use super::{PointerLatch, Spring};
+
+    #[test]
+    fn keyboard_navigation_reveals_rows_on_a_short_display() {
+        let offset = |scroll, top| {
+            let row = super::Row { top, height: 36.0, label: None, keys: None };
+            super::reveal_row(scroll, 360.0, &row, 7.5)
+        };
+        assert_eq!(offset(0.0, 727.5), 411.0);
+        assert_eq!(offset(411.0, 500.0), 411.0);
+        assert_eq!(offset(411.0, 7.5), 0.0);
+    }
 
     #[test]
     fn delayed_frame_keeps_the_same_animation_wall_time() {

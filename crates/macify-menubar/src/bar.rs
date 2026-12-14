@@ -46,7 +46,10 @@ use windows::{
 use windows_numerics::Vector2;
 
 use crate::symbols::{self, Symbol};
-use macify_glass::gfx::{Canvas, Gfx, TEXT_FONT, color, rect};
+use macify_glass::{
+    gfx::{Canvas, Gfx, TEXT_FONT, color, rect},
+    monitors::{self, Monitor},
+};
 use macify_winshell::{
     appmenu::{self, MenuItem, TopMenu},
     apps::{self, Win},
@@ -153,29 +156,33 @@ fn ink_of(layout: &IDWriteTextLayout, extent: Vector2) -> (f32, f32) {
     if right > left && right - left < extent.X * 1.5 { (left, right - left) } else { (0.0, extent.X) }
 }
 
-/// Whether the backdrop behind the bar is dark (the bar's text is light then).
-static PALE: AtomicBool = AtomicBool::new(true);
-
 /// Look at what is behind the bar about once a second on a thread of its own, and have the bar redrawn when it
 /// turns from light to dark or back. Not while the bar is hidden (a fullscreen game). One thread per bar window.
-fn watch_backdrop(bar: HWND, strip: RECT) {
+fn watch_backdrop(bar: HWND, strip: RECT, pale: &Arc<AtomicBool>) {
     let window = bar.0 as isize;
+    let sample = Arc::downgrade(pale);
     let _ = std::thread::Builder::new().name("macify-bar-backdrop".into()).spawn(move || {
         let bar = HWND(window as _);
         loop {
             std::thread::sleep(Duration::from_millis(1000));
-            if !unsafe { IsWindow(Some(bar)) }.as_bool() {
-                return;
-            }
+            // A rebuild can replace a bar and Windows can reuse its HWND.
+            let Some(sample) = sample.upgrade() else { return };
             if !unsafe { IsWindowVisible(bar) }.as_bool() {
                 continue;
             }
             let pale = !shell::bright(strip);
-            if PALE.swap(pale, Ordering::Relaxed) != pale {
+            if sample.swap(pale, Ordering::Relaxed) != pale {
                 let _ = unsafe { PostMessageW(Some(bar), macify_winshell::msg::WM_STATUS, WPARAM(0), LPARAM(0)) };
             }
         }
     });
+}
+
+const CLOCK_TIMER: usize = 1;
+
+fn next_clock_tick(seconds: bool, second: u16, millis: u16) -> u32 {
+    let left = if seconds { 1 } else { 60 - second as u32 };
+    left * 1000 - millis as u32 + 50
 }
 
 /// The bar's timer that watches the Notification Center while the clock is highlighted.
@@ -216,12 +223,14 @@ impl IAudioEndpointVolumeCallback_Impl for Listener_Impl {
 
 pub struct Bar {
     pub hwnd: HWND,
+    strip: RECT,
+    active: bool,
     /// Shown after its first drawing (see `draw`).
     revealed: std::cell::Cell<bool>,
     canvas: Canvas,
     slots: Vec<Slot>,
     dpi: f32,
-    pale: bool,
+    pale: Arc<AtomicBool>,
     open: Option<usize>,
     /// While the clock is highlighted: since when, and whether the Notification Center was seen open yet.
     center_since: Option<Instant>,
@@ -231,21 +240,21 @@ pub struct Bar {
     front: HWND,
     app: String,
     name: String,
-    volume: Option<(IAudioEndpointVolume, IAudioEndpointVolumeCallback)>,
-    network: i64,
+    volume: Option<IAudioEndpointVolume>,
+    listener: Option<IAudioEndpointVolumeCallback>,
+    network: Option<i64>,
     logo: Option<ID2D1Bitmap1>,
     items: Vec<tray::Icon>,
     pictures: Vec<(Arc<[u8]>, ID2D1Bitmap1)>,
     pressed: Option<usize>,
     clicked: Option<(isize, u32, Instant)>,
-    sampled: Option<Instant>,
     /// The real menu bar of the app in front, when it has one (`appmenu`).
     app_menus: Option<Vec<TopMenu>>,
     /// The keyboard language as drawn (two letters).
     language: String,
 }
 
-fn clock() -> String {
+fn clock(hwnd: HWND) -> String {
     let prefs = macify_core::settings::try_get().map(|all| all.menu_bar).unwrap_or_default();
     let mut date = [0u16; 64];
     let mut time = [0u16; 64];
@@ -255,6 +264,10 @@ fn clock() -> String {
         flags |= windows::Win32::Globalization::TIME_FORCE24HOURFORMAT;
     }
     unsafe {
+        // Align all displays to the same boundary, including immediately after a format change.
+        let now = GetLocalTime();
+        let wait = next_clock_tick(prefs.show_seconds, now.wSecond, now.wMilliseconds);
+        SetTimer(Some(hwnd), CLOCK_TIMER, wait, None);
         let days = GetDateFormatEx(
             PCWSTR::null(),
             ENUM_DATE_FORMATS_FLAGS(0),
@@ -294,17 +307,22 @@ fn keys(label: &str, keys: &'static [VIRTUAL_KEY]) -> Entry {
 
 impl Bar {
     pub fn new(gfx: &Gfx) -> Result<Self> {
+        Self::on_monitor(gfx, monitors::at(POINT::default()))
+    }
+
+    pub fn on_monitor(gfx: &Gfx, monitor: Monitor) -> Result<Self> {
         unsafe {
-            let dpi = shell::scale();
-            let width = GetSystemMetrics(SM_CXSCREEN);
+            let dpi = monitor.scale();
+            let width = monitor.width();
             let height = (HEIGHT * dpi) as i32;
+            let strip = RECT { bottom: monitor.rect.top + height, ..monitor.rect };
             let hwnd = CreateWindowExW(
                 WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
                 macify_winshell::msg::CLASS,
                 w!("Tahoe Menu Bar"),
                 WS_POPUP,
-                0,
-                0,
+                strip.left,
+                strip.top,
                 width,
                 height,
                 None,
@@ -316,33 +334,44 @@ impl Bar {
             let canvas = gfx.canvas(hwnd, width as u32, height as u32)?;
             let window = hwnd.0 as isize;
 
-            let endpoint = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
+            let volume = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
                 .and_then(|devices| devices.GetDefaultAudioEndpoint(eRender, eMultimedia))
-                .and_then(|device| device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None));
-            let volume = match endpoint {
-                Ok(endpoint) => {
-                    let listener: IAudioEndpointVolumeCallback = Listener(window).into();
-                    endpoint.RegisterControlChangeNotify(&listener)?;
-                    Some((endpoint, listener))
-                }
-                Err(_) => None,
+                .and_then(|device| device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None)).ok();
+            let logo = match apps::picture(&apps::folder().join("logo.png")) {
+                Some(pixels) => Some(gfx.bitmap(pixels.width, pixels.height, &pixels.data)?),
+                None => None,
             };
-            let network = NetworkInformation::NetworkStatusChanged(&NetworkStatusChangedEventHandler::new(
-                move |_| PostMessageW(Some(HWND(window as _)), macify_winshell::msg::WM_STATUS, WPARAM(0), LPARAM(0)),
-            ))?;
-
-            shell::reserve(hwnd, ABE_TOP, height, macify_winshell::msg::WM_APPBAR);
-            let _ = RegisterShellHookWindow(hwnd);
-            SetTimer(Some(hwnd), 1, 400, None);
+            // One subscription per global event. The compositor forwards status changes to every bar.
+            let mut listener = None;
+            let mut network = None;
+            if monitor.primary {
+                if let Some(endpoint) = &volume {
+                    let callback: IAudioEndpointVolumeCallback = Listener(window).into();
+                    if endpoint.RegisterControlChangeNotify(&callback).is_ok() {
+                        listener = Some(callback);
+                    }
+                }
+                network = NetworkInformation::NetworkStatusChanged(&NetworkStatusChangedEventHandler::new(
+                    move |_| PostMessageW(Some(HWND(window as _)), macify_winshell::msg::WM_STATUS, WPARAM(0), LPARAM(0)),
+                )).ok();
+                tray::watch(hwnd);
+                let _ = RegisterShellHookWindow(hwnd);
+            }
+            shell::reserve(hwnd, ABE_TOP, height, macify_winshell::msg::WM_APPBAR, monitor.rect);
+            let pale = Arc::new(AtomicBool::new(!shell::bright(strip)));
+            watch_backdrop(hwnd, strip, &pale);
+            SetTimer(Some(hwnd), CLOCK_TIMER, 400, None);
             SetTimer(Some(hwnd), LANGUAGE_TIMER, 250, None);
             // shown by its first `draw`: shown now, an empty (black) bar flashed up before the first picture
             Ok(Self {
                 revealed: std::cell::Cell::new(false),
                 hwnd,
+                strip,
+                active: true,
                 canvas,
                 slots: Vec::new(),
                 dpi,
-                pale: true,
+                pale,
                 open: None,
                 center_since: None,
                 center_seen: false,
@@ -352,20 +381,30 @@ impl Bar {
                 app: String::new(),
                 name: String::new(),
                 volume,
+                listener,
                 network,
-                logo: match apps::picture(&apps::folder().join("logo.png")) {
-                    Some(pixels) => Some(gfx.bitmap(pixels.width, pixels.height, &pixels.data)?),
-                    None => None,
-                },
+                logo,
                 items: Vec::new(),
                 pictures: Vec::new(),
                 pressed: None,
                 clicked: None,
-                sampled: None,
-            app_menus: None,
+                app_menus: None,
                 language: String::new(),
             })
         }
+    }
+
+    /// Dim the inactive display without changing its hit targets.
+    pub fn set_active(&mut self, gfx: &Gfx, active: bool) -> Result<()> {
+        if self.active != active {
+            self.active = active;
+            if active {
+                self.place_icons();
+            }
+            let origin = Vector2::new(0.0, 0.0);
+            self.canvas.set_presentation(gfx, 1.0, origin, origin, if active { 1.0 } else { 0.60 })?;
+        }
+        Ok(())
     }
 
     pub fn target_window(&self) -> HWND {
@@ -390,8 +429,10 @@ impl Bar {
     }
 
     pub fn closed(&mut self, gfx: &Gfx) -> Result<()> {
-        self.open = None;
-        self.draw(gfx)
+        if self.open.take().is_some() {
+            self.draw(gfx)?;
+        }
+        Ok(())
     }
 
     pub fn anchor(&self, sound: bool) -> POINT {
@@ -401,13 +442,13 @@ impl Bar {
     fn system_anchor(&self, kind: Kind) -> POINT {
         let slot = self.slots.iter().find(|slot| slot.kind == kind);
         POINT {
-            x: slot.map_or(self.canvas.width as i32, |slot| (slot.left + slot.width) as i32),
-            y: self.canvas.height as i32 + (6.0 * self.dpi) as i32,
+            x: slot.map_or(self.strip.right - 1, |slot| self.strip.left + (slot.left + slot.width) as i32),
+            y: self.strip.bottom + (6.0 * self.dpi) as i32,
         }
     }
 
     pub fn volume_endpoint(&self) -> Option<IAudioEndpointVolume> {
-        self.volume.as_ref().map(|(endpoint, _)| endpoint.clone())
+        self.volume.clone()
     }
 
     pub fn opened(&mut self, gfx: &Gfx, sound: bool) -> Result<()> {
@@ -417,7 +458,7 @@ impl Bar {
     }
 
     pub fn set_volume(&mut self, level: f32) -> Result<()> {
-        if let Some((endpoint, _)) = &self.volume {
+        if let Some(endpoint) = &self.volume {
             unsafe {
                 endpoint.SetMasterVolumeLevelScalar(level.clamp(0.0, 1.0), std::ptr::null())?;
                 if level > 0.0 {
@@ -429,7 +470,7 @@ impl Bar {
     }
 
     pub fn toggle_mute(&mut self) -> Result<()> {
-        if let Some((endpoint, _)) = &self.volume {
+        if let Some(endpoint) = &self.volume {
             unsafe { endpoint.SetMute(!endpoint.GetMute()?.as_bool(), std::ptr::null())? };
         }
         Ok(())
@@ -437,7 +478,7 @@ impl Bar {
 
     fn sound_state(&self) -> (f32, bool) {
         match &self.volume {
-            Some((endpoint, _)) => unsafe {
+            Some(endpoint) => unsafe {
                 (
                     endpoint.GetMasterVolumeLevelScalar().unwrap_or(0.0),
                     endpoint.GetMute().is_ok_and(|muted| muted.as_bool()),
@@ -456,7 +497,7 @@ impl Bar {
                 // match SF Pro Text 510, not 590)
                 Some((title, TEXT_FONT, 510, 13.0))
             }
-            Kind::Clock => Some((clock(), TEXT_FONT, 510, 13.0)),
+            Kind::Clock => Some((clock(self.hwnd), TEXT_FONT, 510, 13.0)),
             Kind::Language => Some((self.language.chars().take(2).collect(), TEXT_FONT, 700, 10.0)),
             _ => None,
         }
@@ -490,14 +531,6 @@ impl Bar {
         let (width, height) = (self.canvas.width as i32, self.canvas.height as i32);
         let open_kind = self.open.and_then(|index| self.slots.get(index)).map(|slot| slot.kind);
         let hot_kind = self.hot.and_then(|index| self.slots.get(index)).map(|slot| slot.kind);
-        // what is behind the bar, light or dark: measured by `watch_backdrop` on its own thread (reading the screen
-        // through GDI took tens of milliseconds, on the thread that animates the Dock, at every change of window)
-        if self.sampled.is_none() {
-            self.sampled = Some(Instant::now());
-            PALE.store(!shell::bright(RECT { left: 0, top: 0, right: width, bottom: height }), Ordering::Relaxed);
-            watch_backdrop(self.hwnd, RECT { left: 0, top: 0, right: width, bottom: height });
-        }
-        self.pale = PALE.load(Ordering::Relaxed);
         self.items = tray::icons();
         let mut pictures = Vec::with_capacity(self.items.len());
         for item in &self.items {
@@ -585,11 +618,8 @@ impl Bar {
         hits(&mut self.slots, leading..count, RIGHT_MARGIN * s, STATUS_GAP * s / 2.0);
         let near = self.slots.get(leading.saturating_sub(1)).map_or(0.0, |slot| slot.left + slot.width);
         let far = self.slots.get(leading).map_or(width as f32, |slot| slot.left);
-        for slot in &self.slots {
-            if let Kind::Item(index) = slot.kind {
-                let place = RECT { left: slot.left as i32, top: 0, right: (slot.left + slot.width) as i32, bottom: height };
-                tray::place(&self.items[index], place);
-            }
+        if self.active {
+            self.place_icons();
         }
         unsafe {
             let shape = CreateRectRgn(0, 0, near.ceil() as i32, height);
@@ -601,11 +631,28 @@ impl Bar {
         self.draw(gfx)
     }
 
+    fn icon_rect(&self, slot: &Slot) -> RECT {
+        RECT {
+            left: self.strip.left + slot.left as i32,
+            right: self.strip.left + (slot.left + slot.width) as i32,
+            ..self.strip
+        }
+    }
+
+    fn place_icons(&self) {
+        for slot in &self.slots {
+            if let Kind::Item(index) = slot.kind {
+                tray::place(&self.items[index], self.icon_rect(slot));
+            }
+        }
+    }
+
     fn draw(&self, gfx: &Gfx) -> Result<()> {
         let s = self.dpi;
         self.canvas.clear(gfx);
         let pictures: Vec<&ID2D1Bitmap1> = self.pictures.iter().map(|(_, bitmap)| bitmap).collect();
-        self.canvas.paint(gfx, |dc| unsafe { paint(gfx, dc, &self.slots, self.open, &pictures, self.logo.as_ref(), self.pale, s) })?;
+        let pale = self.pale.load(Ordering::Relaxed);
+        self.canvas.paint(gfx, |dc| unsafe { paint(gfx, dc, &self.slots, self.open, &pictures, self.logo.as_ref(), pale, s) })?;
         self.canvas.present(0)?;
         if !self.revealed.replace(true) {
             let _ = unsafe { ShowWindow(self.hwnd, SW_SHOWNOACTIVATE) };
@@ -873,7 +920,7 @@ impl Bar {
             Kind::Control => vec![Entry::new("Control Center…", Action::ControlCenter)],
             Kind::Volume | Kind::Item(_) => Vec::new(),
             Kind::Clock => vec![
-                Entry { label: clock(), action: None, checked: false },
+                Entry { label: clock(self.hwnd), action: None, checked: false },
                 Entry::line(),
                 keys("Notification Center\tWin+N", &[VK_LWIN, VK_N]),
                 Entry::new("Date & Time Settings…", Action::Open("ms-settings:dateandtime")),
@@ -905,7 +952,7 @@ impl Bar {
             return Ok(Reply::Act(action));
         }
         let menu = Menu {
-            at: POINT { x: slot.left as i32, y: self.canvas.height as i32 + (3.0 * self.dpi) as i32 },
+            at: POINT { x: self.strip.left + slot.left as i32, y: self.strip.bottom + (3.0 * self.dpi) as i32 },
             above: false,
             entries: self.menu(slot.kind, wins),
         };
@@ -952,10 +999,7 @@ impl Bar {
                 }
                 Reply::Done(0)
             }
-            WM_TIMER => {
-                let now = unsafe { GetLocalTime() };
-                let wait = 60_000 - (now.wSecond as u32 * 1000 + now.wMilliseconds as u32) + 50;
-                unsafe { SetTimer(Some(self.hwnd), 1, wait, None) };
+            WM_TIMER if wparam.0 == CLOCK_TIMER => {
                 self.refresh(gfx)?;
                 Reply::Done(0)
             }
@@ -1025,7 +1069,10 @@ impl Bar {
                 {
                     let icon = &self.items[item];
                     let slot = &self.slots[index];
-                    let at = POINT { x: (slot.left + slot.width / 2.0) as i32, y: self.canvas.height as i32 };
+                    let place = self.icon_rect(slot);
+                    // Shell_NotifyIconGetRect can return just one rectangle for this icon.
+                    tray::place(icon, place);
+                    let at = POINT { x: place.left + (place.right - place.left) / 2, y: place.bottom };
                     let again = self.clicked.take().is_some_and(|(owner, id, when)| {
                         owner == icon.owner && id == icon.id && when.elapsed() < Duration::from_millis(unsafe { GetDoubleClickTime() } as u64)
                     });
@@ -1057,10 +1104,12 @@ impl Bar {
 impl Drop for Bar {
     fn drop(&mut self) {
         unsafe {
-            if let Some((endpoint, listener)) = &self.volume {
+            if let (Some(endpoint), Some(listener)) = (&self.volume, &self.listener) {
                 let _ = endpoint.UnregisterControlChangeNotify(listener);
             }
-            let _ = NetworkInformation::RemoveNetworkStatusChanged(self.network);
+            if let Some(token) = self.network {
+                let _ = NetworkInformation::RemoveNetworkStatusChanged(token);
+            }
             shell::release(self.hwnd);
             let _ = DestroyWindow(self.hwnd);
         }
@@ -1070,6 +1119,13 @@ impl Drop for Bar {
 #[cfg(test)]
 mod tests {
     use super::{Kind, arrange, crowded, give_way};
+
+    #[test]
+    fn the_clock_ticks_every_second_when_seconds_are_visible() {
+        assert_eq!(super::next_clock_tick(true, 21, 250), 800);
+        assert_eq!(super::next_clock_tick(false, 21, 250), 38_800);
+        assert_eq!(super::next_clock_tick(false, 59, 999), 51);
+    }
 
     #[test]
     fn a_narrow_bar_drops_menus_first_then_tray_icons() {

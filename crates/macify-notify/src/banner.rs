@@ -50,6 +50,7 @@ pub const GAP: f32 = 16.0;
 pub struct Banner {
     pub hwnd: HWND,
     pub area: RECT,
+    pub screen: RECT,
     canvas: Canvas,
     lens: Lens,
     icon: Option<ID2D1Bitmap1>,
@@ -86,10 +87,10 @@ fn wrapped(gfx: &Gfx, text: &str, weight: i32, size: f32, width: f32, max_lines:
 }
 
 impl Banner {
-    pub fn new(gfx: &Gfx, note: &Note, icon: Option<&Pixels>, top: f32) -> Result<Self> {
+    pub fn new(gfx: &Gfx, note: &Note, icon: Option<&Pixels>, top: f32, monitor: macify_glass::monitors::Monitor) -> Result<Self> {
         unsafe {
-            let dpi = macify_winshell::shell::scale();
-            let (screen_w, _) = (GetSystemMetrics(SM_CXSCREEN) as f32, GetSystemMetrics(SM_CYSCREEN) as f32);
+            let dpi = monitor.scale();
+            let right = monitor.rect.right as f32;
             let margin = MARGIN * dpi;
             let width = WIDTH * dpi;
             let text_w = width - (PAD_LEFT + ICON_BOX + SPACING + PAD_RIGHT) * dpi;
@@ -100,14 +101,14 @@ impl Banner {
             let height = (2.0 * PAD_Y * dpi + text_h).max(56.0 * dpi);
 
             let (win_w, win_h) = ((width + 2.0 * margin).ceil() as i32, (height + 2.0 * margin).ceil() as i32);
-            let x = (screen_w - width - 16.0 * dpi - margin).round() as i32;
+            let x = (right - width - 16.0 * dpi - margin).round() as i32;
             let hwnd = CreateWindowExW(
                 WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
                 macify_winshell::msg::CLASS,
                 w!("Tahoe Notification"),
                 WS_POPUP,
                 x,
-                0,
+                top as i32,
                 win_w,
                 win_h,
                 None,
@@ -129,6 +130,7 @@ impl Banner {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             Ok(Self {
                 hwnd,
+                screen: monitor.rect,
                 area: RECT { left: x, top: y as i32, right: x + win_w, bottom: y as i32 + win_h },
                 canvas,
                 lens,
@@ -212,6 +214,7 @@ impl Banner {
                 let _ = SetWindowPos(self.hwnd, None, self.x, self.y.round() as i32, 0, 0, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE);
             }
             let size = (self.area.right - self.area.left, self.area.bottom - self.area.top);
+            self.stale = true;
             self.area = RECT { left: self.x, top: self.y.round() as i32, right: self.x + size.0, bottom: self.y.round() as i32 + size.1 };
             moving = true;
         }

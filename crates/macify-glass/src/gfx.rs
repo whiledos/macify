@@ -54,7 +54,6 @@ use windows::{
                 DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice1, IDXGIFactory2, IDXGISurface,
                 IDXGISwapChain1,
             },
-            Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint},
         },
         System::WinRT::{
             Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess},
@@ -67,6 +66,7 @@ use windows::{
 use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::{
+    monitors::Monitor,
     engine::Scene,
     pipeline::{Pipeline, bytes, compile},
 };
@@ -105,12 +105,19 @@ pub struct Canvas {
 }
 
 
+/// All visible outputs, sharing one notification queue and one graphics device.
+/// A lens only copies the portions of those outputs that intersect its window.
 pub struct Capture {
+    feeds: Vec<Feed>,
+}
+
+struct Feed {
     source: Source,
     /// Top-left corner of the captured monitor in virtual-screen coordinates.
     origin: POINT,
-    /// The monitor is in HDR mode. The frames are still the SDR (B8G8R8A8) desktop Windows composes.
-    pub hdr: bool,
+    screen: RECT,
+    revision: Cell<u64>,
+    ready: std::sync::Arc<AtomicBool>,
 }
 
 /// Where the picture of the desktop comes from.
@@ -123,6 +130,8 @@ enum Source {
     },
     /// Recording Mode: the other programs' windows, put together (see `compose`).
     Windows(crate::compose::Composer),
+    #[cfg(test)]
+    Still(ID3D11Texture2D),
 }
 
 /// A frame arrived (or a window moved): say so once, until the loop has heard it.
@@ -144,10 +153,10 @@ pub struct Lens {
     probe: ID3D11Texture2D,
     probe_size: (u32, u32),
     probe_pending: Cell<Option<(u32, u32)>>,
-    /// Which capture frame the backdrop texture holds, by its timestamp. NOT the frame object: a surface that kept
+    /// Last frame revision and screen rectangle copied into the backdrop. NOT the frame object: a surface that kept
     /// one would pin a buffer of the capture's small pool, and with several surfaces the capture ran dry and
     /// stopped delivering frames, so the glass showed a stale picture.
-    loaded: RefCell<Option<i64>>,
+    loaded: RefCell<Option<(u64, RECT)>>,
     last: RefCell<Vec<u8>>,
 }
 
@@ -268,7 +277,7 @@ impl Gfx {
         }
     }
 
-    pub fn canvas(&self, hwnd: HWND, width: u32, height: u32) -> Result<Canvas> {
+    fn buffers(&self, width: u32, height: u32) -> Result<(IDXGISwapChain1, ID3D11RenderTargetView, ID2D1Bitmap1)> {
         unsafe {
             let swapchain = self.factory.CreateSwapChainForComposition(
                 &self.device,
@@ -285,14 +294,6 @@ impl Gfx {
                 },
                 None,
             )?;
-            let target = self.composition.CreateTargetForHwnd(hwnd, true)?;
-            let visual = self.composition.CreateVisual()?;
-            // The swap chain becomes the visual's content with its first present (see `present`): before that its
-            // buffers hold nothing defined, and a window shown or faded in before its first drawing flashed an empty
-            // (often black) rectangle: the Dock and the bar at start, menus, the App Switcher...
-            target.SetRoot(&visual)?;
-            self.composition.Commit()?;
-
             let buffer: ID3D11Texture2D = swapchain.GetBuffer(0)?;
             let mut view = None;
             self.device.CreateRenderTargetView(&buffer, None, Some(&mut view))?;
@@ -309,8 +310,20 @@ impl Gfx {
                     ..Default::default()
                 }),
             )?;
+            Ok((swapchain, view.unwrap(), bitmap))
+        }
+    }
+
+    pub fn canvas(&self, hwnd: HWND, width: u32, height: u32) -> Result<Canvas> {
+        let (swapchain, view, bitmap) = self.buffers(width, height)?;
+        unsafe {
+            let target = self.composition.CreateTargetForHwnd(hwnd, true)?;
+            let visual = self.composition.CreateVisual()?;
+            // Attach the swap chain only on first present, so an empty buffer never flashes on screen.
+            target.SetRoot(&visual)?;
+            self.composition.Commit()?;
             Ok(Canvas {
-                width, height, swapchain, view: view.unwrap(), bitmap,
+                width, height, swapchain, view, bitmap,
                 visual, opacity: RefCell::new(None), effect_attached: Cell::new(false),
                 composition: self.composition.clone(), attached: Cell::new(false),
                 _target: target,
@@ -392,6 +405,17 @@ impl Gfx {
 }
 
 impl Canvas {
+    /// Keep the same HWND and DirectComposition target across displays. The old buffers stay
+    /// on the visual until the first drawing at the new size is ready.
+    pub fn resize(&mut self, gfx: &Gfx, width: u32, height: u32) -> Result<()> {
+        if (self.width, self.height) != (width, height) {
+            (self.swapchain, self.view, self.bitmap) = gfx.buffers(width, height)?;
+            (self.width, self.height) = (width, height);
+            self.attached.set(false);
+        }
+        Ok(())
+    }
+
     /// Animate the complete composed surface, including its glass and text.
     /// The popup uses the same transform to invert pointer hit testing.
     pub fn set_presentation(
@@ -465,35 +489,35 @@ impl Canvas {
     }
 }
 
-impl Capture {
-    /// Capture the primary monitor.
-    pub fn new(gfx: &Gfx, notify: HWND, message: u32) -> Result<Self> {
-        let monitor = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
-        let info = crate::monitors::list().into_iter().find(|candidate| candidate.handle == monitor);
-        if crate::capture_mode::recording()
-            && let Some(info) = &info
-        {
-            let window = notify.0 as isize;
-            FRAME_POSTED.store(false, Ordering::Release);
-            let wake = std::sync::Arc::new(move || {
-                let _ = arrived(window, message);
-            });
-            let composer = crate::compose::Composer::new(gfx, info.rect, wake)?;
-            let origin = POINT { x: info.rect.left, y: info.rect.top };
-            return Ok(Self { source: Source::Windows(composer), origin, hdr: info.hdr });
-        }
-        Self::for_monitor(gfx, monitor, info.map(|m| (POINT { x: m.rect.left, y: m.rect.top }, m.hdr)), notify, message)
-    }
+// Dirty regions from both capture modes are local, sometimes larger than the display
+// (a spanning window, or i32::MAX for a full refresh). Clip before translating.
+fn on_desktop(area: RECT, screen: RECT) -> Option<RECT> {
+    let r = RECT {
+        left: screen.left + area.left.clamp(0, screen.right - screen.left),
+        top: screen.top + area.top.clamp(0, screen.bottom - screen.top),
+        right: screen.left + area.right.clamp(0, screen.right - screen.left),
+        bottom: screen.top + area.bottom.clamp(0, screen.bottom - screen.top),
+    };
+    (r.right > r.left && r.bottom > r.top).then_some(r)
+}
 
-    /// Capture one monitor. Every glass surface on it shares this single capture.
-    pub fn for_monitor(
-        gfx: &Gfx,
-        monitor: windows::Win32::Graphics::Gdi::HMONITOR,
-        placement: Option<(POINT, bool)>,
-        notify: HWND,
-        message: u32,
-    ) -> Result<Self> {
-        let (origin, hdr) = placement.unwrap_or((POINT::default(), false));
+impl Feed {
+    fn new(gfx: &Gfx, display: Monitor, notify: HWND, message: u32) -> Result<Self> {
+        let monitor = display.handle;
+        let screen = display.rect;
+        let origin = POINT { x: screen.left, y: screen.top };
+        let revision = Cell::new(0);
+        let window = notify.0 as isize;
+        let ready = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = ready.clone();
+        let wake = move || {
+            flag.store(true, Ordering::Release);
+            let _ = arrived(window, message);
+        };
+        if crate::capture_mode::recording() {
+            let composer = crate::compose::Composer::new(gfx, screen, std::sync::Arc::new(wake))?;
+            return Ok(Self { source: Source::Windows(composer), origin, screen, revision, ready });
+        }
         unsafe {
             let item: GraphicsCaptureItem =
                 factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?.CreateForMonitor(monitor)?;
@@ -505,19 +529,19 @@ impl Capture {
                 4,
                 item.Size()?,
             )?;
-            let window = notify.0 as isize;
-            FRAME_POSTED.store(false, Ordering::Release);
-            pool.FrameArrived(&TypedEventHandler::new(move |_, _| arrived(window, message)))?;
+            pool.FrameArrived(&TypedEventHandler::new(move |_, _| { wake(); Ok(()) }))?;
             let session = pool.CreateCaptureSession(&item)?;
             session.SetIsCursorCaptureEnabled(false)?;
             session.SetIsBorderRequired(false)?;
             session.StartCapture()?;
-            Ok(Self { source: Source::Monitor { pool, session, held: RefCell::new(None) }, origin, hdr })
+            Ok(Self { source: Source::Monitor { pool, session, held: RefCell::new(None) }, origin, screen, revision, ready })
         }
     }
 
     pub fn poll(&self) -> Result<Option<Vec<RECT>>> {
         let (pool, held) = match &self.source {
+            #[cfg(test)]
+            Source::Still(_) => return Ok(None),
             Source::Monitor { pool, held, .. } => (pool, held),
             Source::Windows(composer) => {
                 let dirty = composer.poll()?;
@@ -546,7 +570,6 @@ impl Capture {
                 Some(frame) if wanted => {
                     TAKEN.fetch_add(1, Ordering::Relaxed);
                     held.replace(Some(frame));
-                    crate::capture_mode::clean_frame_taken();
                     return Ok(Some(vec![RECT { left: 0, top: 0, right: i32::MAX, bottom: i32::MAX }]));
                 }
                 Some(frame) => {
@@ -582,9 +605,10 @@ impl Capture {
         }
         Ok(dirty)
     }
-}
+    fn intersects(&self, area: RECT) -> bool {
+        area.left < self.screen.right && area.right > self.screen.left && area.top < self.screen.bottom && area.bottom > self.screen.top
+    }
 
-impl Capture {
     /// A virtual-screen rectangle in the coordinates of this capture's frames.
     fn local(&self, area: RECT) -> RECT {
         RECT {
@@ -606,17 +630,74 @@ impl Capture {
                 Ok(Some((desktop, frame.SystemRelativeTime().map_or(-1, |time| time.Duration))))
             }
             Source::Windows(composer) => Ok(composer.frame()),
+            #[cfg(test)]
+            Source::Still(texture) => Ok(Some((texture.clone(), 0))),
         }
     }
+}
 
-    pub fn stamp(&self) -> Option<i64> {
-        self.picture().ok().flatten().map(|(_, stamp)| stamp).filter(|&stamp| stamp >= 0)
+impl Capture {
+    pub fn desktop(gfx: &Gfx, screens: &[Monitor], notify: HWND, message: u32) -> Result<Self> {
+        FRAME_POSTED.store(false, Ordering::Release);
+        let mut capture = Self { feeds: Vec::new() };
+        capture.sync(gfx, screens, notify, message)?;
+        Ok(capture)
+    }
+
+    /// Leave unaffected sessions running when a game takes over one display.
+    pub fn sync(&mut self, gfx: &Gfx, screens: &[Monitor], notify: HWND, message: u32) -> Result<()> {
+        self.feeds.retain(|feed| screens.iter().any(|m| m.rect == feed.screen));
+        for &screen in screens {
+            if !self.feeds.iter().any(|feed| feed.screen == screen.rect) {
+                self.feeds.push(Feed::new(gfx, screen, notify, message)?);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn poll(&self) -> Result<Option<Vec<RECT>>> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let mut dirty = Vec::new();
+        // A video on one display should not re-enumerate the other display's windows.
+        for feed in &self.feeds {
+            if feed.ready.swap(false, Ordering::AcqRel) && let Some(changes) = feed.poll()? {
+                feed.revision.set(NEXT.fetch_add(1, Ordering::Relaxed));
+                dirty.extend(changes.into_iter().filter_map(|area| on_desktop(area, feed.screen)));
+            }
+        }
+        if crate::capture_mode::is_active() && self.feeds.iter().all(|feed| feed.revision.get() != 0) {
+            crate::capture_mode::clean_frame_taken();
+        }
+        Ok((!dirty.is_empty()).then_some(dirty))
+    }
+
+    pub fn stamp_for(&self, area: RECT) -> Option<i64> {
+        self.feeds.iter().find(|feed| feed.intersects(area))?.picture().ok().flatten()
+            .map(|(_, stamp)| stamp).filter(|&stamp| stamp >= 0)
+    }
+
+    fn revision(&self, area: RECT) -> Option<u64> {
+        self.feeds.iter().filter(|feed| feed.intersects(area)).map(|feed| feed.revision.get()).max().filter(|&n| n != 0)
+    }
+
+    fn copy_into(&self, gfx: &Gfx, area: RECT, destination: &ID3D11Texture2D) -> Result<()> {
+        let mut room = D3D11_TEXTURE2D_DESC::default();
+        unsafe { destination.GetDesc(&mut room) };
+        for feed in self.feeds.iter().filter(|feed| feed.intersects(area)) {
+            let Some((desktop, _)) = feed.picture()? else { continue };
+            unsafe {
+                let mut size = D3D11_TEXTURE2D_DESC::default();
+                desktop.GetDesc(&mut size);
+                if let Some((source, at)) = visible_part(feed.local(area), (size.Width, size.Height), (room.Width, room.Height)) {
+                    gfx.context.CopySubresourceRegion(destination, 0, at.0, at.1, 0, &desktop, 0, Some(&source));
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn crop(&self, gfx: &Gfx, area: RECT) -> Result<Option<ID3D11ShaderResourceView>> {
-        let area = self.local(area);
-        let Some((desktop, _)) = self.picture()? else { return Ok(None) };
-        if area.right <= area.left || area.bottom <= area.top {
+        if area.right <= area.left || area.bottom <= area.top || self.revision(area).is_none() {
             return Ok(None);
         }
         unsafe {
@@ -637,12 +718,7 @@ impl Capture {
                 Some(&mut piece),
             )?;
             let piece = piece.unwrap();
-            let mut size = D3D11_TEXTURE2D_DESC::default();
-            desktop.GetDesc(&mut size);
-            let room = ((area.right - area.left) as u32, (area.bottom - area.top) as u32);
-            if let Some((source, at)) = visible_part(area, (size.Width, size.Height), room) {
-                gfx.context.CopySubresourceRegion(&piece, 0, at.0, at.1, 0, &desktop, 0, Some(&source));
-            }
+            self.copy_into(gfx, area, &piece)?;
             let mut view = None;
             gfx.device.CreateShaderResourceView(&piece, None, Some(&mut view))?;
             let view = view.unwrap();
@@ -652,7 +728,7 @@ impl Capture {
     }
 }
 
-impl Drop for Capture {
+impl Drop for Feed {
     fn drop(&mut self) {
         if let Source::Monitor { pool, session, .. } = &self.source {
             let _ = session.Close();
@@ -715,25 +791,13 @@ impl Lens {
     }
 
     fn load(&self, gfx: &Gfx, capture: &Capture, area: RECT) -> Result<()> {
-        let area = capture.local(area);
-        let Some((desktop, stamp)) = capture.picture()? else { return Ok(()) };
-        if stamp >= 0 && *self.loaded.borrow() == Some(stamp) {
+        let Some(revision) = capture.revision(area) else { return Ok(()) };
+        if *self.loaded.borrow() == Some((revision, area)) {
             return Ok(());
         }
-        unsafe {
-            let mut size = D3D11_TEXTURE2D_DESC::default();
-            desktop.GetDesc(&mut size);
-            let mut room = D3D11_TEXTURE2D_DESC::default();
-            self.backdrop.GetDesc(&mut room);
-            // D3D drops a copy whose source box leaves the frame, without a word: a surface partly off the
-            // monitor (a window dragged to the edge, a menu near a corner) then kept an old or empty backdrop,
-            // and its glass looked missing or frozen. Copy only the part that is on the monitor.
-            if let Some((source, at)) = visible_part(area, (size.Width, size.Height), (room.Width, room.Height)) {
-                gfx.context.CopySubresourceRegion(&self.backdrop, 0, at.0, at.1, 0, &desktop, 0, Some(&source));
-            }
-            gfx.context.GenerateMips(&self.backdrop_view);
-        }
-        self.loaded.replace(Some(stamp));
+        capture.copy_into(gfx, area, &self.backdrop)?;
+        unsafe { gfx.context.GenerateMips(&self.backdrop_view) };
+        self.loaded.replace(Some((revision, area)));
         Ok(())
     }
 
@@ -812,8 +876,68 @@ impl Lens {
 
 #[cfg(test)]
 mod tests {
-    use super::visible_part;
-    use windows::Win32::Foundation::RECT;
+    use super::*;
+    use windows::Win32::Graphics::Direct3D11::D3D11_SUBRESOURCE_DATA;
+
+    /// Exercise real D3D copies without depending on two physical displays or capturing the user's desktop.
+    #[test]
+    #[ignore = "needs a D3D11 device"]
+    fn gpu_stitches_two_displays_with_different_origins() -> Result<()> {
+        let gfx = Gfx::new()?;
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: 8, Height: 6, MipLevels: 1, ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            ..Default::default()
+        };
+        let make = |x, y, base: u8| -> Result<Feed> {
+            let pixels = std::array::from_fn::<_, 48, _>(|i| [base, (i % 8) as u8, (i / 8) as u8, 255]);
+            let data = D3D11_SUBRESOURCE_DATA { pSysMem: pixels.as_ptr().cast(), SysMemPitch: 32, ..Default::default() };
+            let mut texture = None;
+            unsafe { gfx.device.CreateTexture2D(&desc, Some(&data), Some(&mut texture))? };
+            Ok(Feed {
+                source: Source::Still(texture.unwrap()), origin: POINT { x, y },
+                screen: r(x, y, x + 8, y + 6), revision: Cell::new(1), ready: Default::default(),
+            })
+        };
+        let desktop = Capture { feeds: vec![make(-8, -2, 11)?, make(0, 0, 22)?] };
+        let mut output = None;
+        let staging = D3D11_TEXTURE2D_DESC {
+            Width: 5, Height: 2, Usage: D3D11_USAGE_STAGING, CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32, ..desc
+        };
+        unsafe {
+            gfx.device.CreateTexture2D(&staging, None, Some(&mut output))?;
+            let texture = output.unwrap();
+            desktop.copy_into(&gfx, r(-2, 1, 3, 3), &texture)?;
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            gfx.context.Map(&texture, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+            let pixel = |x: usize, y: usize| *mapped.pData.cast::<u8>().add(y * mapped.RowPitch as usize + x * 4).cast::<[u8; 4]>();
+            let samples = [pixel(0, 0), pixel(1, 1), pixel(2, 1), pixel(4, 0)];
+            gfx.context.Unmap(&texture, 0);
+            assert_eq!(samples, [[11, 6, 3, 255], [11, 7, 4, 255], [22, 0, 2, 255], [22, 2, 1, 255]]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn dirty_regions_clip_before_translating_to_virtual_pixels() {
+        for screen in [r(-1600, -300, 0, 600), r(3440, 350, 5360, 1430), r(0, -1200, 1920, 0)] {
+            assert_eq!(on_desktop(r(0, 0, i32::MAX, i32::MAX), screen), Some(screen));
+            let (x, y) = (screen.left, screen.top);
+            assert_eq!(on_desktop(r(-500, 10, 120, 80), screen), Some(r(x, y + 10, x + 120, y + 80)));
+            assert_eq!(on_desktop(r(-200, 0, 0, 80), screen), None);
+        }
+    }
+
+    #[test]
+    fn spanning_backdrop_joins_without_a_gap() {
+        let room = (300, 250);
+        let (left, a) = visible_part(r(1500, 100, 1800, 350), (1600, 900), room).unwrap();
+        let (right, b) = visible_part(r(-100, 0, 200, 250), (1920, 1080), room).unwrap();
+        assert_eq!(a, (0, 0));
+        assert_eq!(b, (left.right - left.left, 0));
+        assert_eq!(b.0 + right.right - right.left, room.0);
+    }
 
     fn r(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
         RECT { left, top, right, bottom }

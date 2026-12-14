@@ -10,7 +10,7 @@ use windows::{
                 D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
                 ID2D1Bitmap1,
             },
-            DirectWrite::IDWriteTextLayout,
+            DirectWrite::{DWRITE_WORD_WRAPPING_NO_WRAP, IDWriteTextLayout},
             Gdi::{CreateRectRgn, SetWindowRgn},
         },
         System::LibraryLoader::GetModuleHandleW,
@@ -34,7 +34,7 @@ use macify_core::settings::{self, DockSettings, FinderApp, IconStyle};
 use macify_glass::{
     engine::{MAX_SHAPES, Scene, Shape, ShapeKind},
     gfx::{Canvas, Capture, Gfx, Lens, TEXT_FONT, color, rect, live_change, sift},
-    look,
+    look, monitors::{self, Monitor},
 };
 use macify_winshell::{
     apps::{self, TRASH, Win},
@@ -200,6 +200,7 @@ pub struct Dock {
     lens: Lens,
     items: Vec<Item>,
     pins: Vec<String>,
+    screen: RECT,
     area: RECT,
     region: RECT,
     focus: RECT,
@@ -259,6 +260,26 @@ const SIDE: f32 = 10.0;
 /// it may take.
 fn fit_factor(natural: f32, room: f32) -> f32 {
     if natural <= room || natural <= 0.0 || room <= 0.0 { 1.0 } else { (room / natural).max(0.25) }
+}
+
+fn dock_area(screen: RECT, dpi: f32) -> RECT {
+    RECT { top: (screen.bottom - (HEIGHT * dpi) as i32).max(screen.top), ..screen }
+}
+
+fn anchor(screen: RECT, x: f32, y: i32) -> POINT {
+    POINT {
+        x: (screen.left + x.round() as i32).clamp(screen.left, screen.right - 1),
+        y: y.clamp(screen.top, screen.bottom - 1),
+    }
+}
+
+/// Both the edge and the magnified hit area end at this display's boundaries.
+fn above_dock(screen: RECT, at: POINT, top: i32, pill: (f32, f32), shown: bool) -> bool {
+    if !(screen.left..screen.right).contains(&at.x) || !(screen.top..screen.bottom).contains(&at.y) {
+        return false;
+    }
+    let x = (at.x - screen.left) as f32;
+    at.y == screen.bottom - 1 || (shown && at.y >= top && x >= pill.0 && x < pill.0 + pill.1)
 }
 
 fn approach(value: &mut f32, target: f32, rate: f32, dt: f32) -> bool {
@@ -379,17 +400,22 @@ impl Item {
 
 impl Dock {
     pub fn new(gfx: &Gfx) -> Result<Self> {
+        Self::on_monitor(gfx, monitors::at(POINT::default()))
+    }
+
+    pub fn on_monitor(gfx: &Gfx, monitor: Monitor) -> Result<Self> {
         unsafe {
-            let dpi = shell::scale();
-            let (width, screen) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-            let height = (HEIGHT * dpi) as i32;
+            let dpi = monitor.scale();
+            let screen = monitor.rect;
+            let area = dock_area(screen, dpi);
+            let (width, height) = (monitor.width(), area.bottom - area.top);
             let hwnd = CreateWindowExW(
                 WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
                 macify_winshell::msg::CLASS,
                 w!("Tahoe Dock"),
                 WS_POPUP,
-                0,
-                screen - height,
+                area.left,
+                area.top,
                 width,
                 height,
                 None,
@@ -432,7 +458,7 @@ impl Dock {
 
             let size = preferences.size;
             if !preferences.autohide {
-                shell::reserve(hwnd, ABE_BOTTOM, ((FLOAT * 2.0 + PILL) * dpi * size) as i32, macify_winshell::msg::WM_APPBAR);
+                shell::reserve(hwnd, ABE_BOTTOM, ((FLOAT * 2.0 + PILL) * dpi * size) as i32, macify_winshell::msg::WM_APPBAR, screen);
             }
             let mut dock = Self {
                 hwnd,
@@ -440,7 +466,8 @@ impl Dock {
                 lens,
                 items,
                 pins,
-                area: RECT { left: 0, top: screen - height, right: width, bottom: screen },
+                screen,
+                area,
                 region: RECT::default(),
                 focus: RECT::default(),
                 pill: (0.0, 0.0),
@@ -493,6 +520,58 @@ impl Dock {
         }
     }
 
+    pub fn screen(&self) -> RECT {
+        self.screen
+    }
+
+    pub fn dragging(&self) -> bool {
+        self.drag.is_some() || self.reorder.is_some() || self.pressed.is_some()
+    }
+
+    /// Move one Dock, preserving its app list, icon cache, animations, timers and shell registration.
+    /// Show it with the new backdrop on the next draw, never with a frame from the old display.
+    pub fn move_to(&mut self, gfx: &Gfx, monitor: Monitor) -> Result<()> {
+        let dpi = monitor.scale();
+        if self.screen == monitor.rect && self.dpi == dpi {
+            return Ok(());
+        }
+        let area = dock_area(monitor.rect, dpi);
+        let (width, height) = (monitor.width(), area.bottom - area.top);
+        self.canvas.resize(gfx, width as u32, height as u32)?;
+        self.lens = Lens::new(gfx, &self.canvas)?;
+        unsafe {
+            SetWindowPos(self.hwnd, None, area.left, area.top, width, height, SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOZORDER)?;
+            let _ = KillTimer(Some(self.hwnd), SETTLE);
+        }
+        self.canvas.set_presentation(gfx, 1.0, Vector2::default(), Vector2::default(), 1.0)?;
+        self.screen = monitor.rect;
+        self.area = area;
+        self.dpi = dpi;
+        self.probing = false;
+        self.reprobe = false;
+        self.disarm_peek();
+        self.tracking = false;
+        self.held = false;
+        self.hover = false;
+        self.grip = false;
+        self.tagged = None;
+        self.zoom = 0.0;
+        self.zoom_velocity = 0.0;
+        self.hide = 0.0;
+        self.hide_target = 0.0;
+        self.region_hidden = false;
+        self.leave_since = None;
+        self.poof = None;
+        for item in &mut self.items {
+            item.drawn = None;
+            item.label = None;
+        }
+        self.stale = true;
+        self.reveal = self.visible;
+        self.reserve_space();
+        Ok(())
+    }
+
     pub fn invalidate(&mut self) {
         self.stale = true;
     }
@@ -530,7 +609,7 @@ impl Dock {
         if self.settings.autohide {
             shell::release_later(self.hwnd);
         } else {
-            shell::reserve_later(self.hwnd, ABE_BOTTOM, self.reserved(), macify_winshell::msg::WM_APPBAR);
+            shell::reserve_later(self.hwnd, ABE_BOTTOM, self.reserved(), macify_winshell::msg::WM_APPBAR, self.screen);
         }
     }
 
@@ -644,7 +723,7 @@ impl Dock {
             return Some(Peek {
                 id: item.id.clone(),
                 windows: item.windows.iter().map(|window| window.0 as isize).collect(),
-                anchor: POINT { x: self.area.left + (item.left + item.width / 2.0) as i32, y: top },
+                anchor: anchor(self.screen, item.left + item.width / 2.0, top),
                 icon: item.icon.clone(),
             });
         }
@@ -965,6 +1044,7 @@ impl Dock {
         self.items.retain(|item| !item.leaving || item.presence > 0.0);
         if self.items.len() != count {
             self.pressed = None;
+            self.candidate = None;
             self.tagged = None;
         }
         if moving || self.stale {
@@ -1137,10 +1217,20 @@ impl Dock {
         let mut caption = None;
         if let Some(item) = self.tagged.map(|index| &mut self.items[index]) {
             if item.label.is_none() {
-                item.label = Some(gfx.layout(&item.name, TEXT_FONT, 500, 13.0 * dpi)?);
+                let (layout, mut extent) = gfx.layout(&item.name, TEXT_FONT, 500, 13.0 * dpi)?;
+                let room = (width - 32.0 * dpi).max(1.0);
+                if extent.X > room {
+                    unsafe {
+                        layout.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                        layout.SetMaxWidth(room)?;
+                    }
+                    gfx.ellipsis(&layout)?;
+                    extent.X = room;
+                }
+                item.label = Some((layout, extent));
             }
             let (layout, extent) = item.label.clone().unwrap();
-            let reach = (extent.X / 2.0 + 12.0 * dpi, extent.Y / 2.0 + 5.0 * dpi);
+            let reach = ((extent.X / 2.0 + 12.0 * dpi).min(width / 2.0), extent.Y / 2.0 + 5.0 * dpi);
             let x = (item.left + item.width / 2.0).clamp(reach.0, width - reach.0);
             let y = floor - ICON * s * item.scale - 16.0 * dpi - reach.1;
             // The caption carries text, so it follows the appearance instead of the backdrop.
@@ -1241,14 +1331,8 @@ impl Dock {
             return;
         }
         let s = self.scale();
-        let touching_edge = at.y >= self.area.bottom - 1;
         let top = self.area.bottom - ((FLOAT * 2.0 + PILL + ICON * (self.magnify() - 1.0)) * s) as i32;
-        let (left, width) = self.pill;
-        let over_dock = self.hide_target == 0.0
-            && at.y >= top
-            && at.x >= self.area.left + left as i32
-            && at.x < self.area.left + (left + width) as i32;
-        if touching_edge || over_dock || self.held || self.reorder.is_some() || self.drag.is_some() {
+        if above_dock(self.screen, at, top, self.pill, self.hide_target == 0.0) || self.held || self.dragging() {
             self.leave_since = None;
             self.hide_target = 0.0;
         } else if self.hide_target == 0.0 {
@@ -1391,7 +1475,7 @@ impl Dock {
             entries.push(Entry::new("Quit Macify", Action::Quit));
         }
         let top = self.area.bottom as f32 - FLOAT * s - lift - 8.0 * self.dpi;
-        Menu { at: POINT { x: self.area.left + x as i32, y: top as i32 }, above: true, entries }
+        Menu { at: anchor(self.screen, x, top.round() as i32), above: true, entries }
     }
 
     pub fn message(&mut self, gfx: &Gfx, msg: u32, lparam: LPARAM) -> Result<Reply> {
@@ -1543,7 +1627,30 @@ mod tests {
 
 #[cfg(test)]
 mod arrangement_tests {
-    use super::{fit_factor, slot_for, updated_recents};
+    use super::{POINT, RECT, above_dock, anchor, dock_area, fit_factor, slot_for, updated_recents};
+
+    #[test]
+    fn dock_and_anchors_use_display_origin_and_scale() {
+        let screen = RECT { left: -1920, top: -1200, right: 0, bottom: -120 };
+        assert_eq!(dock_area(screen, 1.5), RECT { top: -600, ..screen });
+        assert_eq!(anchor(screen, 960.0, -288), POINT { x: -960, y: -288 });
+        assert_eq!(anchor(screen, 1920.0, -1500), POINT { x: -1, y: -1200 });
+    }
+
+    #[test]
+    fn autohide_only_responds_to_its_own_edge_and_icons() {
+        let screen = RECT { left: 1920, top: -240, right: 3200, bottom: 480 };
+        let over = |x, y, shown| above_dock(screen, POINT { x, y }, 340, (140.0, 1000.0), shown);
+        assert!(over(1920, 479, false));
+        assert!(over(3199, 479, false));
+        assert!(!over(1919, 479, false));
+        assert!(!over(3200, 479, false));
+        assert!(!over(2400, 480, true), "monitor below");
+        assert!(!over(120, 1079, true), "primary edge");
+        assert!(!over(2400, 410, false));
+        assert!(over(2400, 410, true));
+        assert!(!over(2060, 339, true));
+    }
 
     #[test]
     fn the_dock_shrinks_only_when_it_does_not_fit() {

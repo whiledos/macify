@@ -15,7 +15,7 @@ pub struct HotCorners {
     /// Side of the square at each corner that counts as "in the corner", pixels.
     pub size: i32,
     pub dwell_ms: u64,
-    armed: Option<(Corner, u64)>,
+    armed: Option<(Corner, Rect, u64)>,
     fired: bool,
 }
 
@@ -49,7 +49,7 @@ impl HotCorners {
             return None;
         };
         match self.armed {
-            Some((armed, since)) if armed == corner => {
+            Some((armed, origin, since)) if armed == corner && origin == screen => {
                 if !self.fired && now_ms.saturating_sub(since) >= self.dwell_ms {
                     self.fired = true;
                     return Some(corner);
@@ -57,7 +57,7 @@ impl HotCorners {
                 None
             }
             _ => {
-                self.armed = Some((corner, now_ms));
+                self.armed = Some((corner, screen, now_ms));
                 self.fired = false;
                 // A zero delay fires on arrival.
                 if self.dwell_ms == 0 {
@@ -75,6 +75,15 @@ mod tests {
     use super::*;
 
     const SCREEN: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
+
+    #[test]
+    fn dwell_does_not_transfer_to_the_same_corner_on_another_screen() {
+        let mut h = HotCorners::new(4, 200);
+        let left = Rect::new(-1440, -50, 0, 850);
+        h.update((1, 1), SCREEN, 0, true);
+        assert_eq!(h.update((-1439, -50), left, 220, true), None);
+        assert_eq!(h.update((-1439, -50), left, 420, true), Some(Corner::TopLeft));
+    }
 
     #[test]
     fn resting_in_a_corner_fires_once_after_the_delay() {
