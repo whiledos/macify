@@ -2,7 +2,7 @@
 # violet with a lowercase "m" made of two arches of glass. Original artwork, drawn with System.Drawing only.
 param(
     [string]$Out = (Join-Path $PSScriptRoot '..\app\icons\icon.ico'),
-    [string]$Picture = (Join-Path $PSScriptRoot '..\docs\icon.png')
+    [string]$Picture = (Join-Path $PSScriptRoot '..\docs\logo.png')
 )
 
 $ErrorActionPreference = 'Stop'

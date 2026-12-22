@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/icon.png" width="128" height="128" alt="Macify icon">
+  <img src="docs/logo.png" width="128" height="128" alt="Macify icon">
 </p>
 
 <h1 align="center">Macify</h1>
