@@ -39,6 +39,17 @@ fn covers(frame: RECT, screen: RECT) -> bool {
         && frame.right >= screen.right && frame.bottom >= screen.bottom
 }
 
+/// Whether a window over its whole screen is a fullscreen program rather than a window: it has no title bar, and
+/// it is not a maximized window that keeps its resize frame. Codex comes back from the tray as such a window,
+/// reaching over the whole screen; a program going fullscreen drops the frame.
+pub(super) fn fullscreen_style(style: u32) -> bool {
+    style & WS_CAPTION.0 != WS_CAPTION.0 && !maximized_window(style)
+}
+
+fn maximized_window(style: u32) -> bool {
+    style & WS_MAXIMIZE.0 != 0 && style & WS_THICKFRAME.0 != 0
+}
+
 /// A borderless video can stay up while the user works on a different display.
 /// Check the first application on this display, in front-to-back order.
 fn fullscreen_on(screen: RECT, front: HWND, wins: &[Win]) -> bool {
@@ -65,7 +76,7 @@ fn fullscreen_on(screen: RECT, front: HWND, wins: &[Win]) -> bool {
                 continue;
             }
             let style = GetWindowLongW(window, GWL_STYLE) as u32;
-            return style & WS_CAPTION.0 != WS_CAPTION.0 && covers(frame, screen);
+            return fullscreen_style(style) && covers(frame, screen);
         }
     }
     false
@@ -110,6 +121,8 @@ impl App {
         let front = unsafe { GetForegroundWindow() };
         let active = monitors::active();
         let single = self.displays.len() == 1;
+        // the shell calls a window over the whole screen busy too, an ordinary maximized one included
+        let maximized_in_front = maximized_window(unsafe { GetWindowLongW(front, GWL_STYLE) } as u32);
         let mut changed = reset_capture;
         let mut in_front = false;
         let menu_open = self.popup.is_some() || self.control.is_some();
@@ -121,7 +134,7 @@ impl App {
             // extended desktop only the actual window bounds identify the display.
             if !capture_mode::is_active() && self.missions.is_empty() {
                 let covered = fullscreen_on(m.rect, front, &self.wins)
-                    || (single && !own_window_in_front() && busy());
+                    || (single && !maximized_in_front && !own_window_in_front() && busy());
                 if covered != d.covered {
                     changed = true;
                     d.covered = covered;
@@ -197,6 +210,19 @@ mod tests {
         assert!(!edge.update(Some(LEFT), 500));
         assert!(edge.update(Some(LEFT), 730));
         assert!(!edge.update(Some(MAIN), 900));
+    }
+
+    #[test]
+    fn a_maximized_window_without_a_title_bar_is_not_fullscreen() {
+        // Codex reopened from the tray, over the whole screen
+        assert!(!fullscreen_style(0x1507_0000));
+        // a browser or a game gone fullscreen: no title bar, no resize frame
+        assert!(fullscreen_style(0x9600_0000));
+        assert!(fullscreen_style(0x1500_0000));
+        // borderless with a resize frame but not maximized is still taken for fullscreen
+        assert!(fullscreen_style(0x1407_0000));
+        // an ordinary framed window never is
+        assert!(!fullscreen_style(0x15CF_0000));
     }
 
     #[test]

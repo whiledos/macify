@@ -1687,7 +1687,7 @@ fn reaches_under_strip(window: HWND, monitor: Monitor) -> bool {
         // a borderless window over the whole screen is a game in "windowed fullscreen", even when it is behind
         let style = GetWindowLongW(window, GWL_STYLE) as u32;
         let covers = seen.left <= screen.left && seen.top <= screen.top && seen.right >= screen.right && seen.bottom >= screen.bottom;
-        if covers && style & WS_CAPTION.0 != WS_CAPTION.0 {
+        if covers && displays::fullscreen_style(style) {
             return false;
         }
         overlaps_strip(seen, monitor.work, screen)
