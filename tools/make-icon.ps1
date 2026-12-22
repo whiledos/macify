@@ -1,4 +1,4 @@
-# Generates the app icon (app/icons/icon.ico) and the README picture (docs/icon.png): a squircle in blue and
+# Generates the app icon (app/icons/icon.ico) and the README picture (docs/logo.png): a squircle in blue and
 # violet with a lowercase "m" made of two arches of glass. Original artwork, drawn with System.Drawing only.
 param(
     [string]$Out = (Join-Path $PSScriptRoot '..\app\icons\icon.ico'),
