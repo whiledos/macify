@@ -1984,6 +1984,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "macify-glass-studio"
+version = "2.1.1"
+dependencies = [
+ "image",
+ "macify-glass",
+ "macify-ui",
+]
+
+[[package]]
 name = "macify-guard"
 version = "2.1.1"
 dependencies = [

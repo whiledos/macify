@@ -117,7 +117,7 @@ impl Recipe {
     }
 }
 
-/// Share of the displacement by which the red and blue taps spread (`DISPERSION` in `glass.hlsl`).
+/// Share of the displacement by which the red and blue taps spread (`uM1.y` in `glass.hlsl`, see `material.rs`).
 /// Not in the reverse.
 pub const DISPERSION: f32 = 0.06;
 
@@ -237,7 +237,6 @@ mod tests {
         // the rim pulls the picture in, deeper inside it is pushed back out, and the middle is untouched
         let r = MACOS_27;
         assert!(displacement(&r, 0.0, 40.0) < -10.0);
-        assert!(include_str!("glass.hlsl").contains(&format!("#define DISPERSION {DISPERSION}")), "shader and recipe agree");
         assert!(displacement(&r, 8.0, 40.0) > 2.0);
         assert_eq!(displacement(&r, 28.0, 40.0), 0.0);
         // a small element (a 25 pt pill) bends its light over its own half height only

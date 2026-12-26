@@ -148,15 +148,17 @@ pub struct Glass {
     pub clear: bool,
     pub frost: Option<f32>,
     pub adapt: f32,
+    /// The Dock's own body (`Shape::dock_body`), for a picture of the Dock inside a window.
+    pub dock: bool,
 }
 
 impl Glass {
     pub const fn regular() -> Self {
-        Self { clear: false, frost: None, adapt: 0.0 }
+        Self { clear: false, frost: None, adapt: 0.0, dock: false }
     }
 
     pub const fn frosted(frost: f32, adapt: f32) -> Self {
-        Self { clear: false, frost: Some(frost), adapt }
+        Self { clear: false, frost: Some(frost), adapt, dock: false }
     }
 }
 

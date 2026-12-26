@@ -102,7 +102,7 @@ impl Lab {
                     .child(menu_row("Quit Macify", "", false)),
             ))
             .child(at(300.0, 130.0, card("Control Center", "Regular glass, frost 0.88, text on top").w(320.0).h(100.0).radius(24.0).glass(Glass::frosted(0.88, 0.0))))
-            .child(at(80.0, 350.0, circle("Clear", Glass { clear: true, frost: None, adapt: 0.0 })))
+            .child(at(80.0, 350.0, circle("Clear", Glass { clear: true, ..Glass::regular() })))
             .child(at(200.0, 350.0, circle("Regular", Glass::regular())))
             .child(at(self.blob.0, self.blob.1, circle("Drag me", Glass::regular()).id("blob").draggable()))
     }
@@ -113,7 +113,7 @@ impl App for Lab {
         let bar = Node::row()
             .h(44.0)
             .radius(22.0)
-            .glass(Glass { clear: false, frost: None, adapt: 0.0 })
+            .glass(Glass::regular())
             .padding(Insets::new(16.0, 0.0, 8.0, 0.0))
             .gap(8.0)
             .drag_region()

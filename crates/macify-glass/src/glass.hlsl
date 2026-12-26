@@ -1,4 +1,5 @@
-// Macify Liquid Glass, ported from macOS 27.2.1 (26B131).
+// Macify Liquid Glass. Two glasses: the liquid-glass prototype's (`prototypeGlass`), which Macify draws, and the
+// one ported from macOS 27.2.1 (26B131), which the Glass Studio's materials are made of. About the second:
 //
 // The optics are those of RenderBox's `glassForeground_v1` (recovered AIR/LLVM IR, see
 // sources/macos27-reverse/reports/LIQUID-GLASS-SHADERS.md) fed with the numbers MenuBarAgent gives its
@@ -27,17 +28,17 @@
 // S (= uView.z, physical pixels per point), so the look is the same at any DPI and dock size.
 
 #define MAX_SHAPES 32
-// share of the displacement spread between the red and blue taps (recipe::DISPERSION)
-#define DISPERSION 0.06
 // how much stronger the Dock's lens (displacement and its reach) and rim light are than the recipe
 #define DOCK_LENS 1.6
 #define DOCK_RIM 1.5
+// the farthest the material's lens face moves the picture, points
+#define FACE_REACH 60.0
 
 cbuffer Scene : register(b0) {
     float4 uView;           // xy: backdrop size px, z: S (px per UI unit), w: shape count
     float4 uLook;           // x: clarity 0 (clear) .. 1 (tinted), y: dark 0/1, z: increase contrast, w: reduce transparency
     float4 uLight;          // xy: pointer px, z: touch glow 0..1, w: light rotation (radians)
-    float4 uMisc;           // x: time (s), y: merge radius (UI units), zw: unused
+    float4 uMisc;           // x: time (s), y: merge radius (UI units), z: 1 = the prototype's glass, w: unused
     // the recipe (recipe.rs, Recipe::constants), points
     float4 uR0;             // innerRefractionAmount, innerRefractionHeight, outerRefractionAmount, outerRefractionHeight
     float4 uR1;             // refractionDistance0, refractionDistance1, refractionOpacity, blurRadius
@@ -48,6 +49,10 @@ cbuffer Scene : register(b0) {
     float4 uR6;             // fill: amount, angle, spread, height
     float4 uR7;             // specular curvature, gain, effectOffset, -
     float4 uR8;             // glassShadowOpacity, shadow effectOffset, faceColorMatrixWhite, faceColorMatrixBlack
+    // the material (material.rs); PLAIN is 0 0 1 1, 0 .06 0 1, 1 1 1 1
+    float4 uM0;             // magnify, volume, lens, lens width
+    float4 uM1;             // iridescence, dispersion, frost (mip levels), body
+    float4 uM2;             // saturation, rim, rim width, shadow
     float4 uA[MAX_SHAPES];  // cx, cy, half width, half height (px)
     float4 uB[MAX_SHAPES];  // kind (+16: an inlay, see `inlays`), corner radius px (0 = automatic), opacity 0..1, variant (0 regular, 1 clear)
     float4 uC[MAX_SHAPES];  // x: frost 0..1 (explicit), y: adapt 0..1, z: scatter bias (mip levels), w: 1 = scatter like the liquid-glass prototype
@@ -159,12 +164,14 @@ struct Field {
     float adapt;    // blended
     float variant;  // blended, 0 regular .. 1 clear
     float opacity;  // of the nearest shape
+    float2 centre;  // of the nearest shape that is not an inlay, px
 };
 
 Field field(float2 p) {
     Field f;
-    f.d = 1e5; f.size = 0.0; f.frost = 0.0; f.bias = 0.0; f.autos = 0.0; f.adapt = 0.0; f.variant = 0.0; f.opacity = 1.0;
-    float ws = 1e-5, nearest = 1e5;
+    f.d = 1e5; f.size = 0.0; f.frost = 0.0; f.bias = 0.0; f.autos = 0.0; f.adapt = 0.0; f.variant = 0.0; f.opacity = 1.0; f.centre = p;
+    float ws = 1e-5, nearest = 1e5, nearestBody = 1e5;
+    float4 own = 0;          // frost, adapt, autos, variant of the nearest shape
     int n = (int)uView.w;
     float S = uView.z;
     float k = uMisc.y * S;
@@ -182,9 +189,12 @@ Field field(float2 p) {
         f.variant += uB[i].w * w;
         ws += w;
         if (di < nearest) { nearest = di; f.opacity = uB[i].z; }
+        if ((int)uB[i].x < 16 && di < nearestBody) { nearestBody = di; f.centre = uA[i].xy; own = float4(uC[i].x, uC[i].y, uC[i].w, uB[i].w); }
         f.d = smoothMin(f.d, di, k);
     }
     f.size /= ws; f.frost /= ws; f.bias /= ws; f.autos /= ws; f.adapt /= ws; f.variant /= ws;
+    // shapes that do not melt together keep their own material next to one another (the Dock under its caption)
+    if (k <= 0.0 && f.d < 1.0) { f.frost = own.x; f.adapt = own.y; f.autos = own.z; f.variant = own.w; }
     return f;
 }
 
@@ -196,7 +206,9 @@ float luma(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
 float3 backdrop(float2 pixel, float lod) {
     float2 dim = max(uView.xy, 1.0);
-    float2 uv = clamp(pixel / dim, 0.5 / dim, 1.0 - 0.5 / dim);
+    // beyond the captured piece the picture is mirrored: stretching its last row drew streaks
+    float2 uv = abs(pixel / dim);
+    uv = clamp(1.0 - abs(1.0 - uv), 0.5 / dim, 1.0 - 0.5 / dim);
     return desk.SampleLevel(smp, uv, lod).rgb;
 }
 
@@ -273,24 +285,196 @@ Inlay inlays(float2 p, float S) {
         g = gl > 1e-4 ? g / gl : float2(0, 0);
         float inset = max(-di / S, 0.0);
         float small = max(min(uA[i].z, uA[i].w) / S, 1.0);
-        float shift = refraction(uR0.x, min(uR0.y, small * 0.6), inset) + refraction(uR0.z, min(uR0.w, small), inset);
+        float shift = uM0.z * (refraction(uR0.x, min(uR0.y * uM0.w, small * 0.6), inset) + refraction(uR0.z, min(uR0.w * uM0.w, small), inset));
         float inside = saturate(0.5 - di) * saturate(uB[i].z);
         o.shift += g * shift * S * inside;
         o.inside = max(o.inside, inside);
         float theta = atan2(g.y, g.x) - atan2(Lk.y, Lk.x);
-        float band = pow(saturate(1.0 - abs(inset - abs(uR7.z)) / max(uR5.w, 1e-3)), 1.0 / max(uR7.x, 1e-3));
+        float band = pow(saturate(1.0 - abs(inset - abs(uR7.z)) / max(uR5.w * uM2.z, 1e-3)), 1.0 / max(uR7.x, 1e-3));
         // only the key light's side and, weaker, the fill light's: not a line all the way round
-        o.rim += inside * band * uR7.y * 0.75 * (uR5.x * lobe(theta - uR5.y, uR5.z) + 0.6 * uR6.x * lobe(theta - uR6.y, uR6.z));
+        o.rim += inside * band * uR7.y * uM2.y * 0.75 * (uR5.x * lobe(theta - uR5.y, uR5.z) + 0.6 * uR6.x * lobe(theta - uR6.y, uR6.z));
     }
     return o;
 }
 
 // ---------------------------------------------------------------------------------------------
-// The glass
+// The prototype's glass: what Macify drew before the macOS 27 reverse, and draws again. A convex squircle bezel
+// refracted with Snell's law, no numbers of Apple's.
+// ---------------------------------------------------------------------------------------------
+
+// Scattering that starts from nothing: at level 0 the very pixel, from level 1 on the full 9 taps.
+float3 softSample(float2 pixel, float lod) {
+    float3 plain = backdrop(pixel, lod);
+    return lod > 0.0 ? lerp(plain, frostSample(pixel, lod), saturate(lod)) : plain;
+}
+
+float4 prototypeGlass(float2 p) {
+    float S = max(uView.z, 0.25);
+    float clarity = saturate(uLook.x);
+    float dark = saturate(uLook.y);
+    bool contrast = uLook.z > 0.5;
+    bool matte = uLook.w > 0.5;
+
+    Field f = field(p);
+    float d = f.d;
+    float dU = d / S;
+    // Nothing is drawn beyond the shadow's reach.
+    if (dU > 90.0) return float4(0, 0, 0, 0);
+
+    // thickness: 0 for small controls, 1 for large panels
+    float thick = saturate((f.size - 40.0) / 170.0);
+
+    // ---- shadow: deeper for thick glass, stronger over busy content, weaker over plain light content
+    float shOff = lerp(5.0, 16.0, thick) * S;
+    float ds = sceneDistance(p - float2(0, shOff)) / S;
+    float sh = lerp(0.16, 0.30, thick) * exp(-max(ds, 0.0) / lerp(9.0, 22.0, thick))
+             + 0.10 * exp(-max(dU, 0.0) / 2.5);
+    if (d > 0.0 && sh > 0.004) {
+        float lf = luma(backdrop(p, 5.0));
+        float hf = luma(backdrop(p, 1.0));
+        float busy = saturate(abs(hf - lf) * 5.0);
+        sh *= clamp(0.75 + 0.9 * busy - 0.4 * lf * (1.0 - busy), 0.35, 1.5);
+    }
+
+    float aa = saturate(0.5 - d);
+    float3 col = 0;
+
+    if (aa > 0.0) {
+        float2 g = float2(sceneDistance(p + float2(1, 0)) - sceneDistance(p - float2(1, 0)),
+                          sceneDistance(p + float2(0, 1)) - sceneDistance(p - float2(0, 1)));
+        float gl = length(g);
+        g = gl > 1e-4 ? g / gl : float2(0, 0);
+
+        float3 lightBody = float3(1.0, 1.0, 1.0);
+        float3 darkBody = float3(0.07, 0.07, 0.08);
+
+        // Scattering. Default: the liquid-glass prototype's rule - clear glass barely blurs, regular
+        // glass blurs more the thicker it is. A shape can ask for an explicit frost instead (text
+        // panels do). The Tinted end of the slider adds to either.
+        float lod;
+        if (f.autos > 0.5) {
+            // the user wants no blur to be seen: the backdrop as it is (it was 1.3 .. 2.6)
+            lod = -log2(S);
+            lod += clarity * 1.6;
+        } else {
+            lod = 4.0 * saturate(f.frost * 0.25 + clarity * 0.5);      // text panels: enough to read on, no more
+        }
+        // mip level = log2(blur radius in px), so the blur grows with the display scale
+        lod = max(lod + f.bias + log2(S), 0.0);
+        float inset = max(-dU, 0.0);
+        // the Dock's Clear icons came after this glass: the same small lenses as in the recipe's
+        Inlay il = inlays(p, S);
+        lod = lerp(lod, log2(S) + 1.6, il.inside);
+
+        if (matte) {
+            // Reduce Transparency: a matte fill. A heavily blurred hint of the backdrop keeps the
+            // surface from looking like a flat sticker; no refraction, no see-through.
+            float3 hint = backdrop(p, 5.0);
+            float3 body = lerp(lightBody, darkBody * 1.6, dark);
+            col = lerp(hint, body, 0.93);
+        } else {
+            // ---- lensing: a convex squircle bezel, h(u) = (1 - u^4)^(1/4), refracted with Snell's law.
+            // The flat middle passes light straight through; the rim bends it sharply inward.
+            float bez = clamp(f.size * 0.46, 11.0, 50.0);
+            float depth = bez * lerp(1.5, 2.3, thick);
+            float t = saturate(-dU / bez);
+            float u = 1.0 - t;
+            float u4 = u * u * u * u;
+            float slope = min(u * u * u / pow(max(1.0 - u4, 1e-3), 0.75), 7.0);
+            float thI = atan(slope);
+            float3 thR = asin(sin(thI) / float3(1.47, 1.50, 1.53));    // slight dispersion
+            float3 disp = depth * tan(thI - thR) * S;
+
+            // ---- scattering
+            float2 at = p - g * disp.g + il.shift;
+            [branch] if (abs(disp.r - disp.b) > 0.2) {
+                col.r = softSample(p - g * disp.r + il.shift, lod).r;
+                col.g = softSample(at, lod).g;
+                col.b = softSample(p - g * disp.b + il.shift, lod).b;
+            } else {
+                col = softSample(at, lod);
+            }
+
+            // ambient brightness of what is behind this part of the glass
+            float amb = luma(backdrop(at, 6.0));
+            col *= 1.0 - il.inside * (0.18 + 0.30 * smoothstep(0.35, 0.85, amb));
+
+            if (f.variant > 0.5) {
+                // clear: no adaptation, a dimming layer (35%) when the content is bright; the
+                // Tinted end of the slider turns it into a tinted body instead
+                col *= 1.0 - 0.35 * smoothstep(0.45, 0.85, amb) * (1.0 - clarity);
+                float tint = clarity * 0.58;
+                float3 body = lerp(lightBody, darkBody, dark);
+                col = lerp(col, body, tint);
+            } else {
+                // regular: adapts its luminosity - lighter glass over light content, darker over
+                // dark. Small elements flip fully, large ones only lean, so they stay calm.
+                float light = smoothstep(0.30, 0.62, amb);
+                float mode = 1.0 - dark;
+                float shown = lerp(mode, light, saturate(f.adapt));
+                float3 body = lerp(darkBody, lightBody, shown);
+                float l = luma(col);
+                col = lerp(float3(l, l, l), col, lerp(1.28, 1.05, clarity));   // vibrancy
+                // and the least tint: neither darker nor lighter than what is behind (it was 0.20 .. 0.13)
+                float baseTint = f.autos > 0.5 ? 0.03 : 0.12;
+                // the near-black body only holds bright content back; over dark content it made the glass a patch
+                // darker than the desktop. There the glass has a trace of light instead.
+                float night = (1.0 - shown) * (1.0 - light);
+                baseTint *= 1.0 - night;
+                col = lerp(col, float3(1.0, 1.0, 1.0), 0.025 * night * (1.0 - clarity));
+                float tint = baseTint + (0.62 - baseTint) * clarity;
+                col = lerp(col, body, tint);
+            }
+        }
+
+        // ---- highlights: the light sits up-left and shifts with the pointer, travelling around the rim
+        float ca = cos(uLight.w), sa = sin(uLight.w);
+        float2 L0 = normalize(float2(-0.55, -0.83));
+        float2 L = float2(L0.x * ca - L0.y * sa, L0.x * sa + L0.y * ca);
+        float nd = dot(g, L);
+        float rim = smoothstep(2.2 * S, 0.0, -d);
+        float tone = lerp(1.0, 0.62, clarity);
+        if (matte) tone = 0.18;
+        float bezelU = 1.0 - saturate(inset / max(clamp(f.size * 0.46, 11.0, 50.0), 1.0));
+        col += tone * rim * (pow(saturate(nd), 1.5) * 0.9 + pow(saturate(-nd), 2.2) * 0.5 + 0.08);
+        col += tone * il.rim;
+        if (!matte) {
+            // broad soft sheen over the bezel on the lit side, faint shading on the far side
+            col += tone * 0.10 * bezelU * bezelU * bezelU * saturate(nd * 0.5 + 0.5);
+            // (a share of the light there, not a fixed amount: that took a fifth of a dark desktop's)
+            col *= 1.0 - 0.05 * bezelU * bezelU * saturate(-nd) * (1.0 - rim) * smoothstep(0.2, 0.6, luma(col));
+        }
+
+        // ---- illumination from within: starts under the pointer and spreads through the glass
+        float glow = uLight.z;
+        if (glow > 0.001 && !matte) {
+            float sigma = (50.0 + 260.0 * glow) * S;
+            float q = length(p - uLight.xy) / sigma;
+            col += glow * exp(-q * q) * (0.20 + 0.25 * bezelU * bezelU);
+        }
+
+        // ---- Increase Contrast: an outline that does not depend on the backdrop
+        if (contrast) {
+            float outline = saturate(1.0 - abs(dU + 1.0) / 1.0);
+            float3 ink = lerp(float3(0.0, 0.0, 0.0), float3(1.0, 1.0, 1.0), dark);
+            col = lerp(col, ink, outline * 0.85);
+            col = lerp(col, lerp(lightBody, darkBody, dark), 0.18);
+        }
+        col = saturate(col);
+    }
+
+    float a = aa + (1.0 - aa) * sh;
+    if (matte) a = aa + (1.0 - aa) * sh * 0.6;
+    return float4(col * aa, a) * saturate(f.opacity);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The recipe's glass
 // ---------------------------------------------------------------------------------------------
 
 float4 ps(float4 sv : SV_Position) : SV_Target {
     float2 p = sv.xy;
+    if (uMisc.z > 0.5) return prototypeGlass(p);
     float S = max(uView.z, 0.25);
     float clarity = saturate(uLook.x);
     float dark = saturate(uLook.y);
@@ -313,7 +497,7 @@ float4 ps(float4 sv : SV_Position) : SV_Target {
     float ds = sceneDistance(p - float2(0, uR8.y * S)) / S;
     float sigma = lerp(8.0, 16.0, thick);
     float shOpacity = lerp(uR8.x, 0.45, dark * panel);
-    float sh = shOpacity / (1.0 + exp(1.702 * ds / sigma));
+    float sh = saturate(shOpacity * uM2.w) / (1.0 + exp(1.702 * ds / sigma));
 
     float aa = saturate(0.5 - d);
     float3 col = 0;
@@ -324,6 +508,15 @@ float4 ps(float4 sv : SV_Position) : SV_Target {
         float gl = length(g);
         g = gl > 1e-4 ? g / gl : float2(0, 0);
         float inset = max(-dU, 0.0);
+
+        // The direction the glass bends in. Deep inside, the edge's normal flips where two sides are equally near, and
+        // a bending edge wider than the corner showed that as a crease; measured over a step that grows with the
+        // depth it turns gradually, and weakens where the sides pull against each other.
+        float2 bend = g;
+        float step = inset * S * 0.8;
+        if (step > 1.0)
+            bend = float2(sceneDistance(p + float2(step, 0)) - sceneDistance(p - float2(step, 0)),
+                          sceneDistance(p + float2(0, step)) - sceneDistance(p - float2(0, step))) / (2.0 * step);
 
         float3 lightBody = float3(1.0, 1.0, 1.0);
         float3 darkBody = float3(0.07, 0.07, 0.08);
@@ -339,7 +532,10 @@ float4 ps(float4 sv : SV_Position) : SV_Target {
         if (f.autos > 1.5) lod += clarity * 1.6;
         if (f.variant > 0.5) lod = log2(S) * 0.5;
         if (panel > 0.5) lod = max(lod, lerp(0.35, 4.0, saturate(f.frost + clarity * 0.5)) + log2(S));
-        lod = max(lod + f.bias, 0.0);
+        // text panels follow a clearer material only a little and keep their body, so what is written on them reads
+        float frost = uM1.z < 0.0 ? uM1.z * lerp(1.0, 0.15, panel) : uM1.z;
+        float bodied = lerp(uM1.w, max(uM1.w, 1.0), panel);
+        lod = max(lod + f.bias + frost, 0.0);
         Inlay il = inlays(p, S);
         // an inlay is clear glass that scatters a little, so a busy backdrop does not fight the symbol on it
         lod = lerp(lod, log2(S) + 1.6, il.inside);
@@ -352,8 +548,12 @@ float4 ps(float4 sv : SV_Position) : SV_Target {
             col = lerp(hint, body, 0.93);
         } else {
             // ---- background: the backdrop, blurred as much as the distance stops say
-            float2 q = p + il.shift;
-            float3 sharp = backdrop(q, f.variant > 0.5 ? 0.0 : log2(S));
+            // the face as a lens: a bulging one looks nearer to its middle, a hollow one further out
+            // (never by more than FACE_REACH points: little is captured around a menu, and the Dock is long)
+            float2 face = -(p - f.centre) * uM0.x;
+            face /= 1.0 + length(face) / (FACE_REACH * S);
+            float2 q = p + il.shift + face;
+            float3 sharp = backdrop(q, f.variant > 0.5 ? 0.0 : max(log2(S) + min(frost, 0.0), 0.0));
             float3 back = lerp(sharp, frostSample(q, lod), blurOpacity(-inset));
 
             // ---- refraction: GlassBackground's inner and outer refraction, each with the quarter-circle
@@ -364,20 +564,22 @@ float4 ps(float4 sv : SV_Position) : SV_Target {
             float small = max(min(f.size, 200.0), 1.0);      // tiny shapes cannot bend light from beyond them
             // the Dock asks for a stronger lens (DOCK_LENS): at the recipe's strength it was barely visible
             float lens = f.autos > 1.5 ? DOCK_LENS : 1.0;
-            float shift = lens * (refraction(uR0.x, min(uR0.y * lens, small), inset) + refraction(uR0.z, min(uR0.w * lens, small), inset));
-            float2 A = g * shift * S;
-            float2 B = g * abs(shift) * DISPERSION * S;
-            float2 base = p + A + il.shift;
+            float reach = lens * uM0.w;
+            float shift = lens * uM0.z * (refraction(uR0.x, min(uR0.y * reach, small), inset) + refraction(uR0.z, min(uR0.w * reach, small), inset));
+            float2 A = bend * shift * S;
+            float2 B = bend * abs(shift) * uM1.y * S;
+            float2 base = p + A + il.shift + face;
+            bool soft = panel > 0.5 || uM1.z > 0.0;      // one tap of a high mip shows its blocks
             float3 acc = 0;
             [unroll] for (int k = 0; k < 3; k++) {
                 float t = 1.0 - k / 3.0;                     // 1, 2/3, 1/3
-                float3 c = panel > 0.5 ? frostSample(base + B * t, lod) : backdrop(base + B * t, lod);
+                float3 c = soft ? frostSample(base + B * t, lod) : backdrop(base + B * t, lod);
                 acc.r += c.r * t;
                 acc.g += c.g * (1.0 - t);
             }
             [unroll] for (int m = 0; m < 4; m++) {
                 float t = m / 3.0;                           // 0, 1/3, 2/3, 1
-                float3 c = panel > 0.5 ? frostSample(base - B * t, lod) : backdrop(base - B * t, lod);
+                float3 c = soft ? frostSample(base - B * t, lod) : backdrop(base - B * t, lod);
                 acc.g += c.g * (1.0 - t);
                 acc.b += c.b * t;
             }
@@ -389,7 +591,7 @@ float4 ps(float4 sv : SV_Position) : SV_Target {
 
             // ---- face: the colour matrix (saturation around Rec. 709 luma, black and white points)
             float l = luma(col);
-            float3 faced = uR8.w + (l + (col - l) * uR4.z) * (uR8.z - uR8.w);
+            float3 faced = uR8.w + (l + (col - l) * uR4.z * uM2.x) * (uR8.z - uR8.w);
             col = lerp(col, faced, uR4.w);
 
             // ambient brightness of what is behind this part of the glass
@@ -414,33 +616,49 @@ float4 ps(float4 sv : SV_Position) : SV_Target {
                 // every regular glass has the prototype's body veil (light over light content, dark over dark)
                 // (the Dock's own body below replaces this veil: both together made it murky)
                 float baseTint = f.autos > 1.5 ? 0.0 : lerp(0.20, 0.13, thick);
-                col = lerp(col, body, baseTint + (0.62 - baseTint) * clarity);
+                baseTint = min(baseTint * bodied, 0.9);
+                col = lerp(col, body, baseTint + max(0.62 - baseTint, 0.0) * clarity);
                 if (f.autos > 1.5) {
                     // the Dock's fill in the Tahoe design files ("Desktop Templates"): a grey in luminosity
                     // mode (#454545 at 50 % dark, #4D4D4D at 30 % light), #1A1A1A at 10 % plus-darker and white
                     // at 8 % lighten. Over a blurred backdrop the full share read as murky glassmorphism; over
                     // the clear one it is kept at a third, enough to keep a body on flat backdrops.
                     float grey = lerp(0.302, 0.2706, dark);
-                    float share = lerp(0.30, 0.50, dark) * 0.55;
+                    float share = min(lerp(0.30, 0.50, dark) * 0.55 * bodied, 0.9);
                     float l0 = luma(col);
                     col = saturate(col + (lerp(l0, grey, share) - l0));
-                    col = lerp(col, max(col + 0.102 - 1.0, 0.0), 0.1);       // plus-darker: dst + src - 1
-                    col = lerp(col, float3(1.0, 1.0, 1.0), 0.08);
+                    col = lerp(col, max(col + 0.102 - 1.0, 0.0), 0.1 * min(bodied, 2.0));       // plus-darker: dst + src - 1
+                    col = lerp(col, float3(1.0, 1.0, 1.0), 0.08 * min(bodied, 2.0));
                 }
             }
+        }
+
+        // ---- the material's film and volume, over the edge (nothing for PLAIN)
+        float slope = 1.0 - saturate(inset / max(min(18.0 * uM0.w, f.size), 1.0));
+        slope *= slope;
+        if (uM1.x > 0.0 && !matte) {
+            // a thin film: its colour runs across the piece and around the edge, strongest at the edge
+            float run = dot(p - f.centre, float2(0.8, 0.6)) / (S * 190.0) + 0.55 * slope + 0.12 * dot(bend, float2(0.6, -0.8)) * slope;
+            float3 film = 0.5 + 0.5 * cos(6.2831853 * (run + float3(0.0, 0.33, 0.67)));
+            float much = uM1.x * lerp(0.16, 0.75, slope);
+            col = lerp(col, 1.0 - (1.0 - col) * (1.0 - 0.6 * film), much);
         }
 
         // ---- specular: key and fill light around the rim, a band `height` thick inset by |effectOffset|
         float ca = cos(uLight.w), sa = sin(uLight.w);
         float2 L0 = normalize(float2(-0.55, -0.83));
         float2 Lk = float2(L0.x * ca - L0.y * sa, L0.x * sa + L0.y * ca);
+        // raised: shaded where the edge faces away from the key light; pressed in: where it faces the light. No
+        // light on the other side: it read as a smudge of glow (the rim below is the highlight)
+        float lit = dot(bend, Lk) * uM0.y * slope * (matte ? 0.0 : 1.0);
+        col *= 1.0 + clamp(lit, -1.0, 0.0) * 0.6;
         float theta = atan2(g.y, g.x) - atan2(Lk.y, Lk.x);
         float key = lobe(theta - uR5.y, uR5.z);
         float fill = lobe(theta - uR6.y, uR6.z);
         float offset = abs(uR7.z);
-        float bandK = pow(saturate(1.0 - abs(inset - offset) / max(uR5.w, 1e-3)), 1.0 / max(uR7.x, 1e-3));
-        float bandF = pow(saturate(1.0 - abs(inset - offset) / max(uR6.w, 1e-3)), 1.0 / max(uR7.x, 1e-3));
-        float spec = uR7.y * (uR5.x * key * bandK + uR6.x * fill * bandF) * (f.autos > 1.5 ? DOCK_RIM : 1.0);
+        float bandK = pow(saturate(1.0 - abs(inset - offset) / max(uR5.w * uM2.z, 1e-3)), 1.0 / max(uR7.x, 1e-3));
+        float bandF = pow(saturate(1.0 - abs(inset - offset) / max(uR6.w * uM2.z, 1e-3)), 1.0 / max(uR7.x, 1e-3));
+        float spec = uM2.y * uR7.y * (uR5.x * key * bandK + uR6.x * fill * bandF) * (f.autos > 1.5 ? DOCK_RIM : 1.0);
         float tone = matte ? 0.18 : 1.0;
         col += tone * (spec + il.rim);
 

@@ -1,0 +1,16 @@
+[package]
+name = "macify-glass-studio"
+description = "Glass Studio: Macify's own glass with other materials, to choose one by looking at it. Not part of the setup."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "glass-studio"
+path = "src/main.rs"
+
+[dependencies]
+macify-glass.workspace = true
+macify-ui.workspace = true
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

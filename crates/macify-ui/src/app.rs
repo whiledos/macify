@@ -326,6 +326,11 @@ pub trait App {
         true
     }
 
+    /// What the glass inside the window is made of.
+    fn material(&self) -> macify_glass::material::Material {
+        macify_glass::material::MACIFY
+    }
+
     /// The pixels for an image key; asked again until it gives them (they may be loaded in the background).
     fn image(&mut self, _key: &str) -> Option<Pixels> {
         None

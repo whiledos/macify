@@ -156,6 +156,26 @@ fn glass_looks_the_same_at_any_display_scale() {
     assert!(difference < 4.0, "1x and 2x differ by {difference} levels on average");
 }
 
+/// Glass over a dark desktop used to be a darker patch on it: a fixed shade and a near-black body took up to a fifth
+/// of what little light there is. Neither the Dock nor a menu may be darker than what is behind it, nor a grey veil.
+#[test]
+fn glass_over_a_dark_desktop_is_not_darker_than_the_desktop() {
+    let r = renderer();
+    for colour in [[24, 24, 40], [40, 38, 66], [70, 66, 110]] {
+        let back = Image::solid(620, 190, colour);
+        let behind = luminance([colour[0], colour[1], colour[2], 255]);
+        let bar = Shape::rounded([310.0, 95.0], [280.0, 41.0], 30.0);
+        for (name, shape) in [("dock", bar.dock_body()), ("menu", bar.frost(0.6).adapt(0.0))] {
+            let scene = Scene::new([620.0, 190.0], 1.0, Look { dark: true, ..Look::default() }).with(shape);
+            let image = r.render(&back, &scene).unwrap();
+            for y in (60..=130).step_by(5) {
+                let now = luminance(image.pixel(310, y));
+                assert!(now >= behind - 1.0 && now < behind + 14.0, "{name} over {colour:?} at y {y}: {now:.1}, the desktop is {behind:.1} (of 255)");
+            }
+        }
+    }
+}
+
 // ---- golden frames ---------------------------------------------------------------------------
 
 fn golden(name: &str, image: &Image) {

@@ -63,6 +63,7 @@ fn scene(layout: &Layout, size: (u32, u32), options: &Options) -> Option<Scene> 
             .adapt(glass.adapt)
             .opacity(item.opacity);
         shape.frost = glass.frost;
+        shape.dock_body = glass.dock;
         scene.shapes.push(shape);
     }
     (!scene.shapes.is_empty()).then_some(scene)
@@ -89,7 +90,11 @@ pub fn paint(renderer: &mut Renderer, engine: &mut Engine, target: &Target, laye
         }
     }
     let theme = engine.theme.clone();
-    let glass = if real_glass(&theme, options) { scene(engine.layout(), (target.width, target.height), options) } else { None };
+    let material = engine.app().material();
+    let mut glass = if real_glass(&theme, options) { scene(engine.layout(), (target.width, target.height), options) } else { None };
+    if let Some(scene) = &mut glass {
+        scene.material = material;
+    }
     let clear = match options.backdrop {
         Backdrop::Solid(color) => color,
         _ => Color::default(),

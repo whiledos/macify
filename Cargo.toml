@@ -24,6 +24,7 @@ members = [
     "app/apps",
     "app/guard",
     "tools/measure",
+    "tools/glass-studio",
 ]
 
 [workspace.package]

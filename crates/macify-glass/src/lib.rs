@@ -9,6 +9,7 @@ pub mod engine;
 pub mod gfx;
 pub mod lab;
 pub mod look;
+pub mod material;
 pub mod monitors;
 pub mod offscreen;
 pub mod pipeline;
