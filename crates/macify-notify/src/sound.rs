@@ -110,15 +110,26 @@ pub fn play(sound: Sound) {
     if !macify_core::settings::get().general.interface_sounds {
         return;
     }
-    let wave = cached(sound);
-    unsafe {
-        let _ = PlaySoundW(PCWSTR(wave.as_ptr() as *const u16), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+    if !start(sound) {
+        macify_core::log::warn(format!("could not play {sound:?}: {}", std::io::Error::last_os_error()));
     }
+}
+
+fn start(sound: Sound) -> bool {
+    let wave = cached(sound);
+    unsafe { PlaySoundW(PCWSTR(wave.as_ptr() as *const u16), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT) }.as_bool()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "makes a sound; needs an output device"]
+    fn the_ding_is_accepted_by_windows() {
+        assert!(start(Sound::Ding), "{}", std::io::Error::last_os_error());
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
 
     #[test]
     fn every_sound_is_a_valid_short_wave_file() {

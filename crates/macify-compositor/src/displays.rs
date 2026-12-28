@@ -181,6 +181,8 @@ impl App {
                 None => self.capture = Some(Capture::desktop(&self.gfx, &visible, notify, WM_FRAME)?),
             }
             self.restyle();
+            // a display is free: show the banners that waited for a fullscreen program to go
+            self.take_notes();
         }
         if !self.dock_covered() && self.dock.is_hidden() {
             self.dock.show(true);

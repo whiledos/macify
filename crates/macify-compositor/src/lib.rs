@@ -604,8 +604,15 @@ impl App {
         let active = monitors::active();
         let screen = self.displays.iter().find(|d| !d.covered && d.monitor.handle == active.handle)
             .or_else(|| self.displays.iter().find(|d| !d.covered)).map(|d| d.monitor);
-        for note in macify_notify::drain() {
-            let Some(m) = screen else { continue };
+        let Some(m) = screen else {
+            // a fullscreen program covers every display: ring now, show the banner once it is gone
+            if macify_notify::hold() {
+                macify_notify::sound::play(macify_notify::sound::Sound::Ding);
+            }
+            return;
+        };
+        let held = macify_notify::take_held().into_iter().map(|note| (note, false));
+        for (note, ring) in held.chain(macify_notify::drain().into_iter().map(|note| (note, true))) {
             let visible = |b: &&Banner| b.screen == m.rect && !b.leaving();
             if self.banners.iter().filter(visible).count() >= 4
                 && let Some(oldest) = self.banners.iter_mut().find(|b| b.screen == m.rect && !b.leaving())
@@ -615,7 +622,9 @@ impl App {
             let top = m.rect.top as f32 + 44.0 * m.scale() + self.banners.iter().filter(visible).map(Banner::slot).sum::<f32>();
             match Banner::new(&self.gfx, &note, note.icon.as_ref(), top, m) {
                 Ok(banner) => {
-                    macify_notify::sound::play(macify_notify::sound::Sound::Ding);
+                    if ring {
+                        macify_notify::sound::play(macify_notify::sound::Sound::Ding);
+                    }
                     self.banners.push(banner)
                 }
                 Err(error) => log::error(format!("could not show a notification: {error}")),

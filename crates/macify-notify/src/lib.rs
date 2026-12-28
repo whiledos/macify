@@ -76,7 +76,30 @@ pub fn drain() -> Vec<Note> {
     std::mem::take(&mut *QUEUE.lock().unwrap())
 }
 
-/// A text that fits a banner: control characters and runs of blanks become single spaces, and it is
+/// Notes that came while a fullscreen program covered every display; their banners wait for a free one.
+static HELD: Mutex<Vec<Note>> = Mutex::new(Vec::new());
+/// As many as fit on the screen at once; older ones are still in the Notification Center.
+const HELD_LIMIT: usize = 4;
+
+/// Put aside what is queued until a display is free. Returns whether there was anything new.
+pub fn hold() -> bool {
+    let fresh = drain();
+    if fresh.is_empty() {
+        return false;
+    }
+    let mut held = HELD.lock().unwrap();
+    held.extend(fresh);
+    let extra = held.len().saturating_sub(HELD_LIMIT);
+    held.drain(..extra);
+    true
+}
+
+/// The notes put aside by [`hold`], oldest first.
+pub fn take_held() -> Vec<Note> {
+    std::mem::take(&mut *HELD.lock().unwrap())
+}
+
+/// A text that fits a banner:control characters and runs of blanks become single spaces, and it is
 /// cut at `max` characters with an ellipsis.
 pub fn tidy(text: &str, max: usize) -> String {
     let mut out = String::new();
@@ -107,8 +130,29 @@ mod tests {
         assert_eq!(tidy("", 5), "");
     }
 
+    /// The queue is shared by the whole process, so tests that use it take turns.
+    static QUEUE_TESTS: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn notes_wait_while_every_display_is_covered() {
+        let _turn = QUEUE_TESTS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        drain();
+        take_held();
+        assert!(!hold(), "nothing was queued");
+        for title in ["1", "2", "3", "4", "5"] {
+            push(Note { app: String::new(), title: title.into(), body: String::new(), icon: None });
+            assert!(hold(), "each new note is announced");
+        }
+        assert!(!hold(), "a waiting note is not announced again");
+        assert!(drain().is_empty());
+        let titles: Vec<_> = take_held().into_iter().map(|note| note.title).collect();
+        assert_eq!(titles, ["2", "3", "4", "5"]);
+        assert!(take_held().is_empty());
+    }
+
     #[test]
     fn the_queue_hands_over_everything_once() {
+        let _turn = QUEUE_TESTS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         push(Note { app: String::new(), title: "one".into(), body: String::new(), icon: None });
         push(Note { app: String::new(), title: "two".into(), body: String::new(), icon: None });
         let got = drain();
