@@ -34,7 +34,7 @@ fn summon(screen: RECT, dock: RECT, point: POINT, covered: bool) -> bool {
         && (screen.left + 6..screen.right - 6).contains(&point.x)
 }
 
-fn covers(frame: RECT, screen: RECT) -> bool {
+pub(super) fn covers(frame: RECT, screen: RECT) -> bool {
     frame.left <= screen.left && frame.top <= screen.top
         && frame.right >= screen.right && frame.bottom >= screen.bottom
 }
@@ -44,6 +44,19 @@ fn covers(frame: RECT, screen: RECT) -> bool {
 /// reaching over the whole screen; a program going fullscreen drops the frame.
 pub(super) fn fullscreen_style(style: u32) -> bool {
     style & WS_CAPTION.0 != WS_CAPTION.0 && !maximized_window(style)
+}
+
+/// The same for a live window. Minecraft's borderless mode (SDL) keeps the title bar in its style and only draws
+/// over it, so a window whose content fills its whole frame counts as one without a title bar.
+pub(super) fn fullscreen_window(window: HWND, frame: RECT) -> bool {
+    let style = unsafe { GetWindowLongW(window, GWL_STYLE) } as u32;
+    let mut client = RECT::default();
+    fullscreen_style(style)
+        || unsafe { GetClientRect(window, &mut client) }.is_ok() && frameless(style, frame, client)
+}
+
+fn frameless(style: u32, frame: RECT, client: RECT) -> bool {
+    !maximized_window(style) && client.right == frame.right - frame.left && client.bottom == frame.bottom - frame.top
 }
 
 fn maximized_window(style: u32) -> bool {
@@ -75,8 +88,7 @@ fn fullscreen_on(screen: RECT, front: HWND, wins: &[Win]) -> bool {
             if apps::is_macify_process(pid) && !wins.iter().any(|win| win.hwnd == window) {
                 continue;
             }
-            let style = GetWindowLongW(window, GWL_STYLE) as u32;
-            return fullscreen_style(style) && covers(frame, screen);
+            return covers(frame, screen) && fullscreen_window(window, frame);
         }
     }
     false
@@ -225,6 +237,19 @@ mod tests {
         assert!(fullscreen_style(0x1407_0000));
         // an ordinary framed window never is
         assert!(!fullscreen_style(0x15CF_0000));
+    }
+
+    #[test]
+    fn a_borderless_game_that_keeps_the_title_bar_style_is_fullscreen() {
+        // Minecraft 26.3, borderless: one pixel wider than the screen, the content over the whole window
+        let frame = RECT { right: 3441, ..MAIN };
+        assert!(!fullscreen_style(0x96CF_0000));
+        assert!(frameless(0x96CF_0000, frame, frame) && covers(frame, MAIN));
+        // the same window with its title bar back
+        let framed = RECT { left: -8, top: 37, right: 3448, bottom: 1358 };
+        assert!(!frameless(0x16CF_0000, framed, RECT { left: 0, top: 0, right: 3440, bottom: 1282 }));
+        // a maximized window that draws its own title bar stays a window
+        assert!(!frameless(0x17CF_0000, MAIN, MAIN));
     }
 
     #[test]

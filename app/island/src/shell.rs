@@ -135,8 +135,14 @@ fn island_screen_covered(own: HWND, last: &mut HWND) -> bool {
         if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
             return false;
         }
+        if GetWindowRect(fg, &mut rect).is_err() || !covers(rect) {
+            return false;
+        }
+        // a borderless game (Minecraft) may keep the title bar in its style while its content fills the window
+        let mut client = RECT::default();
         GetWindowLongW(fg, GWL_STYLE) as u32 & WS_CAPTION.0 != WS_CAPTION.0
-            && GetWindowRect(fg, &mut rect).is_ok() && covers(rect)
+            || !IsZoomed(fg).as_bool() && GetClientRect(fg, &mut client).is_ok()
+                && client.right == rect.right - rect.left && client.bottom == rect.bottom - rect.top
     }
 }
 

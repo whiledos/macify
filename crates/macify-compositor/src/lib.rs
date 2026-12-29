@@ -1695,8 +1695,7 @@ fn reaches_under_strip(window: HWND, monitor: Monitor) -> bool {
         let screen = monitor.rect;
         // a borderless window over the whole screen is a game in "windowed fullscreen", even when it is behind
         let style = GetWindowLongW(window, GWL_STYLE) as u32;
-        let covers = seen.left <= screen.left && seen.top <= screen.top && seen.right >= screen.right && seen.bottom >= screen.bottom;
-        if covers && displays::fullscreen_style(style) {
+        if displays::covers(seen, screen) && displays::fullscreen_style(style) {
             return false;
         }
         overlaps_strip(seen, monitor.work, screen)
@@ -1750,6 +1749,10 @@ fn keep_below_bar(window: HWND) {
         let Some(monitor) = monitors::for_window(window) else { return };
         let top = (monitor.rect.top + shell::taken_top_on(monitor.rect)).max(monitor.work.top);
         let screen = monitor.rect;
+        // a borderless game may keep the title bar in its style: moved down, it would no longer cover the screen
+        if displays::covers(frame, screen) && displays::fullscreen_window(window, frame) {
+            return;
+        }
         if under_bar(frame, top, screen) {
             let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
             let _ = SetWindowPos(window, None, frame.left, top, 0, 0, flags);
