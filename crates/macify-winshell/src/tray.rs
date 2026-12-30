@@ -33,6 +33,9 @@ const HAS_TIP: u32 = 4;
 const HAS_STATE: u32 = 8;
 const HAS_GUID: u32 = 0x20;
 const SELECT: u32 = WM_USER;
+/// What SHQueryUserNotificationState sends to the first `Shell_TrayWnd`. Explorer's answer has to come back: with 0
+/// programs such as Discord take it that Windows shows no notifications now and do not post theirs.
+const NOTIFICATION_STATE: u32 = WM_USER + 239;
 
 #[repr(C)]
 struct Notify {
@@ -316,7 +319,7 @@ unsafe extern "system" fn host(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 }
                 LRESULT(0)
             }
-            WM_COMMAND | WM_ACTIVATEAPP => explorer.map_or(LRESULT(0), |explorer| forward(explorer, msg, wparam, lparam)),
+            WM_COMMAND | WM_ACTIVATEAPP | NOTIFICATION_STATE => explorer.map_or(LRESULT(0), |explorer| forward(explorer, msg, wparam, lparam)),
             WM_USER..0xC000 => {
                 if let Some(explorer) = explorer {
                     let _ = PostMessageW(Some(explorer), msg, wparam, lparam);
