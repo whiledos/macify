@@ -28,7 +28,7 @@ pub const PRESETS: [(&str, &str); 9] = [
 /// The sidebar, in System Settings' order: general settings, then Macify's.
 const NAV: [&[&str]; 2] = [
     &["general", "accessibility", "appearance", "menubar", "dock", "spotlight", "notifications"],
-    &["island", "switcher", "missioncontrol", "windows", "finder"],
+    &["island", "switcher", "finder"],
 ];
 
 fn color(hex: &str) -> Color {
@@ -45,8 +45,6 @@ pub fn badge_of(panel: &str) -> (Symbol, Color) {
         "dock" => (Symbol::Dock, color("#2c2c2e")),
         "menubar" => (Symbol::MenuBar, color("#5ac8fa")),
         "island" => (Symbol::Island, color("#30d158")),
-        "windows" => (Symbol::Windows, color("#bf5af2")),
-        "missioncontrol" => (Symbol::Mission, color("#ff375f")),
         "switcher" => (Symbol::Switcher, color("#ff9f0a")),
         "finder" => (Symbol::Finder, color("#1e88ff")),
         "spotlight" => (Symbol::Search, color("#8e8e93")),

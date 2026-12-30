@@ -40,12 +40,11 @@ in `%LOCALAPPDATA%\Macify\previous`.
 | **Dock** | Magnification, Genie and Scale minimizing, window previews, recent apps, autohide, five icon styles. |
 | **Menu bar** | The menu of the app in front, the clock, status icons and the volume. |
 | **Control Center** | Wi-Fi, Bluetooth, brightness and sound, with a panel for devices and per-app levels. |
-| **Notifications** | Macify banners and a Notification Center. |
+| **Notifications** | Macify banners, alerts in place of Windows message boxes (can be turned off) and a Notification Center. |
 | **Spotlight** | Apps, files, settings and calculations, plus an Apps view. |
 | **Finder** | A file manager in Liquid Glass. File Explorer stays available. |
 | **App Switcher** | Alt+Tab through apps, with the windows of the selected one. |
-| **Mission Control** | Every window as a live thumbnail, App Exposé and Hot Corners. |
-| **Tiling** | Drag a window to an edge or a corner. |
+| **Mission Control** | Every window as a live thumbnail, and App Exposé. |
 | **Dynamic Island** | Music, calls and volume at the top of the screen. |
 
 The interface is in English, Russian and Ukrainian. Macify uses the SF Pro font if you have it, and Segoe UI if not.
@@ -56,7 +55,7 @@ Choose **Extend** in Windows display settings. Macify follows the arrangement an
 including displays above or to the left of the primary one.
 
 - Each display has a menu bar. The active one is brighter. Menus, Control Center and Notification Center open on the screen you use.
-- There is one Dock. Rest the pointer against the bottom edge of the other screen for about 0.35 seconds to bring it there. The corners are reserved for Hot Corners.
+- There is one Dock. Rest the pointer against the bottom edge of the other screen for about 0.35 seconds to bring it there.
 - Mission Control groups windows by display. Spotlight opens on the pointer’s screen and Alt+Tab follows the active window.
 - A fullscreen video or game hides the bars on its display. The other display stays available.
 - Dynamic Island stays on the primary display. Genie animates windows on the same screen as the Dock. Windows on another screen minimize directly.
@@ -80,9 +79,9 @@ Open them from the menu bar logo → **System Settings…**
 | To change | Go to |
 |---|---|
 | Light or dark, accent colour, how clear the glass is | **Appearance** |
-| Dock size, magnification, icon style, window previews | **Desktop & Dock** |
+| Dock size, magnification, icon style, window previews | **Dock** |
 | Alt+Tab | **App Switcher** |
-| Corners of the screen | **Mission Control & Hot Corners** |
+| Banners, alerts, interface sounds | **Notifications** |
 | Less motion or transparency, more contrast | **Accessibility** |
 | Start with Windows, language | **General** |
 

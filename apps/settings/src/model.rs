@@ -209,11 +209,11 @@ mod tests {
     #[test]
     fn setting_numbers_keeps_counts_whole() {
         let mut settings = serde_json::to_value(Settings::default()).unwrap();
-        set(&mut settings, "hotCorners.dwellMs", number(250.0));
+        set(&mut settings, "switcher.hudDelayMs", number(250.0));
         set(&mut settings, "dock.size", number(0.8999999));
         set(&mut settings, "no.such", number(1.0));
         let back = macify_core::settings::from_value(&settings).unwrap();
-        assert_eq!(back.hot_corners.dwell_ms, 250.0);
+        assert_eq!(back.switcher.hud_delay_ms, 250.0);
         assert!((back.dock.size - 0.9).abs() < 1e-6);
         assert!(get(&settings, "no.such").is_none());
     }

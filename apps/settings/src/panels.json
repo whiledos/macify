@@ -27,10 +27,11 @@
       ]
     },
     {
-      "id": "notifications", "title": "Notifications & Sounds", "section": "system", "blurb": "Banners for the notifications of other programs, and interface sounds.",
+      "id": "notifications", "title": "Notifications", "section": "system", "blurb": "Banners, alerts and interface sounds.",
       "groups": [
         { "rows": [
           {"label": "Macify notifications", "help": "Show the notifications of other programs as Macify banners instead of Windows' own.", "path": "general.replaceSystemNotifications", "control": "toggle", "keywords": "toast banner notification center replace"},
+          {"label": "Macify alerts", "help": "Show the message boxes of other programs as Macify alerts instead of Windows' own.", "path": "general.replaceMessageBoxes", "control": "toggle", "keywords": "alert dialog message box window replace"},
           {"label": "Interface sounds", "help": "Short sounds for the Trash, screenshots and notifications.", "path": "general.interfaceSounds", "control": "toggle", "keywords": "sound audio click trash screenshot"}
         ] }
       ]
@@ -47,7 +48,7 @@
       ]
     },
     {
-      "id": "dock", "title": "Desktop & Dock", "section": "desktop", "blurb": "The Dock: its size, magnification, how windows minimize into it, and what its icons open.",
+      "id": "dock", "title": "Dock", "section": "desktop", "blurb": "The Dock: its size, magnification, how windows minimize into it, and what its icons open.",
       "groups": [
         { "title": "Size and Magnification", "rows": [
           {"label": "Size", "path": "dock.size", "control": "slider", "min": 0.6, "max": 1.6, "step": 0.01, "format": "percent", "keywords": "dock size"},
@@ -114,35 +115,6 @@
         ] },
         { "rows": [
           {"label": "Reset Dynamic Island Settings…", "control": "reset", "section": "island", "confirm": "Reset all Dynamic Island settings to their defaults?", "keywords": "defaults"}
-        ] }
-      ]
-    },
-    {
-      "id": "windows", "title": "Windows & Tiling", "section": "windows", "blurb": "Tile windows by dragging them to the edges and corners of the screen.",
-      "groups": [
-        { "title": "Tiling", "rows": [
-          {"label": "Tile windows by dragging them to screen edges", "help": "Left and right edges tile a half, corners a quarter, the top edge fills the screen.", "path": "tiling.enabled", "control": "toggle", "keywords": "snap tile edges"},
-          {"label": "Hold Alt to tile", "path": "tiling.requireAlt", "control": "toggle", "keywords": "snap modifier"},
-          {"label": "Margin around tiled windows", "path": "tiling.padding", "control": "slider", "min": 0, "max": 40, "step": 1, "format": "px", "keywords": "gap padding"}
-        ] },
-        { "rows": [
-          {"label": "Reset Tiling Settings…", "control": "reset", "section": "tiling", "confirm": "Reset all Tiling settings to their defaults?", "keywords": "defaults"}
-        ] }
-      ]
-    },
-    {
-      "id": "missioncontrol", "title": "Mission Control & Hot Corners", "section": "windows", "blurb": "What happens when the pointer rests in a corner of the screen.",
-      "groups": [
-        { "title": "Hot Corners", "rows": [
-          {"label": "Top left", "path": "hotCorners.topLeft", "control": "popup", "options": [["none", "—"], ["missionControl", "Mission Control"], ["showDesktop", "Show Desktop"], ["notificationCenter", "Notification Center"], ["startMenu", "Start / Apps"]], "keywords": "corner"},
-          {"label": "Top right", "path": "hotCorners.topRight", "control": "popup", "options": [["none", "—"], ["missionControl", "Mission Control"], ["showDesktop", "Show Desktop"], ["notificationCenter", "Notification Center"], ["startMenu", "Start / Apps"]], "keywords": "corner"},
-          {"label": "Bottom left", "path": "hotCorners.bottomLeft", "control": "popup", "options": [["none", "—"], ["missionControl", "Mission Control"], ["showDesktop", "Show Desktop"], ["notificationCenter", "Notification Center"], ["startMenu", "Start / Apps"]], "keywords": "corner"},
-          {"label": "Bottom right", "path": "hotCorners.bottomRight", "control": "popup", "options": [["none", "—"], ["missionControl", "Mission Control"], ["showDesktop", "Show Desktop"], ["notificationCenter", "Notification Center"], ["startMenu", "Start / Apps"]], "keywords": "corner"},
-          {"label": "Delay", "help": "How long the pointer rests in a corner.", "path": "hotCorners.dwellMs", "control": "stepper", "min": 0, "max": 2000, "step": 50, "format": "ms", "keywords": "dwell"},
-          {"label": "Require holding", "path": "hotCorners.modifier", "control": "popup", "options": [["none", "Nothing"], ["alt", "Alt"], ["ctrl", "Ctrl"], ["shift", "Shift"], ["win", "Windows key"]], "keywords": "modifier"}
-        ] },
-        { "rows": [
-          {"label": "Reset Hot Corners…", "control": "reset", "section": "hotCorners", "confirm": "Reset all Hot Corner settings to their defaults?", "keywords": "defaults"}
         ] }
       ]
     },

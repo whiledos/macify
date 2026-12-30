@@ -2,7 +2,7 @@
 (() => {
   const defaults = {
     version: 1,
-    general: { openAtLogin: false, language: "auto", interfaceSounds: true, replaceSystemNotifications: true },
+    general: { openAtLogin: false, language: "auto", interfaceSounds: true, replaceSystemNotifications: true, replaceMessageBoxes: true },
     appearance: { mode: "dark", liquidGlass: 0, accentColor: "#7f9db9", syncWindowsTheme: false },
     accessibility: { reduceTransparency: false, increaseContrast: false, showBorders: false },
     dock: { size: 1, magnification: 1.7, hoverRange: 170, spacing: 14, frost: 0.1, labels: true, indicators: true, bounce: true, reducedMotion: false, windowEffects: true, windowEffectMs: 380, magnificationEnabled: true, autohide: false, showRecents: true, minimizeEffect: "genie", finderApp: "macify", iconStyle: "default", iconGlass: false, iconTinted: false, iconTintHue: 210, iconTintSaturation: 0.55, windowPreviews: true, windowPreviewDelayMs: 1000 },
@@ -25,7 +25,7 @@
     },
     settings_reset: ({ section }) => { settings[section] = structuredClone(defaults[section]); emit("settings:all", settings); return settings; },
     system_info: () => ({ device: "DESKTOP-MACIFY", os: "Windows 11 Pro 25H2 (build 26200)", cpu: "AMD Ryzen 7 7800X3D", gpu: "NVIDIA GeForce RTX 4070", memory: "32 GB", uptime: "3 h 5 min" }),
-    app_info: () => ({ name: "Macify", version: "2.1.4" }),
+    app_info: () => ({ name: "Macify", version: "2.1.5" }),
     center_history: () => {
       // a fixed moment, like the real history: the list does not change between polls
       const now = (globalThis.__mockNow ??= Math.floor(Date.now() / 1000));

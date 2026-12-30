@@ -26,7 +26,7 @@ use macify_winshell::apps::Pixels;
 pub const BLEED: f32 = 0.14;
 const SIDE: f32 = 256.0;
 
-/// The look every baked tile gets (Settings > Desktop & Dock > Icon style), as iOS 18 restyles icons.
+/// The look every baked tile gets (Settings > Dock > Icon style), as iOS 18 restyles icons.
 /// The three choices combine: a tone, glass or not, tinted or not.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Style {

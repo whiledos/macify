@@ -98,11 +98,14 @@ fn changes_go_to_the_shell_and_show_at_once() {
     let (mut engine, asked) = engine(&Settings::default(), Size::new(900.0, 2000.0));
     click(&mut engine, "set:general.openAtLogin");
     assert_eq!(asked.take(), ["set general.openAtLogin true"]);
-    click(&mut engine, "nav:missioncontrol");
-    click(&mut engine, "set:hotCorners.dwellMs");
+    click(&mut engine, "nav:notifications");
+    click(&mut engine, "set:general.replaceMessageBoxes");
+    assert_eq!(asked.take(), ["set general.replaceMessageBoxes false"]);
+    click(&mut engine, "nav:switcher");
+    click(&mut engine, "set:switcher.hudDelayMs");
     asked.take();
-    engine.set_value("set:hotCorners.dwellMs", 250.0, &mut Fixed);
-    assert_eq!(asked.take(), ["set hotCorners.dwellMs 250"], "counts stay whole");
+    engine.set_value("set:switcher.hudDelayMs", 250.0, &mut Fixed);
+    assert_eq!(asked.take(), ["set switcher.hudDelayMs 250"], "counts stay whole");
     click(&mut engine, "nav:appearance");
     engine.select("set:appearance.accentColor", 4, &mut Fixed);
     assert_eq!(asked.take(), ["set appearance.accentColor \"#ff5257\""]);
@@ -167,7 +170,7 @@ fn search_and_back_and_forward() {
     click(&mut engine, "forward");
     assert!(shows(&mut engine, "set:spotlight.enabled"));
     // Windows' own pages are not here
-    for gone in ["nav:wifi", "nav:sound", "nav:keyboard", "nav:displays"] {
+    for gone in ["nav:wifi", "nav:sound", "nav:keyboard", "nav:displays", "nav:missioncontrol", "nav:windows"] {
         assert!(!shows(&mut engine, gone), "{gone}");
     }
 }

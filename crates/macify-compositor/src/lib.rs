@@ -1230,7 +1230,11 @@ impl App {
             self.dialog_scan = Instant::now();
             self.dialog_seen.retain(|&hwnd| macify_notify::dialog::exists(HWND(hwnd as _)));
             let seen = &self.dialog_seen;
-            let found = macify_notify::dialog::scan(|hwnd| seen.contains(&(hwnd.0 as isize)));
+            let found = if settings::get().general.replace_message_boxes {
+                macify_notify::dialog::scan(|hwnd| seen.contains(&(hwnd.0 as isize)))
+            } else {
+                Vec::new()
+            };
             for message_box in found {
                 self.dialog_seen.push(message_box.hwnd.0 as isize);
                 match macify_notify::dialog::Alert::new(gfx, message_box) {

@@ -63,8 +63,9 @@ impl Settings {
         self.version = SCHEMA_VERSION;
         self.appearance = self.appearance.sanitized();
         self.switcher = self.switcher.sanitized();
-        self.tiling = self.tiling.sanitized();
-        self.hot_corners = self.hot_corners.sanitized();
+        // Neither has a panel in Settings any more, so neither may stay on with no way to turn it off.
+        self.tiling = TilingSettings::default();
+        self.hot_corners = HotCornersSettings::default();
         self.finder = self.finder.sanitized();
         self.dock = self.dock.sanitized();
         self.island = self.island.sanitized();
@@ -93,11 +94,13 @@ pub struct GeneralSettings {
     pub interface_sounds: bool,
     /// Show the notifications of other programs as Macify banners (and turn off Windows' own banners for them).
     pub replace_system_notifications: bool,
+    /// Show the message boxes of other programs as Macify alerts.
+    pub replace_message_boxes: bool,
 }
 
 impl Default for GeneralSettings {
     fn default() -> Self {
-        Self { open_at_login: false, language: Language::Auto, interface_sounds: true, replace_system_notifications: true }
+        Self { open_at_login: false, language: Language::Auto, interface_sounds: true, replace_system_notifications: true, replace_message_boxes: true }
     }
 }
 
@@ -209,11 +212,6 @@ impl Default for HotCornersSettings {
 }
 
 impl HotCornersSettings {
-    pub fn sanitized(mut self) -> Self {
-        self.dwell_ms = if self.dwell_ms.is_finite() { self.dwell_ms.clamp(0.0, 2000.0) } else { Self::default().dwell_ms };
-        self
-    }
-
     pub fn any(&self) -> bool {
         [self.top_left, self.top_right, self.bottom_left, self.bottom_right].iter().any(|action| *action != CornerAction::None)
     }
@@ -326,13 +324,6 @@ impl Default for FinderSettings {
 impl FinderSettings {
     pub fn sanitized(mut self) -> Self {
         self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(0.6, 1.8) } else { 1.0 };
-        self
-    }
-}
-
-impl TilingSettings {
-    pub fn sanitized(mut self) -> Self {
-        self.padding = if self.padding.is_finite() { self.padding.clamp(0.0, 40.0) } else { Self::default().padding };
         self
     }
 }
@@ -1033,11 +1024,19 @@ mod tests {
     #[test]
     fn one_broken_section_costs_only_that_section() {
         let path = scratch("section");
-        fs::write(&path, r#"{ "dock": { "size": "huge" }, "finder": { "showHidden": true }, "tiling": { "enabled": true } }"#).unwrap();
+        fs::write(&path, r#"{ "dock": { "size": "huge" }, "finder": { "showHidden": true } }"#).unwrap();
         let store = Store::open(path, || unreachable!());
         assert_eq!(store.get().dock, DockSettings::default());
         assert!(store.get().finder.show_hidden);
-        assert!(store.get().tiling.enabled);
+    }
+
+    #[test]
+    fn tiling_and_hot_corners_without_a_panel_are_off() {
+        let path = scratch("no-panel");
+        fs::write(&path, r#"{ "tiling": { "enabled": true }, "hotCorners": { "topLeft": "missionControl" } }"#).unwrap();
+        let settings = Store::open(path, || unreachable!()).get();
+        assert!(!settings.tiling.enabled);
+        assert!(!settings.hot_corners.any());
     }
 
     #[test]
@@ -1153,7 +1152,7 @@ mod tests {
                 }
             }
         }
-        for leaf in all.iter().filter(|leaf| *leaf != "version") {
+        for leaf in all.iter().filter(|leaf| *leaf != "version" && !leaf.starts_with("tiling.") && !leaf.starts_with("hotCorners.")) {
             assert!(shown.contains(leaf), "the setting '{leaf}' cannot be changed from the Settings window");
         }
         for section in resets {
